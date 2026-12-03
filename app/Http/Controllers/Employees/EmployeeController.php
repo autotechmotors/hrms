@@ -16,6 +16,7 @@ use App\Models\EmployeeType;
 use App\Models\EmploymentStatus;
 use App\Models\Role;
 use App\Services\AccessScope;
+use App\Support\PageSize;
 use App\Services\Devices\EmployeePush;
 use App\Services\Devices\FaceAccess;
 use App\Services\Employees\EmployeeExporter;
@@ -79,7 +80,6 @@ class EmployeeController extends Controller
             'canDelete' => $canDelete,
             'canBlock' => $canBlock,
             'canSalary' => $canSalary,
-            'perPage' => $this->pageSize($request),
             'departments' => Department::query()->visibleTo($request->user())->orderBy('name')->get(),
             'statuses' => EmploymentStatus::query()->visibleTo($request->user())->orderBy('name')->get(),
             'credentialCounts' => $credentialCounts,
@@ -612,13 +612,6 @@ class EmployeeController extends Controller
         return $slots;
     }
 
-    private function pageSize(Request $request): int
-    {
-        $size = (int) $request->query('per_page', 12);
-
-        return in_array($size, [12, 24, 48], true) ? $size : 12;
-    }
-
     private function employeeListQuery(Request $request)
     {
         return Employee::query()
@@ -645,7 +638,7 @@ class EmployeeController extends Controller
                 'activeBankAccount as active_bank_accounts_count',
             ])
             ->orderBy('employee_code')
-            ->paginate($this->pageSize($request))
+            ->paginate(PageSize::resolve($request, 12))
             ->onEachSide(1)
             ->appends($request->except(['page', 'partial']));
     }

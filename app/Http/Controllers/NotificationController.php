@@ -19,7 +19,7 @@ class NotificationController extends Controller
         }
 
         return view('account.notifications', [
-            'notifications' => $query->paginate(20)->withQueryString(),
+            'notifications' => $query->paginate(\App\Support\PageSize::resolve($request, 20))->withQueryString(),
             'filter' => $filter,
             'unread' => $request->user()->unreadNotifications()->count(),
         ]);

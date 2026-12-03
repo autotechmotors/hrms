@@ -55,11 +55,6 @@
                 </div>
             </div>
             <div class="el-sheet-bg" id="elFilterBg"></div>
-            <select class="in el-per" name="per_page" data-filter data-native aria-label="Employees per page">
-                @foreach ([12, 24, 48] as $size)
-                    <option value="{{ $size }}" @selected(($perPage ?? 12) === $size)>{{ $size }} / page</option>
-                @endforeach
-            </select>
             <div class="sp"></div>
             <div class="el-toggle" role="group" aria-label="View mode">
                 <button class="ib on" type="button" data-view="list" title="List view" aria-pressed="true"><x-i name="list" :size="16" /></button>
@@ -139,6 +134,10 @@
 
     function params(extra) {
         const data = form.serializeArray().filter((item) => String(item.value || '').trim() !== '');
+        if (!data.some((item) => item.name === 'per_page')) {
+            const size = results.find('[data-page-size]').val() || new URL(window.location.href).searchParams.get('per_page');
+            if (size) data.push({ name: 'per_page', value: size });
+        }
         if (extra) {
             Object.keys(extra).forEach((key) => data.push({ name: key, value: extra[key] }));
         }
@@ -410,7 +409,7 @@
 
     const sheet = document.getElementById('elFilterSheet');
     const sheetBg = document.getElementById('elFilterBg');
-    const sheetAnchor = form.find('.el-per').get(0);
+    const sheetAnchor = form.find('.el-toggle').get(0);
     function placeSheet() {
         if (!sheet || !sheetAnchor) return;
         if (phone()) {
@@ -463,12 +462,14 @@
         form.find('[name=q]').val('');
         $(form.get(0).elements).filter('[data-filter]').each(function () {
             const select = $(this);
-            select.val(select.attr('name') === 'per_page' ? '12' : '');
+            select.val('');
             if (select.data('select2')) {
                 select.trigger('change.select2');
             }
         });
         sheetSnapshot = null;
+        results.find('[data-page-size]').val('12');
+        form.find('input[name=per_page]').val('12');
         setSheet(false);
         load();
     });

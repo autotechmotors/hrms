@@ -26,7 +26,7 @@ class CompanyController extends Controller
                 });
             })
             ->orderBy('name')
-            ->paginate(15)
+            ->paginate(\App\Support\PageSize::resolve($request, 15))
             ->withQueryString();
 
         return view('organization.companies.index', compact('companies'));

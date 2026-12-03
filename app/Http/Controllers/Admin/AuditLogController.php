@@ -24,7 +24,7 @@ class AuditLogController extends Controller
             ->when($request->filled('from'), fn ($query) => $query->whereDate('created_at', '>=', $request->date('from')))
             ->when($request->filled('to'), fn ($query) => $query->whereDate('created_at', '<=', $request->date('to')))
             ->latest()
-            ->paginate(20)
+            ->paginate(\App\Support\PageSize::resolve($request, 20))
             ->withQueryString();
 
         return view('admin.audit.index', compact('logs'));

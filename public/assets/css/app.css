@@ -64,6 +64,8 @@ img.av,img.av-img{object-fit:cover;padding:0;border:1px solid var(--bd);backgrou
 textarea.form-control{height:auto;padding:8px 10px}
 .tbar{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--bd);align-items:center}
 .pgn{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-top:1px solid var(--bd);color:var(--mu);gap:12px;flex-wrap:wrap}
+.pgn-size{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650}
+.pgn-size select{height:32px;border:1px solid var(--bd);border-radius:8px;background:var(--card,#fff);color:inherit;padding:0 8px}
 .pgn .pagination{margin:0}
 [data-live-list].is-loading-more{opacity:.72}
 @media(max-width:700px){
@@ -275,6 +277,16 @@ tr.el-blocked{background:#fff7f8}
 .el-block-switch input:checked + .el-switch-ui::after{left:16px}
 .el-block-switch:has(input:checked){color:var(--er)}
 .el-block-switch input:disabled + .el-switch-ui{opacity:.6}
+.el-table th,.el-table td{padding:7px 8px}
+.el-table .who{gap:8px}
+.el-table .el-name{flex-wrap:nowrap}
+.el-table .el-name b{display:block;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.el-table .el-block-switch{position:relative;gap:0}
+.el-table .el-block-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
+.el-table .ac-item{padding:2px}
+.el-table .el-ops .ib{width:28px;height:28px}
+.el-table .el-pill{padding:2px 6px}
+.el-table .el-check{flex-direction:column;align-items:flex-start;gap:4px}
 .el-door{white-space:nowrap}
 .el-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
 .el-bulk .btn{min-height:32px;padding:0 10px;font-size:12px}

@@ -31,7 +31,7 @@ class UserController extends Controller
                 $query->where(fn ($inner) => $inner->where('name', 'like', $term)->orWhere('email', 'like', $term));
             })
             ->orderBy('name')
-            ->paginate(15)
+            ->paginate(\App\Support\PageSize::resolve($request, 15))
             ->withQueryString();
 
         return view('admin.users.index', compact('users'));

@@ -18,7 +18,7 @@ class CustomFieldController extends Controller
     public function index(Request $request): View
     {
         $this->authorize('viewAny', EmployeeCustomField::class);
-        $fields = EmployeeCustomField::query()->with('company')->visibleTo($request->user())->orderBy('sort_order')->paginate(15);
+        $fields = EmployeeCustomField::query()->with('company')->visibleTo($request->user())->orderBy('sort_order')->paginate(\App\Support\PageSize::resolve($request, 15));
 
         return view('organization.custom-fields.index', compact('fields'));
     }

@@ -325,4 +325,33 @@ class InactivePunchBlockTest extends TestCase
             ->assertOk()
             ->assertJsonPath('ids', [$first->id]);
     }
+
+    public function test_a_list_can_show_more_than_twelve_rows_or_every_row(): void
+    {
+        $org = $this->makeCompany('ST11');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        foreach (range(1, 13) as $number) {
+            $this->makeEmployee($org, 'PG'.str_pad((string) $number, 2, '0', STR_PAD_LEFT));
+        }
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('Per page')
+            ->assertSee('value="96"', false)
+            ->assertSee('PG01')
+            ->assertDontSee('PG13');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['per_page' => 'all']))
+            ->assertOk()
+            ->assertSee('PG01')
+            ->assertSee('PG13');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['per_page' => '7']))
+            ->assertOk()
+            ->assertSee('PG01')
+            ->assertDontSee('PG13');
+    }
 }

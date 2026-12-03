@@ -352,7 +352,7 @@ class SalarySheetController extends Controller
             $query->where('status', $status);
         }
 
-        return $query->latest('id')->paginate(12)->withQueryString();
+        return $query->latest('id')->paginate(\App\Support\PageSize::resolve($request, 12))->withQueryString();
     }
 
     private function peopleFor(Request $request, int $departmentId)

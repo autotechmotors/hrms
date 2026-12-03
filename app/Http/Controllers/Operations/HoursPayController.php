@@ -214,7 +214,7 @@ class HoursPayController extends Controller
             })
             ->orderBy('first_name')
             ->orderBy('last_name')
-            ->paginate(20)
+            ->paginate(\App\Support\PageSize::resolve($request, 20))
             ->appends($request->except(['page', 'partial']))
             ->through(function (Employee $employee) {
                 $resolved = $this->hours->resolve($employee->department?->workHour, $employee->workHour);
