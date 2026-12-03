@@ -41,7 +41,7 @@ class AttendanceController extends Controller
         $canEdit = $request->user()->hasPermission('attendance.edit');
         $status = trim((string) $request->input('status', ''));
 
-        $filtered = $this->activeEmployees()->with(['department', 'designation']);
+        $filtered = $this->activeEmployees()->with(['department', 'employeeType']);
         $this->applyEmployeeFilters($filtered, $request);
         $scopedIds = (clone $filtered)->pluck('id');
 
@@ -207,7 +207,7 @@ class AttendanceController extends Controller
         $this->guardEmployee($employee);
         $this->pull();
         $selected = Carbon::parse($request->input('date', now()->toDateString()))->startOfDay();
-        $employee->load(['department', 'designation', 'credentials']);
+        $employee->load(['department', 'employeeType', 'credentials']);
 
         return view('operations.attendance.show', [
             'employee' => $employee,
@@ -224,7 +224,7 @@ class AttendanceController extends Controller
         $this->authorizeAny('attendance.view');
         $this->pull();
         $date = Carbon::parse($request->input('date', now()->toDateString()))->startOfDay();
-        $filtered = $this->activeEmployees()->with(['department', 'designation']);
+        $filtered = $this->activeEmployees()->with(['department', 'employeeType']);
         $this->applyEmployeeFilters($filtered, $request);
         $ids = (clone $filtered)->pluck('id');
         $stamp = $this->attendanceStamp($date, $ids);

@@ -5,7 +5,7 @@
         <div>
             <x-back :href="route('employees.index')" label="Employees" />
             <h1>{{ __('Import employees') }}</h1>
-            <p><a href="{{ route('employees.import.template') }}">Download the template</a>. Codes must already exist for department, designation, and status. Invalid rows stop the whole file.</p>
+            <p><a href="{{ route('employees.import.template') }}">Download the template</a>. Codes must already exist for department, category, and status. Invalid rows stop the whole file.</p>
         </div>
     </div>
     <form class="card card-body" method="post" action="{{ route('employees.import.store') }}" enctype="multipart/form-data">

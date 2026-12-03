@@ -17,8 +17,6 @@ class EmploymentEvent extends Model
         'reason',
         'from_department_id',
         'to_department_id',
-        'from_designation_id',
-        'to_designation_id',
         'from_manager_id',
         'to_manager_id',
         'created_by',

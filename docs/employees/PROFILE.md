@@ -1,6 +1,6 @@
 # Employee profile
 
-Keep the current employee record working: identity, email, phone, department, designation, status, manager, joining, probation, notice, photograph, custom fields, movement history, documents, bank accounts, device credentials, block, exit, import, and export. Access Credentials asks which face terminal to use, then sends the face, finger, card, or password only to that machine. The payout account on this profile is the person’s account for salary. Company bank accounts stay on `/bank`: `docs/bank/TRANSFERS.md`.
+Keep the current employee record working: identity, email, phone, department, employment category, status, manager, joining, probation, notice, photograph, custom fields, movement history, documents, bank accounts, device credentials, block, exit, import, and export. Access Credentials asks which face terminal to use, then sends the face, finger, card, or password only to that machine. The payout account on this profile is the person’s account for salary. Company bank accounts stay on `/bank`: `docs/bank/TRANSFERS.md`.
 
 Super Admin and HR Admin can edit, update, and delete a profile. Anyone else can open only their own row and the people assigned under them, and cannot edit those profiles.
 

@@ -4,7 +4,6 @@ namespace App\Providers;
 
 use App\Models\Company;
 use App\Models\Department;
-use App\Models\Designation;
 use App\Models\Employee;
 use App\Models\EmployeeCustomField;
 use App\Models\EmployeeType;
@@ -73,7 +72,6 @@ class AppServiceProvider extends ServiceProvider
 
         $this->bindVisible('company', Company::class);
         $this->bindVisible('department', Department::class);
-        $this->bindVisible('designation', Designation::class);
         $this->bindVisible('employee_type', EmployeeType::class);
         $this->bindVisible('employment_status', EmploymentStatus::class);
         $this->bindVisible('workCalendar', WorkCalendar::class);

@@ -36,7 +36,7 @@
                 <x-employee-avatar :employee="$employee" :size="64" class="ed-av" />
                 <div class="ed-hero-copy">
                     <h2>{{ $employee->full_name }}</h2>
-                    <p>{{ $employee->employee_code }}@if($employee->designation) · {{ $employee->designation->name }}@endif</p>
+                    <p>{{ $employee->employee_code }} · {{ $employee->department?->name ?? '—' }}</p>
                 </div>
             </div>
             <div class="ed-hero-meta">

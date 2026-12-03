@@ -19,7 +19,6 @@ class Employee extends Model
     protected $fillable = [
         'company_id',
         'department_id',
-        'designation_id',
         'employee_type_id',
         'employment_status_id',
         'role_id',
@@ -133,11 +132,6 @@ class Employee extends Model
             ['effective_from' => 'max', 'id' => 'max'],
             fn (Builder $query) => $query->where('effective_from', '<=', now()->toDateString())
         );
-    }
-
-    public function designation(): BelongsTo
-    {
-        return $this->belongsTo(Designation::class);
     }
 
     public function employeeType(): BelongsTo

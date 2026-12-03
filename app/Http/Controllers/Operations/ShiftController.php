@@ -26,7 +26,7 @@ class ShiftController extends Controller
         $dates = collect(range(0, 6))->map(fn (int $offset) => $start->copy()->addDays($offset));
         $end = $dates->last();
 
-        $employeesQuery = $this->activeEmployees()->with(['department', 'designation']);
+        $employeesQuery = $this->activeEmployees()->with(['department', 'employeeType']);
         $this->applyEmployeeFilters($employeesQuery, $request);
         $partial = $request->ajax() || $request->boolean('partial');
 

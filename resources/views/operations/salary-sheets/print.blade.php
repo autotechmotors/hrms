@@ -269,7 +269,7 @@
                     <p>
                         {{ $person?->employee_code }}
                         · {{ $person?->department?->name ?: '—' }}
-                        · {{ $person?->designation?->name ?: '—' }}
+                        · {{ $person?->department?->name ?: '—' }}
                         · Joined {{ $person?->joining_date?->format('d M Y') ?: '—' }}
                         · {{ $sheet->company?->name }}
                         · {{ $sheet->title }}

@@ -4,7 +4,6 @@ namespace Database\Seeders;
 
 use App\Models\Company;
 use App\Models\Department;
-use App\Models\Designation;
 use App\Models\Employee;
 use App\Models\EmployeeType;
 use App\Models\EmploymentStatus;
@@ -56,22 +55,22 @@ class GatePassPeopleSeeder extends Seeder
         );
 
         $people = [
-            ['key' => 'vipul', 'role' => 'director', 'parent' => null, 'dept' => 'Office', 'des' => 'Director', 'gms' => 'AT00001', 'codes' => ['AUTO001'], 'names' => ['VIPULBHAI']],
-            ['key' => 'dharmesh', 'role' => 'head', 'parent' => 'vipul', 'dept' => 'Office', 'des' => 'Head', 'gms' => 'AT00002', 'codes' => ['100033'], 'names' => ['Dharmesh Koladia', 'DHARMESHBHAI']],
-            ['key' => 'manish', 'role' => 'head', 'parent' => 'dharmesh', 'dept' => 'Office', 'des' => 'Head', 'gms' => 'AT00003', 'codes' => ['AUTO003'], 'names' => ['MANISHBHAI']],
-            ['key' => 'ghanshyam', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Cad Office', 'des' => 'Manager', 'gms' => 'AT00004', 'codes' => ['AUTO005'], 'names' => ['GHANSHYAMBHAI']],
-            ['key' => 'hitesh', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Cad Office', 'des' => 'Manager', 'gms' => 'AT00005', 'codes' => ['AUTO004'], 'names' => ['HITESHBHAI']],
-            ['key' => 'manoj', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Seat Cover', 'des' => 'Manager', 'gms' => 'AT00006', 'codes' => ['ATX089'], 'names' => ['Manojbhai']],
-            ['key' => 'sahil', 'role' => 'manager', 'parent' => 'manish', 'dept' => '7D', 'des' => 'Manager', 'gms' => 'AT00007', 'codes' => ['ATS065'], 'names' => ['SAHIL User']],
-            ['key' => 'alpesh', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Lamination', 'des' => 'Manager', 'gms' => 'AT00008', 'codes' => ['AUTO006'], 'names' => ['ALPESHBHAI']],
-            ['key' => 'kajal', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'X-Liner', 'des' => 'Manager', 'gms' => 'AT00009', 'codes' => ['ATS279'], 'names' => ['Kajal']],
-            ['key' => 'rashid', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Cutting', 'des' => 'Manager', 'gms' => 'AT00010', 'codes' => ['AT7D112'], 'names' => ['RASHID']],
-            ['key' => 'rahul', 'role' => 'manager', 'parent' => 'manish', 'dept' => '7D', 'des' => 'Manager', 'gms' => 'AT00011', 'codes' => ['AT7D099'], 'names' => ['RAHUL MADHUKAR VARULE']],
-            ['key' => 'arif', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Seat Cover', 'des' => 'Manager', 'gms' => 'AT00012', 'codes' => ['ATS319'], 'names' => ['Arif']],
-            ['key' => 'amit', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Seat Cover', 'des' => 'Manager', 'gms' => 'AT00013', 'codes' => ['AUTO007'], 'names' => ['AMITBHAI']],
-            ['key' => 'pankaj', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Bonding', 'des' => 'Manager', 'gms' => 'AT00014', 'codes' => ['ATB001'], 'names' => ['PANKAJ ASHOK SASTE']],
-            ['key' => 'archit', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'X-Liner', 'des' => 'Manager', 'gms' => 'AT00016', 'codes' => ['AUTO009'], 'names' => ['ARSHITBHAI']],
-            ['key' => 'hardik', 'role' => 'manager', 'parent' => 'dharmesh', 'dept' => 'Operations', 'des' => 'Manager', 'gms' => 'AT0007', 'codes' => ['AT0007'], 'names' => ['hardik g Kanani']],
+            ['key' => 'vipul', 'role' => 'director', 'parent' => null, 'dept' => 'Office', 'gms' => 'AT00001', 'codes' => ['AUTO001'], 'names' => ['VIPULBHAI']],
+            ['key' => 'dharmesh', 'role' => 'head', 'parent' => 'vipul', 'dept' => 'Office', 'gms' => 'AT00002', 'codes' => ['100033'], 'names' => ['Dharmesh Koladia', 'DHARMESHBHAI']],
+            ['key' => 'manish', 'role' => 'head', 'parent' => 'dharmesh', 'dept' => 'Office', 'gms' => 'AT00003', 'codes' => ['AUTO003'], 'names' => ['MANISHBHAI']],
+            ['key' => 'ghanshyam', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Cad Office', 'gms' => 'AT00004', 'codes' => ['AUTO005'], 'names' => ['GHANSHYAMBHAI']],
+            ['key' => 'hitesh', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Cad Office', 'gms' => 'AT00005', 'codes' => ['AUTO004'], 'names' => ['HITESHBHAI']],
+            ['key' => 'manoj', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Seat Cover', 'gms' => 'AT00006', 'codes' => ['ATX089'], 'names' => ['Manojbhai']],
+            ['key' => 'sahil', 'role' => 'manager', 'parent' => 'manish', 'dept' => '7D', 'gms' => 'AT00007', 'codes' => ['ATS065'], 'names' => ['SAHIL User']],
+            ['key' => 'alpesh', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Lamination', 'gms' => 'AT00008', 'codes' => ['AUTO006'], 'names' => ['ALPESHBHAI']],
+            ['key' => 'kajal', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'X-Liner', 'gms' => 'AT00009', 'codes' => ['ATS279'], 'names' => ['Kajal']],
+            ['key' => 'rashid', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Cutting', 'gms' => 'AT00010', 'codes' => ['AT7D112'], 'names' => ['RASHID']],
+            ['key' => 'rahul', 'role' => 'manager', 'parent' => 'manish', 'dept' => '7D', 'gms' => 'AT00011', 'codes' => ['AT7D099'], 'names' => ['RAHUL MADHUKAR VARULE']],
+            ['key' => 'arif', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Seat Cover', 'gms' => 'AT00012', 'codes' => ['ATS319'], 'names' => ['Arif']],
+            ['key' => 'amit', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Seat Cover', 'gms' => 'AT00013', 'codes' => ['AUTO007'], 'names' => ['AMITBHAI']],
+            ['key' => 'pankaj', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'Bonding', 'gms' => 'AT00014', 'codes' => ['ATB001'], 'names' => ['PANKAJ ASHOK SASTE']],
+            ['key' => 'archit', 'role' => 'manager', 'parent' => 'manish', 'dept' => 'X-Liner', 'gms' => 'AT00016', 'codes' => ['AUTO009'], 'names' => ['ARSHITBHAI']],
+            ['key' => 'hardik', 'role' => 'manager', 'parent' => 'dharmesh', 'dept' => 'Operations', 'gms' => 'AT0007', 'codes' => ['AT0007'], 'names' => ['hardik g Kanani']],
         ];
 
         $resolved = [];
@@ -83,11 +82,9 @@ class GatePassPeopleSeeder extends Seeder
             }
 
             $department = $this->department($company->id, $row['dept']);
-            $designation = $this->designation($company->id, $row['des'], $type->id);
 
             $employee->fill([
                 'department_id' => $department->id,
-                'designation_id' => $designation->id,
                 'employee_type_id' => $type->id,
                 'employment_status_id' => $status->id,
                 'email' => $employee->email ?: strtolower($row['gms']).'@autotechmotors.com',
@@ -212,7 +209,6 @@ class GatePassPeopleSeeder extends Seeder
         }
 
         $type = EmployeeType::query()->where('company_id', $companyId)->where('code', 'PERM')->first();
-        $operator = $this->designation($companyId, 'Operator', (int) ($type?->id ?: 0));
 
         $prefixMap = [
             'AT7D' => ['dept' => '7D', 'parent' => 'sahil'],
@@ -242,7 +238,7 @@ class GatePassPeopleSeeder extends Seeder
             ->whereNotIn('id', $skipIds ?: [0])
             ->where('employee_code', 'not like', 'CHK%')
             ->orderBy('id')
-            ->each(function (Employee $employee) use ($prefixMap, $resolved, $companyId, $operator, $fallback, &$updated): void {
+            ->each(function (Employee $employee) use ($prefixMap, $resolved, $companyId, $type, $fallback, &$updated): void {
                 $map = $prefixMap[substr((string) $employee->employee_code, 0, 4)] ?? null;
                 $parentKey = $map['parent'] ?? null;
                 $parentId = ($parentKey && isset($resolved[$parentKey]))
@@ -252,7 +248,9 @@ class GatePassPeopleSeeder extends Seeder
                 $payload = ['reporting_manager_id' => $employee->reporting_manager_id ?: $parentId];
                 if ($map) {
                     $payload['department_id'] = $this->department($companyId, $map['dept'])->id;
-                    $payload['designation_id'] = $operator->id;
+                    if ($type) {
+                        $payload['employee_type_id'] = $type->id;
+                    }
                 }
 
                 $employee->update($payload);
@@ -269,16 +267,6 @@ class GatePassPeopleSeeder extends Seeder
         return Department::query()->firstOrCreate(
             ['company_id' => $companyId, 'name' => $name],
             ['code' => $code, 'is_active' => true]
-        );
-    }
-
-    private function designation(int $companyId, string $name, int $typeId): Designation
-    {
-        $code = strtoupper(substr($name, 0, 6));
-
-        return Designation::query()->firstOrCreate(
-            ['company_id' => $companyId, 'name' => $name],
-            ['code' => $code, 'employee_type_id' => $typeId, 'is_active' => true]
         );
     }
 

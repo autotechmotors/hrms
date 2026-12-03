@@ -32,7 +32,6 @@ use App\Http\Controllers\Operations\ShiftController;
 use App\Http\Controllers\Organization\CompanyController;
 use App\Http\Controllers\Organization\CustomFieldController;
 use App\Http\Controllers\Organization\DepartmentController;
-use App\Http\Controllers\Organization\DesignationController;
 use App\Http\Controllers\Organization\EmployeeTypeController;
 use App\Http\Controllers\Organization\EmploymentStatusController;
 // use App\Http\Controllers\Organization\FinancialYearController;
@@ -187,7 +186,6 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
 
     Route::resource('companies', CompanyController::class)->except(['show']);
     Route::resource('departments', DepartmentController::class)->except(['show']);
-    Route::resource('designations', DesignationController::class)->except(['show']);
     Route::resource('employee-types', EmployeeTypeController::class)->except(['show']);
     Route::resource('employment-statuses', EmploymentStatusController::class)->except(['show']);
     // Route::resource('financial-years', FinancialYearController::class)->parameters(['financial-years' => 'financialYear'])->except(['show']);

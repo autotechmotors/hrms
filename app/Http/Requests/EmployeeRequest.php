@@ -18,8 +18,7 @@ class EmployeeRequest extends FormRequest
     {
         return [
             'department_id' => ['required', 'integer', 'exists:departments,id'],
-            'designation_id' => ['required', 'integer', 'exists:designations,id'],
-            'employee_type_id' => ['nullable', 'integer', 'exists:employee_types,id'],
+            'employee_type_id' => ['required', 'integer', 'exists:employee_types,id'],
             'employment_status_id' => ['required', 'integer', 'exists:employment_statuses,id'],
             'role_id' => ['nullable', 'integer', 'exists:roles,id'],
             'reporting_manager_id' => [
@@ -56,9 +55,10 @@ class EmployeeRequest extends FormRequest
 
     private function employeeNeedsParent(): bool
     {
-        $roleId = (int) $this->input('role_id');
-        if ($roleId > 0 && Role::query()->find($roleId)?->requiresReportingManager()) {
-            return true;
+        if ($this->exists('role_id')) {
+            $roleId = (int) $this->input('role_id');
+
+            return $roleId > 0 && (bool) Role::query()->find($roleId)?->requiresReportingManager();
         }
 
         $employee = $this->route('employee');
@@ -66,10 +66,6 @@ class EmployeeRequest extends FormRequest
             return false;
         }
 
-        $employee->loadMissing('user.roles');
-
-        return (bool) $employee->user?->roles->contains(
-            fn (Role $role) => $role->requiresReportingManager()
-        );
+        return $employee->needsReportingManager();
     }
 }

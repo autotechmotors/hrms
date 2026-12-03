@@ -4,7 +4,6 @@ namespace Database\Seeders;
 
 use App\Models\Company;
 use App\Models\Department;
-use App\Models\Designation;
 use App\Models\Employee;
 use App\Models\EmployeeCustomField;
 use App\Models\EmployeeType;
@@ -41,8 +40,6 @@ class DemoDataSeeder extends Seeder
             $hr = Department::query()->updateOrCreate(['company_id' => $company->id, 'code' => 'HR'], ['name' => 'Human Resources', 'is_active' => true]);
             $ops = Department::query()->updateOrCreate(['company_id' => $company->id, 'code' => 'OPS'], ['name' => 'Operations', 'is_active' => true]);
             $permanent = EmployeeType::query()->updateOrCreate(['company_id' => $company->id, 'code' => 'PERM'], ['name' => 'Permanent', 'is_active' => true]);
-            $managerTitle = Designation::query()->updateOrCreate(['company_id' => $company->id, 'code' => 'MGR'], ['name' => 'Manager', 'employee_type_id' => $permanent->id, 'is_active' => true]);
-            $executive = Designation::query()->updateOrCreate(['company_id' => $company->id, 'code' => 'EXE'], ['name' => 'Executive', 'employee_type_id' => $permanent->id, 'is_active' => true]);
             $confirmed = EmploymentStatus::query()->updateOrCreate(['company_id' => $company->id, 'code' => 'CONF'], ['name' => 'Confirmed', 'is_exit' => false, 'is_active' => true]);
             EmploymentStatus::query()->updateOrCreate(['company_id' => $company->id, 'code' => 'PROB'], ['name' => 'Probation', 'is_exit' => false, 'is_active' => true]);
             EmploymentStatus::query()->updateOrCreate(['company_id' => $company->id, 'code' => 'RES'], ['name' => 'Resigned', 'is_exit' => true, 'is_active' => true]);
@@ -85,10 +82,10 @@ class DemoDataSeeder extends Seeder
                 'scope_id' => $company->id,
             ]);
 
-            $rahul = $this->employee($company->id, $ops->id, $managerTitle->id, $permanent->id, $confirmed->id, null, 'AT0001', 'Rahul', 'Mehta', 'rahul@autotech.test');
-            $this->employee($company->id, $ops->id, $executive->id, $permanent->id, $confirmed->id, $rahul->id, 'AT0002', 'Anita', 'Desai', 'anita@autotech.test');
-            $this->employee($company->id, $ops->id, $executive->id, $permanent->id, $confirmed->id, $rahul->id, 'AT0003', 'Kiran', 'Patel', 'kiran@autotech.test');
-            $this->employee($company->id, $hr->id, $executive->id, $permanent->id, $confirmed->id, null, 'AT0004', 'Sonal', 'Joshi', 'sonal@autotech.test');
+            $rahul = $this->employee($company->id, $ops->id, $permanent->id, $confirmed->id, null, 'AT0001', 'Rahul', 'Mehta', 'rahul@autotech.test');
+            $this->employee($company->id, $ops->id, $permanent->id, $confirmed->id, $rahul->id, 'AT0002', 'Anita', 'Desai', 'anita@autotech.test');
+            $this->employee($company->id, $ops->id, $permanent->id, $confirmed->id, $rahul->id, 'AT0003', 'Kiran', 'Patel', 'kiran@autotech.test');
+            $this->employee($company->id, $hr->id, $permanent->id, $confirmed->id, null, 'AT0004', 'Sonal', 'Joshi', 'sonal@autotech.test');
 
             $managerUser = User::query()->updateOrCreate(['email' => 'manager@hrms.test'], [
                 'name' => 'Rahul Mehta',
@@ -106,11 +103,10 @@ class DemoDataSeeder extends Seeder
         });
     }
 
-    private function employee(int $companyId, int $departmentId, int $designationId, int $typeId, int $statusId, ?int $managerId, string $code, string $first, string $last, string $email): Employee
+    private function employee(int $companyId, int $departmentId, int $typeId, int $statusId, ?int $managerId, string $code, string $first, string $last, string $email): Employee
     {
         return Employee::query()->updateOrCreate(['company_id' => $companyId, 'employee_code' => $code], [
             'department_id' => $departmentId,
-            'designation_id' => $designationId,
             'employee_type_id' => $typeId,
             'employment_status_id' => $statusId,
             'reporting_manager_id' => $managerId,

@@ -16,7 +16,6 @@ class CodedMasterRequest extends FormRequest
     {
         [$table, $parameter] = match (true) {
             $this->routeIs('departments.*') => ['departments', 'department'],
-            $this->routeIs('designations.*') => ['designations', 'designation'],
             $this->routeIs('employee-types.*') => ['employee_types', 'employee_type'],
             default => ['employment_statuses', 'employment_status'],
         };
@@ -35,9 +34,6 @@ class CodedMasterRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:500'],
             'is_active' => ['sometimes', 'boolean'],
             'is_exit' => ['sometimes', 'boolean'],
-            'employee_type_id' => $this->routeIs('designations.*')
-                ? ['required', 'integer', 'exists:employee_types,id']
-                : ['nullable'],
         ];
     }
 }

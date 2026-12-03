@@ -46,7 +46,7 @@
                             <x-employee-avatar :employee="$employee" :size="32" />
                             <div>
                                 <span class="el-name"><b>{{ $employee->full_name }}</b><span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? 'Night' : 'Day' }}</span></span>
-                                <small>{{ $employee->designation?->name ?? '—' }}</small>
+                                <small>{{ $employee->department?->name ?? '—' }}</small>
                             </div>
                         </a>
                     </td>
@@ -151,7 +151,7 @@
                             <span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? 'Night' : 'Day' }}</span>
                             <span class="b {{ $badge }}">{{ $status }}</span>
                         </div>
-                        <small>{{ $employee->employee_code }} · {{ $employee->designation?->name ?? '—' }}</small>
+                        <small>{{ $employee->employee_code }} · {{ $employee->department?->name ?? '—' }}</small>
                         <span>{{ $employee->department?->name ?? '—' }}</span>
                     </div>
                 </a>

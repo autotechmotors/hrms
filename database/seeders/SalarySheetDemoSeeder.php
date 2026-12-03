@@ -7,7 +7,6 @@ use App\Models\AttendanceDay;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\DepartmentWorkHour;
-use App\Models\Designation;
 use App\Models\Employee;
 use App\Models\EmployeeSalary;
 use App\Models\EmployeeType;
@@ -49,10 +48,6 @@ class SalarySheetDemoSeeder extends Seeder
             $status = EmploymentStatus::query()->updateOrCreate(
                 ['company_id' => $company->id, 'code' => 'SGCONF'],
                 ['name' => 'Confirmed', 'is_exit' => false, 'is_active' => true],
-            );
-            $title = Designation::query()->updateOrCreate(
-                ['company_id' => $company->id, 'code' => 'SGOP'],
-                ['name' => 'Operator', 'employee_type_id' => $type->id, 'is_active' => true],
             );
             $department = Department::query()->updateOrCreate(
                 ['company_id' => $company->id, 'code' => 'SEAT'],
@@ -112,7 +107,6 @@ class SalarySheetDemoSeeder extends Seeder
                     ['company_id' => $company->id, 'employee_code' => $code],
                     [
                         'department_id' => $department->id,
-                        'designation_id' => $title->id,
                         'employee_type_id' => $type->id,
                         'employment_status_id' => $status->id,
                         'first_name' => $first,

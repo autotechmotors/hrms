@@ -55,7 +55,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `users` | `ACCOUNTS.md` | Logins are created from the employee |
 | `roles` | `SEPARATION.md` | Permission plus AccessScope; what must not leak |
 | `organization` | `DEPARTMENTS.md` | Departments |
-| `organization` | `DESIGNATIONS.md` | Designations and employee types |
+| `organization` | `EMPLOYEE-TYPES.md` | Categories (employment types) |
 | `organization` | `STATUSES.md` | Employment statuses |
 <!-- | `organization` | `FINANCIAL-YEARS.md` | Financial years | -->
 | `organization` | `WORK-CALENDARS.md` | Work calendars |

@@ -1,6 +1,14 @@
 @extends('layouts.app')
 @section('title', $employee ? __('Edit employee') : __('New employee'))
 @section('content')
+    @php
+        $fallbackRoleId = $employee?->user?->roles
+            ->first(fn ($linked) => $roles->contains(fn ($role) => (int) $role->id === (int) $linked->id))
+            ?->id;
+        $selectedRoleId = old('role_id', $employee->role_id ?? $fallbackRoleId ?? '');
+        $selectedRole = $roles->first(fn ($role) => (string) $role->id === (string) $selectedRoleId);
+        $showParent = (bool) ($selectedRole?->has_parent);
+    @endphp
     <div class="ph">
         <div>
             <x-back :href="route('employees.index')" label="Employees" />
@@ -13,7 +21,7 @@
         </div>
     </div>
 
-    <form id="employeeForm" class="ef" method="post" enctype="multipart/form-data" action="{{ $employee ? route('employees.update', $employee) : route('employees.store') }}" data-user-needs-parent="{{ ($employee && $employee->user?->roles->contains(fn ($role) => $role->requiresReportingManager())) ? '1' : '0' }}">
+    <form id="employeeForm" class="ef" method="post" enctype="multipart/form-data" action="{{ $employee ? route('employees.update', $employee) : route('employees.store') }}">
         @csrf
         @if($employee) @method('put') @endif
 
@@ -93,24 +101,19 @@
                     </header>
                     <div class="cb">
                         <div class="g c3">
-                            <x-select-field name="department_id" label="Department" required>
+                            <x-select-field name="department_id" label="Department" required data-search>
                                 <option value="">Select</option>
                                 @foreach($departments as $department)
                                     <option value="{{ $department->id }}" @selected(old('department_id', $employee->department_id ?? '') == $department->id)>{{ $department->name }}</option>
                                 @endforeach
                             </x-select-field>
-                            <x-select-field name="designation_id" label="Designation" required>
+                            <x-select-field name="employee_type_id" label="Category" required data-search>
                                 <option value="">Select</option>
-                                @foreach($designations as $designation)
-                                    <option value="{{ $designation->id }}" data-category="{{ $designation->employeeType?->name }}" @selected(old('designation_id', $employee->designation_id ?? '') == $designation->id)>{{ $designation->name }}</option>
+                                @foreach($types as $type)
+                                    <option value="{{ $type->id }}" @selected(old('employee_type_id', $employee->employee_type_id ?? '') == $type->id)>{{ $type->name }}</option>
                                 @endforeach
                             </x-select-field>
-                            <div class="mb-3">
-                                <label class="form-label" for="designationCategory">Category</label>
-                                <input class="form-control" id="designationCategory" value="{{ $employee?->employeeType?->name }}" readonly>
-                                <div class="form-text">Inherited from the designation</div>
-                            </div>
-                            <x-select-field name="employment_status_id" label="Status" required>
+                            <x-select-field name="employment_status_id" label="Status" required data-search>
                                 <option value="">Select</option>
                                 @foreach($statuses as $status)
                                     <option value="{{ $status->id }}" @selected(old('employment_status_id', $employee->employment_status_id ?? '') == $status->id)>{{ $status->name }}</option>
@@ -118,30 +121,30 @@
                             </x-select-field>
                         </div>
                         <div class="ef-role">
-                            <x-select-field name="role_id" label="Role" data-role-list>
-                                <option value="">No role</option>
+                            <x-select-field name="role_id" label="Role" data-role-list data-search>
+                                <option value="" data-has-parent="0" data-has-child="0">No role</option>
                                 @foreach($roles as $role)
                                     @php
                                         $roleNote = match (true) {
-                                            $role->requiresReportingManager() && $role->appearsInManagerList() => ' · parent required · can be a parent',
-                                            $role->requiresReportingManager() => ' · parent required',
-                                            $role->appearsInManagerList() => ' · can be a parent',
+                                            $role->has_parent && $role->has_child => ' · parent required · can be a parent',
+                                            $role->has_parent => ' · parent required',
+                                            $role->has_child => ' · can be a parent',
                                             default => '',
                                         };
                                     @endphp
                                     <option
                                         value="{{ $role->id }}"
-                                        data-has-parent="{{ $role->requiresReportingManager() ? '1' : '0' }}"
-                                        data-has-child="{{ $role->appearsInManagerList() ? '1' : '0' }}"
-                                        @selected(old('role_id', $employee->role_id ?? '') == $role->id)
+                                        data-has-parent="{{ $role->has_parent ? '1' : '0' }}"
+                                        data-has-child="{{ $role->has_child ? '1' : '0' }}"
+                                        @selected((string) $selectedRoleId === (string) $role->id)
                                     >{{ $role->name }}{{ $roleNote }}</option>
                                 @endforeach
                             </x-select-field>
                             <p class="form-text">Role is assigned here on the employee. Staff sign in with this person’s email. A new login starts with password <code>password</code>.</p>
                         </div>
-                        <div class="ef-parent">
-                            <x-select-field name="reporting_manager_id" label="Parent" :required="$needsReportingManager ?? false" data-parent-list>
-                                <option value="">{{ ($needsReportingManager ?? false) ? 'Select parent' : 'No parent' }}</option>
+                        <div class="ef-parent" data-parent-wrap{!! $showParent ? '' : ' hidden' !!}>
+                            <x-select-field name="reporting_manager_id" label="Parent" :required="$showParent" data-parent-list data-search>
+                                <option value="">{{ $showParent ? 'Select parent' : 'No parent' }}</option>
                                 @foreach($managers as $manager)
                                     @php
                                         $parentRole = ($manager->role && $manager->role->appearsInManagerList())
@@ -154,10 +157,8 @@
                             <p class="form-text" id="parentHint" data-empty="{{ $managers->isEmpty() ? '1' : '0' }}">
                                 @if($managers->isEmpty())
                                     Nobody is listed yet. First save a Director (or another role with “It has child” on) on a person — they will show up here as parents.
-                                @elseif($needsReportingManager ?? false)
-                                    This role has a parent. Choose someone whose role has “It has child” on, or who already has people under them.
                                 @else
-                                    Who this person works under. The list is people whose role has “It has child” on, or who already have people under them.
+                                    This role has a parent. Choose someone whose role has “It has child” on, or who already has people under them.
                                 @endif
                             </p>
                         </div>
@@ -274,7 +275,7 @@
                     <div class="cb">
                         <ul>
                             <li>Employee code is auto-generated and locked after save.</li>
-                            <li>Category comes from the designation you pick.</li>
+                            <li>Category is set here on the employee.</li>
                             <li>Required fields are marked with a red star.</li>
                             <li>Role is set on the employee. There is no separate Users page.</li>
                         </ul>
@@ -362,17 +363,35 @@
         }
     });
 
+    function destroyParentSelect(parent) {
+        if (window.HRMS && typeof window.HRMS.destroySelect2 === 'function') {
+            window.HRMS.destroySelect2(parent);
+            return;
+        }
+        if ($.fn.select2 && $(parent).hasClass('select2-hidden-accessible')) {
+            $(parent).select2('destroy');
+        }
+    }
+
+    function initParentSelect(wrap) {
+        if (window.HRMS && typeof window.HRMS.initSelect2 === 'function') {
+            window.HRMS.initSelect2(wrap);
+        }
+    }
+
     function syncParentFromRole() {
-        const form = document.getElementById('employeeForm');
         const role = document.getElementById('role_id');
+        const wrap = document.querySelector('[data-parent-wrap]');
         const parent = document.getElementById('reporting_manager_id');
         const hint = document.getElementById('parentHint');
         const label = document.querySelector('label[for="reporting_manager_id"]');
-        if (!form || !role || !parent || !hint || !label) return;
+        if (!role || !wrap || !parent || !hint || !label) return;
 
         const picked = role.options[role.selectedIndex];
-        const needs = (picked && picked.getAttribute('data-has-parent') === '1')
-            || form.getAttribute('data-user-needs-parent') === '1';
+        const needs = !!(picked && picked.getAttribute('data-has-parent') === '1');
+
+        destroyParentSelect(parent);
+        wrap.hidden = !needs;
         parent.required = needs;
 
         let star = label.querySelector('.text-danger');
@@ -386,12 +405,16 @@
         }
 
         const blank = parent.querySelector('option[value=""]');
-        if (blank && parent.value === '') {
+        if (blank) {
             blank.textContent = needs ? 'Select parent' : 'No parent';
-            if ($.fn.select2 && $(parent).data('select2')) {
-                $(parent).trigger('change.select2');
-            }
         }
+
+        if (!needs) {
+            parent.value = '';
+            return;
+        }
+
+        initParentSelect(wrap);
 
         if (hint.getAttribute('data-empty') === '1') {
             hint.textContent = 'Nobody is listed yet. First save a Director (or another role with “It has child” on) on a person — they will show up here as parents.';

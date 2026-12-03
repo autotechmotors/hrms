@@ -7,7 +7,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\EmployeeRequest;
 use App\Models\AttendanceDay;
 use App\Models\Department;
-use App\Models\Designation;
 use App\Models\Device;
 use App\Models\DeviceTerminalUser;
 use App\Models\Employee;
@@ -119,8 +118,8 @@ class EmployeeController extends Controller
     {
         $this->authorize('view', $employee);
         $employee->load([
-            'department.workHour', 'workHour', 'designation.employeeType', 'employeeType', 'role',
-            'employmentStatus', 'manager.designation', 'manager.role', 'documents', 'events', 'exits.employmentStatus',
+            'department.workHour', 'workHour', 'employeeType', 'role',
+            'employmentStatus', 'manager.role', 'documents', 'events', 'exits.employmentStatus',
             'bankAccounts', 'activeBankAccount', 'latestExit.employmentStatus', 'customValues.field',
         ]);
 
@@ -535,7 +534,7 @@ class EmployeeController extends Controller
     private function filteredEmployees(Request $request): LengthAwarePaginator
     {
         return Employee::query()
-            ->with(['department', 'designation', 'employmentStatus', 'workHour', 'shiftSpans'])
+            ->with(['department', 'employmentStatus', 'workHour', 'shiftSpans'])
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',
@@ -656,7 +655,7 @@ class EmployeeController extends Controller
             ->visibleTo($user)
             ->when($companyId, fn ($query) => $query->where('company_id', $companyId))
             ->when($employee, fn ($query) => $query->whereKeyNot($employee->id))
-            ->with(['designation', 'role', 'user.roles'])
+            ->with(['role', 'user.roles'])
             ->orderBy('first_name');
 
         $managers = (clone $catalog)
@@ -672,7 +671,6 @@ class EmployeeController extends Controller
             'employee' => $employee,
             'needsReportingManager' => (bool) $employee?->needsReportingManager(),
             'departments' => Department::query()->visibleTo($user)->when($companyId, fn ($query) => $query->where('company_id', $companyId))->orderBy('name')->get(),
-            'designations' => Designation::query()->with('employeeType')->visibleTo($user)->when($companyId, fn ($query) => $query->where('company_id', $companyId))->orderBy('name')->get(),
             'types' => EmployeeType::query()->visibleTo($user)->when($companyId, fn ($query) => $query->where('company_id', $companyId))->orderBy('name')->get(),
             'statuses' => EmploymentStatus::query()->visibleTo($user)->when($companyId, fn ($query) => $query->where('company_id', $companyId))->orderBy('name')->get(),
             'roles' => Role::query()

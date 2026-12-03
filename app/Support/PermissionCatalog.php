@@ -16,7 +16,6 @@ class PermissionCatalog
         $modules = [
             'companies' => 'Companies',
             'departments' => 'Departments',
-            'designations' => 'Designations',
             'employee_types' => 'Employee types',
             'employment_statuses' => 'Employment statuses',
             'work_calendars' => 'Work calendars',

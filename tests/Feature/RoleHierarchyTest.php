@@ -105,7 +105,6 @@ class RoleHierarchyTest extends TestCase
         $this->actingAsScoped($hr)
             ->put(route('employees.update', $target), [
                 'department_id' => $org['department']->id,
-                'designation_id' => $org['designation']->id,
                 'employee_type_id' => $org['type']->id,
                 'employment_status_id' => $org['status']->id,
                 'first_name' => 'Test',
@@ -145,7 +144,6 @@ class RoleHierarchyTest extends TestCase
 
         $payload = [
             'department_id' => $org['department']->id,
-            'designation_id' => $org['designation']->id,
             'employee_type_id' => $org['type']->id,
             'employment_status_id' => $org['status']->id,
             'first_name' => 'Test',
@@ -186,7 +184,6 @@ class RoleHierarchyTest extends TestCase
 
         $base = [
             'department_id' => $org['department']->id,
-            'designation_id' => $org['designation']->id,
             'employee_type_id' => $org['type']->id,
             'employment_status_id' => $org['status']->id,
             'first_name' => 'Lead',
@@ -207,7 +204,6 @@ class RoleHierarchyTest extends TestCase
         $this->actingAsScoped($hr)
             ->post(route('employees.store'), [
                 'department_id' => $org['department']->id,
-                'designation_id' => $org['designation']->id,
                 'employee_type_id' => $org['type']->id,
                 'employment_status_id' => $org['status']->id,
                 'first_name' => 'New',
@@ -221,7 +217,6 @@ class RoleHierarchyTest extends TestCase
         $this->actingAsScoped($hr)
             ->post(route('employees.store'), [
                 'department_id' => $org['department']->id,
-                'designation_id' => $org['designation']->id,
                 'employee_type_id' => $org['type']->id,
                 'employment_status_id' => $org['status']->id,
                 'first_name' => 'New',
@@ -263,7 +258,6 @@ class RoleHierarchyTest extends TestCase
         $this->actingAsScoped($hr)
             ->post(route('employees.store'), [
                 'department_id' => $org['department']->id,
-                'designation_id' => $org['designation']->id,
                 'employee_type_id' => $org['type']->id,
                 'employment_status_id' => $org['status']->id,
                 'first_name' => 'Kajal',
@@ -281,5 +275,80 @@ class RoleHierarchyTest extends TestCase
         $this->assertNotNull($saved->user);
         $this->assertTrue($saved->user->hasRole('manager'));
         $this->assertSame('kajal.login@autotechmotors.com', $saved->user->email);
+    }
+
+    public function test_parent_field_follows_selected_role_has_parent(): void
+    {
+        $org = $this->makeCompany('RLP');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $hrRole = Role::query()->where('slug', 'hr-admin')->firstOrFail();
+        $managerRole = Role::query()->where('slug', 'manager')->firstOrFail();
+        $directorRole = Role::query()->where('slug', 'director')->firstOrFail();
+
+        $create = $this->actingAsScoped($hr)
+            ->get(route('employees.create'))
+            ->assertOk()
+            ->assertSee('data-parent-wrap', false)
+            ->assertSee('data-has-parent="1"', false)
+            ->assertSee('data-has-parent="0"', false)
+            ->assertSee('data-search', false);
+
+        $this->assertMatchesRegularExpression('/<div class="ef-parent" data-parent-wrap\s+hidden/', $create->getContent());
+
+        $base = [
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'first_name' => 'Lead',
+            'last_name' => 'NoParent',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+        ];
+
+        $this->actingAsScoped($hr)
+            ->post(route('employees.store'), $base + ['role_id' => $hrRole->id])
+            ->assertRedirect();
+
+        $lead = Employee::query()->where('first_name', 'Lead')->where('last_name', 'NoParent')->firstOrFail();
+        $this->assertSame($hrRole->id, $lead->role_id);
+        $this->assertNull($lead->reporting_manager_id);
+
+        $this->actingAsScoped($hr)
+            ->post(route('employees.store'), $base + [
+                'first_name' => 'New',
+                'last_name' => 'NeedsParent',
+                'role_id' => $managerRole->id,
+            ])
+            ->assertSessionHasErrors('reporting_manager_id');
+
+        $child = $this->makeEmployee($org, 'KID1');
+        $child->update([
+            'role_id' => $managerRole->id,
+            'reporting_manager_id' => $lead->id,
+        ]);
+
+        $editManager = $this->actingAsScoped($hr)
+            ->get(route('employees.edit', $child))
+            ->assertOk();
+        $this->assertDoesNotMatchRegularExpression('/<div class="ef-parent" data-parent-wrap\s+hidden/', $editManager->getContent());
+
+        $this->actingAsScoped($hr)
+            ->put(route('employees.update', $child), $base + [
+                'first_name' => 'Test',
+                'last_name' => 'KID1',
+                'role_id' => $directorRole->id,
+                'reporting_manager_id' => '',
+                'movement_reason' => 'Director has no parent',
+            ])
+            ->assertRedirect();
+
+        $child->refresh();
+        $this->assertSame($directorRole->id, $child->role_id);
+        $this->assertNull($child->reporting_manager_id);
+
+        $editDirector = $this->actingAsScoped($hr)
+            ->get(route('employees.edit', $child))
+            ->assertOk();
+        $this->assertMatchesRegularExpression('/<div class="ef-parent" data-parent-wrap\s+hidden/', $editDirector->getContent());
     }
 }

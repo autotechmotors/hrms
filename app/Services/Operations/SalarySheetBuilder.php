@@ -26,7 +26,7 @@ class SalarySheetBuilder
         $employees = Employee::query()
             ->where('company_id', $companyId)
             ->whereIn('id', $employeeIds)
-            ->with(['department', 'designation'])
+            ->with(['department', 'employeeType'])
             ->orderBy('employee_code')
             ->get();
 

@@ -42,7 +42,7 @@ class DashboardController extends Controller
                 ->whereIn('employee_id', (clone $employees)->select('employees.id'))
                 ->where('fnf_status', '!=', 'completed')
                 ->count(),
-            'recentEmployees' => (clone $employees)->with(['department', 'designation', 'employmentStatus'])->latest()->limit(6)->get(),
+            'recentEmployees' => (clone $employees)->with(['department', 'employeeType', 'employmentStatus'])->latest()->limit(6)->get(),
             'departmentRows' => Department::query()
                 ->visibleTo($user)
                 ->orderBy('name')

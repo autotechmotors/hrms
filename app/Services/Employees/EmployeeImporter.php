@@ -3,7 +3,6 @@
 namespace App\Services\Employees;
 
 use App\Models\Department;
-use App\Models\Designation;
 use App\Models\Employee;
 use App\Models\EmployeeType;
 use App\Models\EmploymentStatus;
@@ -26,7 +25,6 @@ class EmployeeImporter
         'phone',
         'joining_date',
         'department_code',
-        'designation_code',
         'employee_type_code',
         'employment_status_code',
         'reporting_manager_code',
@@ -71,13 +69,9 @@ class EmployeeImporter
             $joining = $this->normalizeDate($row[$indexes['joining_date']] ?? null);
 
             $department = Department::query()->where('company_id', $companyId)->where('code', strtoupper($read('department_code')))->first();
-            $designation = Designation::query()->where('company_id', $companyId)->where('code', strtoupper($read('designation_code')))->first();
-            $typeFromSheet = $read('employee_type_code') === ''
+            $type = $read('employee_type_code') === ''
                 ? null
                 : EmployeeType::query()->where('company_id', $companyId)->where('code', strtoupper($read('employee_type_code')))->first();
-            $type = $designation?->employee_type_id
-                ? EmployeeType::query()->find($designation->employee_type_id)
-                : $typeFromSheet;
             $status = EmploymentStatus::query()->where('company_id', $companyId)->where('code', strtoupper($read('employment_status_code')))->first();
 
             $rowErrors = [];
@@ -87,14 +81,8 @@ class EmployeeImporter
             if (! $department) {
                 $rowErrors[] = 'department code was not found';
             }
-            if (! $designation) {
-                $rowErrors[] = 'designation code was not found';
-            }
-            if ($designation?->employee_type_id && $read('employee_type_code') !== '' && (! $typeFromSheet || (int) $typeFromSheet->id !== (int) $designation->employee_type_id)) {
-                $rowErrors[] = 'employee type code does not match the designation category';
-            }
             if (! $type) {
-                $rowErrors[] = 'designation has no employment category';
+                $rowErrors[] = 'employee type code was not found';
             }
             if (! $status) {
                 $rowErrors[] = 'employment status code was not found';
@@ -130,7 +118,6 @@ class EmployeeImporter
                 'phone' => $read('phone'),
                 'joining_date' => $joining,
                 'department_id' => $department->id,
-                'designation_id' => $designation->id,
                 'employee_type_id' => $type->id,
                 'employment_status_id' => $status->id,
                 'reporting_manager_id' => $managerId,
