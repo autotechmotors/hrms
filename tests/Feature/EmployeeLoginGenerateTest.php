@@ -20,7 +20,7 @@ class EmployeeLoginGenerateTest extends TestCase
         $this->seedAccess();
     }
 
-    public function test_generate_logins_covers_every_role_and_roleless_people(): void
+    public function test_generate_logins_covers_every_person_without_role_requirement(): void
     {
         $org = $this->makeCompany('LG1');
         $managerRole = Role::query()->where('slug', 'manager')->firstOrFail();
@@ -39,33 +39,33 @@ class EmployeeLoginGenerateTest extends TestCase
         $orphan = $this->makeEmployee($org, 'ORPH1');
         $orphan->update(['role_id' => null, 'first_name' => 'Orphan', 'last_name' => 'Person']);
 
+        Role::query()->where('slug', 'employee')->update(['is_active' => false]);
+
         $exit = Artisan::call('employees:generate-logins', ['--force' => true]);
         $this->assertSame(0, $exit);
 
         foreach ([$boss, $manager, $worker, $orphan] as $person) {
             $person->refresh();
-            $this->assertNotNull($person->role_id, $person->employee_code);
             $this->assertNotEmpty($person->generated_password, $person->employee_code);
             $this->assertNotNull($person->user, $person->employee_code);
             $this->assertTrue(Hash::check($person->generated_password, $person->user->password), $person->employee_code);
         }
 
-        $this->assertSame($employeeRole->id, $orphan->role_id);
+        $this->assertNull($orphan->role_id);
 
         $this->post('/logout');
         $this->post('/login', [
-            'employee_id' => $manager->employee_code,
-            'password' => $manager->generated_password,
+            'employee_id' => $orphan->employee_code,
+            'password' => $orphan->generated_password,
         ])->assertRedirect();
-        $this->assertAuthenticatedAs($manager->user);
+        $this->assertAuthenticatedAs($orphan->user);
     }
 
     public function test_generate_logins_force_resets_existing_password(): void
     {
         $org = $this->makeCompany('LG2');
-        $role = Role::query()->where('slug', 'employee')->firstOrFail();
         $person = $this->makeEmployee($org, 'RST01');
-        $person->update(['role_id' => $role->id, 'first_name' => 'Kiran', 'last_name' => 'Shah']);
+        $person->update(['role_id' => null, 'first_name' => 'Kiran', 'last_name' => 'Shah']);
 
         Artisan::call('employees:generate-logins', ['--force' => true]);
         $first = $person->fresh()->generated_password;

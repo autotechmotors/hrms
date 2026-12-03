@@ -3,7 +3,6 @@
 namespace App\Services\Employees;
 
 use App\Models\Employee;
-use App\Models\Role;
 use App\Models\User;
 use App\Models\UserScope;
 use Illuminate\Support\Facades\DB;
@@ -13,13 +12,15 @@ class EmployeeLoginService
 {
     /**
      * Ensure the employee has a User login and a GMS-style generated password.
+     * No role is required — every employee can get ID + password.
      *
-     * @return array{employee_id: string, password: string}|null
+     * @return array{employee_id: string, password: string}
      */
-    public function ensure(Employee $employee, bool $resetPassword = false, ?User $actor = null, ?int $fallbackRoleId = null): ?array
+    public function ensure(Employee $employee, bool $resetPassword = false, ?User $actor = null, ?int $fallbackRoleId = null): array
     {
         $employee->loadMissing(['role', 'user']);
 
+        // Optional only: if caller passes a fallback and person has no role, attach it.
         if (! $employee->role_id && $fallbackRoleId) {
             $employee->forceFill(['role_id' => $fallbackRoleId])->save();
             $employee->unsetRelation('role');
@@ -27,10 +28,6 @@ class EmployeeLoginService
         }
 
         $role = $employee->role;
-
-        if (! $role || ! $role->is_active) {
-            return null;
-        }
 
         return DB::transaction(function () use ($employee, $role, $resetPassword, $actor): array {
             $employee->refresh();
@@ -43,7 +40,7 @@ class EmployeeLoginService
                 $employee->setRelation('user', $user);
             }
 
-            if ($user->isSuperAdmin() && $role->slug !== 'super-admin' && $actor && ! $actor->isSuperAdmin()) {
+            if ($user->isSuperAdmin() && $role && $role->slug !== 'super-admin' && $actor && ! $actor->isSuperAdmin()) {
                 throw ValidationException::withMessages(['role_id' => 'Only a Super Admin can remove the Super Admin role.']);
             }
 
@@ -70,8 +67,10 @@ class EmployeeLoginService
                 }
             }
 
-            $user->roles()->sync([$role->id]);
-            $user->unsetRelation('roles');
+            if ($role) {
+                $user->roles()->sync([$role->id]);
+                $user->unsetRelation('roles');
+            }
 
             UserScope::query()->updateOrCreate([
                 'user_id' => $user->id,
@@ -113,11 +112,6 @@ class EmployeeLoginService
             ->first();
 
         return $employee?->user;
-    }
-
-    public function defaultEmployeeRoleId(): ?int
-    {
-        return Role::query()->where('slug', 'employee')->where('is_active', true)->value('id');
     }
 
     private function claimOrCreateUser(Employee $employee, string $email, bool &$resetPassword): User

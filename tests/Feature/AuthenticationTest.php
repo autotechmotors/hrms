@@ -21,19 +21,21 @@ class AuthenticationTest extends TestCase
         $this->seedAccess();
     }
 
-    public function test_user_without_a_staff_role_cannot_sign_in(): void
+    public function test_user_without_employee_or_role_cannot_sign_in(): void
     {
-        $org = $this->makeCompany('AUTH0');
-        $employee = $this->makeEmployee($org, 'NOLOGIN');
-        $user = User::factory()->create(['is_active' => true]);
-        $employee->update(['user_id' => $user->id]);
+        $user = User::factory()->create([
+            'email' => 'norole@hrms.test',
+            'password' => 'password',
+            'is_active' => true,
+        ]);
 
         $this->post('/login', [
-            'employee_id' => 'NOLOGIN',
+            'employee_id' => 'norole@hrms.test',
             'password' => 'password',
         ])->assertRedirect()->assertSessionHas('error');
 
         $this->assertGuest();
+        $this->assertFalse($user->fresh()->hasStaffLogin());
     }
 
     public function test_employee_id_and_generated_password_sign_in(): void

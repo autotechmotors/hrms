@@ -112,9 +112,14 @@ class User extends Authenticatable
 
     public function hasStaffLogin(): bool
     {
-        $this->loadMissing('roles');
+        $this->loadMissing(['roles', 'employee']);
 
-        return $this->roles->contains(fn (Role $role) => $role->is_active);
+        if ($this->roles->contains(fn (Role $role) => $role->is_active)) {
+            return true;
+        }
+
+        // Employee ID login: linked people can sign in even before a role is assigned.
+        return $this->employee !== null;
     }
 
     public function sendPasswordResetNotification($token): void
