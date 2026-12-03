@@ -19,7 +19,7 @@
                     </div>
                 </div>
             </div>
-            <p>Choose the dates, one department, and the people. Pay follows the hours worked, then unpaid leave and advances in those dates come off.</p>
+            <p>Hours based people get a salary sheet. Piece based people only open an attendance list for the same dates — no salary amount is counted.</p>
         </div>
         <a class="btn" href="{{ route('hours-pay.index') }}">Hours &amp; pay</a>
     </div>
@@ -51,6 +51,7 @@
                         </select>
                     </label>
                     <div class="sg-actions">
+                        <button class="btn" type="submit" formaction="{{ route('salary-sheets.attendance') }}" formmethod="get">Attendance list</button>
                         <button class="btn pr" type="submit">Generate salary</button>
                     </div>
                 </div>

@@ -16,13 +16,23 @@
 
     <div class="ph">
         <div>
-            <h1>{{ $sheet->title }}</h1>
+            <div class="sg-title">
+                <h1>{{ $sheet->title }}</h1>
+                @include('operations.salary-sheets._help', ['id' => 'sgSheetHelp', 'wide' => true])
+            </div>
             <p>{{ $sheet->starts_on->format('d M Y') }} – {{ $sheet->ends_on->format('d M Y') }} · {{ $sheet->lines->count() }} {{ $sheet->lines->count() === 1 ? 'person' : 'people' }}</p>
         </div>
         <div class="sg-ops">
             <a class="btn" href="{{ route('salary-sheets.index') }}">History</a>
             <a class="btn" href="{{ route('salary-sheets.excel', $sheet) }}">Excel</a>
             <a class="btn pr" href="{{ route('salary-sheets.pdf', $sheet) }}">PDF</a>
+            @if($canDelete ?? false)
+                <form class="sg-del" method="post" action="{{ route('salary-sheets.destroy', $sheet) }}" data-confirm="{{ __('Delete “:title”? This cannot be undone.', ['title' => $sheet->title]) }}">
+                    @csrf
+                    @method('delete')
+                    <button class="btn er" type="submit" title="{{ __('Delete') }}" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="14" /> {{ __('Delete') }}</button>
+                </form>
+            @endif
         </div>
     </div>
 
@@ -34,9 +44,6 @@
         <div class="card kp"><small>Other deductions</small><b>₹{{ number_format($deductions, 2) }}</b><span>Advances are the deduction</span></div>
         <div class="card kp"><small>Net</small><b>₹{{ number_format($net, 2) }}</b><span>Earned minus advances and other deductions</span></div>
     </div>
-
-    <p class="sg-formula">Day pay = monthly salary ÷ the real days in that month. Completing Sunday pays the same day as completing Monday. A night shift does not work Sunday: that day is paid and has no cutoff. Late and early minutes are cut at the Monday–Saturday minute rate. A missing punch on a working day cuts the whole day. A public holiday and a person’s own paid day pay the full day. Unpaid leave pays nothing. Overtime after the shift end is a separate line. An advance is taken in full when its date falls inside this range. Excel and PDF next to a name download that person’s full sheet.</p>
-    <p class="sg-legend"><b>P</b> present · <b>A</b> absent · <b>L</b> leave, no cutoff · <b>UL</b> leave, salary cutoff · <b>H</b> company holiday, paid · <b>N</b> Sunday off, paid, no punch. The day grid names the holiday, the leave, and any gate pass. Late and early leave are minutes against the clock window.</p>
 
     @foreach($sheet->lines as $line)
         @php

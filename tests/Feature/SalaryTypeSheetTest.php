@@ -38,7 +38,27 @@ class SalaryTypeSheetTest extends TestCase
                 'department_id' => $org['department']->id,
                 'employee_ids' => [$piece->id],
             ])
-            ->assertSessionHasErrors('employee_ids');
+            ->assertRedirect(route('salary-sheets.attendance', [
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-07',
+                'department_id' => $org['department']->id,
+                'employee_ids' => [$piece->id],
+            ]));
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.attendance', [
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-07',
+                'department_id' => $org['department']->id,
+                'employee_ids' => [$piece->id],
+            ]))
+            ->assertOk()
+            ->assertSee('Attendance list')
+            ->assertSee('PCE')
+            ->assertSee('no salary amounts')
+            ->assertDontSee('Net pay')
+            ->assertDontSee('Monthly')
+            ->assertDontSee('Earned');
 
         $this->actingAsScoped($hr)
             ->post(route('salary-sheets.store'), [
@@ -54,9 +74,12 @@ class SalaryTypeSheetTest extends TestCase
                 'starts_on' => '2026-11-01',
                 'ends_on' => '2026-11-07',
                 'department_id' => $org['department']->id,
-                'employee_ids' => [$ready->id],
+                'employee_ids' => [$ready->id, $piece->id],
             ])
             ->assertRedirect();
+
+        $this->assertDatabaseHas('salary_sheet_lines', ['employee_id' => $ready->id]);
+        $this->assertDatabaseMissing('salary_sheet_lines', ['employee_id' => $piece->id]);
     }
 
     public function test_piece_based_person_cannot_save_monthly_salary(): void
@@ -91,5 +114,41 @@ class SalaryTypeSheetTest extends TestCase
                 'joining_date' => '2026-04-01',
             ])
             ->assertSessionHasErrors('salary_type');
+    }
+
+    public function test_salary_sheet_row_can_be_deleted(): void
+    {
+        $org = $this->makeCompany('DEL');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $person = $this->makeEmployee($org, 'D1');
+        $sheet = \App\Models\SalarySheet::query()->create([
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'title' => 'Delete me',
+            'starts_on' => '2026-11-01',
+            'ends_on' => '2026-11-07',
+            'status' => 'pending',
+        ]);
+        \App\Models\SalarySheetLine::query()->create([
+            'salary_sheet_id' => $sheet->id,
+            'employee_id' => $person->id,
+            'earned' => 1000,
+            'net' => 1000,
+            'days' => [],
+            'breakdown' => [],
+        ]);
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.index'))
+            ->assertOk()
+            ->assertSee('Delete me', false)
+            ->assertSee('salary-sheets/'.$sheet->id, false);
+
+        $this->actingAsScoped($hr)
+            ->delete(route('salary-sheets.destroy', $sheet))
+            ->assertRedirect(route('salary-sheets.index'));
+
+        $this->assertDatabaseMissing('salary_sheets', ['id' => $sheet->id]);
+        $this->assertDatabaseMissing('salary_sheet_lines', ['salary_sheet_id' => $sheet->id]);
     }
 }

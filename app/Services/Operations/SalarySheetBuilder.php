@@ -26,6 +26,7 @@ class SalarySheetBuilder
         $employees = Employee::query()
             ->where('company_id', $companyId)
             ->whereIn('id', $employeeIds)
+            ->where('salary_type', Employee::SALARY_HOURS)
             ->with(['department', 'employeeType'])
             ->orderBy('employee_code')
             ->get();

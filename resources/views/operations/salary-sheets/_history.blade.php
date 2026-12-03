@@ -1,3 +1,7 @@
+@php
+    $canDecide = $canDecide ?? false;
+    $canDelete = $canDelete ?? false;
+@endphp
 <div class="sg-history" data-live-list="salary-sheets" data-page="{{ $sheets->currentPage() }}" data-last="{{ $sheets->lastPage() }}">
     <div class="tw">
         <table class="sg-table">
@@ -8,12 +12,12 @@
                 <th>{{ __('People') }}</th>
                 <th>{{ __('Net') }}</th>
                 <th>{{ __('Status') }}</th>
-                <th></th>
+                <th class="sg-act">{{ __('Actions') }}</th>
             </tr>
             </thead>
             <tbody data-list-rows>
             @forelse($sheets as $row)
-                <tr>
+                <tr data-sheet-row="{{ $row->id }}">
                     @php
                         $badge = match ($row->status) {
                             'approved' => 'ok',
@@ -37,14 +41,23 @@
                     <td>{{ $row->lines_count }}</td>
                     <td class="sg-money">₹{{ number_format((float) $row->lines_sum_net, 2) }}</td>
                     <td><span class="b {{ $badge }}">{{ $label }}</span></td>
-                    <td class="sg-ops">
-                        @if($canDecide && $row->status === 'pending')
-                            <button class="btn sm pr sg-approve" type="button" data-url="{{ route('salary-sheets.approve', $row) }}">Approve</button>
-                            <button class="btn sm sg-reject" type="button" data-url="{{ route('salary-sheets.reject', $row) }}">Reject</button>
-                        @endif
-                        <a class="btn sm" href="{{ route('salary-sheets.show', $row) }}">View</a>
-                        <a class="btn sm" href="{{ route('salary-sheets.excel', $row) }}">Excel</a>
-                        <a class="btn sm" href="{{ route('salary-sheets.pdf', $row) }}">PDF</a>
+                    <td class="sg-act">
+                        <div class="sg-ops">
+                            @if($canDecide && $row->status === 'pending')
+                                <button class="btn sm pr sg-approve" type="button" data-url="{{ route('salary-sheets.approve', $row) }}">Approve</button>
+                                <button class="btn sm sg-reject" type="button" data-url="{{ route('salary-sheets.reject', $row) }}">Reject</button>
+                            @endif
+                            <a class="ib" href="{{ route('salary-sheets.show', $row) }}" title="{{ __('View') }}" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
+                            <a class="ib" href="{{ route('salary-sheets.excel', $row) }}" title="Excel" aria-label="Excel"><x-i name="dl" :size="15" /></a>
+                            <a class="ib" href="{{ route('salary-sheets.pdf', $row) }}" title="PDF" aria-label="PDF"><x-i name="dl" :size="15" /></a>
+                            @if($canDelete)
+                                <form class="sg-del" method="post" action="{{ route('salary-sheets.destroy', $row) }}" data-confirm="{{ __('Delete “:title”? This cannot be undone.', ['title' => $row->title]) }}">
+                                    @csrf
+                                    @method('delete')
+                                    <button class="ib er" type="submit" title="{{ __('Delete') }}" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
+                                </form>
+                            @endif
+                        </div>
                     </td>
                 </tr>
             @empty

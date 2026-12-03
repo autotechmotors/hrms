@@ -145,8 +145,10 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
 
     Route::get('salary-sheets', [SalarySheetController::class, 'index'])->name('salary-sheets.index');
     Route::get('salary-sheets/people', [SalarySheetController::class, 'people'])->name('salary-sheets.people');
+    Route::get('salary-sheets/attendance', [SalarySheetController::class, 'attendance'])->name('salary-sheets.attendance');
     Route::post('salary-sheets', [SalarySheetController::class, 'store'])->name('salary-sheets.store');
     Route::get('salary-sheets/{salarySheet}', [SalarySheetController::class, 'show'])->name('salary-sheets.show');
+    Route::delete('salary-sheets/{salarySheet}', [SalarySheetController::class, 'destroy'])->name('salary-sheets.destroy');
     Route::post('salary-sheets/{salarySheet}/approve', [SalarySheetController::class, 'approve'])->name('salary-sheets.approve');
     Route::post('salary-sheets/{salarySheet}/reject', [SalarySheetController::class, 'reject'])->name('salary-sheets.reject');
     Route::get('salary-sheets/{salarySheet}/excel', [SalarySheetController::class, 'excel'])->name('salary-sheets.excel');
