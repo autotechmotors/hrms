@@ -130,6 +130,33 @@ class FaceAccess
             ->values();
     }
 
+    /**
+     * Hand the door change to the office link. The web request does not wait on the terminal.
+     */
+    public function queueDoor(Employee $employee, bool $inDoor, bool $blocked): void
+    {
+        $code = trim((string) $employee->employee_code);
+        $name = trim((string) $employee->full_name);
+        if ($code === '' || $name === '') {
+            return;
+        }
+
+        $devices = $inDoor
+            ? $this->inTerminals((int) $employee->company_id)
+            : $this->gateTerminals((int) $employee->company_id);
+        $jobs = app(HikvisionJobs::class);
+        foreach ($devices as $device) {
+            $jobs->push([
+                'kind' => 'face-access',
+                'employee_id' => $employee->id,
+                'register_id' => $device->register_id,
+                'code' => $code,
+                'name' => $name,
+                'enabled' => ! $blocked,
+            ]);
+        }
+    }
+
     public function syncOpen(): int
     {
         $this->reflectDevices();
