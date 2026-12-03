@@ -162,11 +162,11 @@ class EmployeeService
 
             $hasCatalog = Employee::query()
                 ->where('company_id', $companyId)
-                ->canManagePeople()
+                ->parentCandidates()
                 ->exists();
             $keepingCurrent = $employee && (int) $employee->reporting_manager_id === (int) $manager->id;
-            if ($hasCatalog && ! $keepingCurrent && ! $manager->canBeReportingManager()) {
-                throw ValidationException::withMessages(['reporting_manager_id' => 'Select someone whose role can have children.']);
+            if ($hasCatalog && ! $keepingCurrent && ! $manager->isParentCandidate()) {
+                throw ValidationException::withMessages(['reporting_manager_id' => 'Select someone whose role can have children, or who already has people under them.']);
             }
         }
 

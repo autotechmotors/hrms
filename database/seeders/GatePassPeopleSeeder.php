@@ -308,7 +308,10 @@ class GatePassPeopleSeeder extends Seeder
             'scope_type' => 'company',
             'scope_id' => $companyId,
         ]);
-        $employee->update(['user_id' => $user->id]);
+        $employee->update([
+            'user_id' => $user->id,
+            'role_id' => $roleId ?: $employee->role_id,
+        ]);
     }
 
     private function gmsAdminUser(): void

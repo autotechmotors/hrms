@@ -70,6 +70,60 @@ class RoleHierarchyTest extends TestCase
         $this->assertTrue($employee->fresh()->needsReportingManager());
     }
 
+    public function test_parent_list_includes_tree_parents_and_login_roles_without_role_id(): void
+    {
+        $org = $this->makeCompany('RLP');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $directorRole = Role::query()->where('slug', 'director')->firstOrFail();
+        $headRole = Role::query()->where('slug', 'head')->firstOrFail();
+
+        $vipul = $this->makeEmployee($org, 'VIP1');
+        $vipulUser = $this->makeUser('director', $org['company']);
+        $vipul->update(['user_id' => $vipulUser->id, 'role_id' => null]);
+
+        $legacy = $this->makeEmployee($org, 'LEG1');
+        $child = $this->makeEmployee($org, 'CHD1');
+        $child->update(['reporting_manager_id' => $legacy->id]);
+
+        $this->assertTrue($vipul->fresh()->canBeReportingManager());
+        $this->assertTrue($legacy->fresh()->isParentCandidate());
+        $this->assertFalse($legacy->fresh()->canBeReportingManager());
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.create'))
+            ->assertOk()
+            ->assertSee('VIP1')
+            ->assertSee('LEG1');
+
+        $target = $this->makeEmployee($org, 'HEAD1');
+        $this->actingAsScoped($hr)
+            ->get(route('employees.edit', $target))
+            ->assertOk()
+            ->assertSee('VIP1')
+            ->assertSee('LEG1');
+
+        $this->actingAsScoped($hr)
+            ->put(route('employees.update', $target), [
+                'department_id' => $org['department']->id,
+                'designation_id' => $org['designation']->id,
+                'employee_type_id' => $org['type']->id,
+                'employment_status_id' => $org['status']->id,
+                'first_name' => 'Test',
+                'last_name' => 'HEAD1',
+                'joining_date' => '2026-04-01',
+                'salary_type' => 'hours',
+                'role_id' => $headRole->id,
+                'reporting_manager_id' => $legacy->id,
+                'movement_reason' => 'Assign Head under legacy parent',
+            ])
+            ->assertRedirect();
+
+        $this->assertSame($legacy->id, $target->fresh()->reporting_manager_id);
+        $this->assertSame($headRole->id, $target->fresh()->role_id);
+        $this->assertTrue($vipul->fresh()->canBeReportingManager());
+        $this->assertNotNull($directorRole->id);
+    }
+
     public function test_employee_with_parent_role_must_select_a_manager_from_child_roles(): void
     {
         $org = $this->makeCompany('RL2');

@@ -153,11 +153,11 @@
                             </x-select-field>
                             <p class="form-text" id="parentHint" data-empty="{{ $managers->isEmpty() ? '1' : '0' }}">
                                 @if($managers->isEmpty())
-                                    Nobody is listed yet. Save a person with a role that has “It has child” on, and they will show up here.
+                                    Nobody is listed yet. First save a Director (or another role with “It has child” on) on a person — they will show up here as parents.
                                 @elseif($needsReportingManager ?? false)
-                                    This role has a parent. Choose someone whose role has “It has child” on.
+                                    This role has a parent. Choose someone whose role has “It has child” on, or who already has people under them.
                                 @else
-                                    Who this person works under. The list is only people whose role has “It has child” on.
+                                    Who this person works under. The list is people whose role has “It has child” on, or who already have people under them.
                                 @endif
                             </p>
                         </div>
@@ -393,12 +393,12 @@
             }
         }
 
-        if (needs) {
-            hint.textContent = 'This role has a parent. Choose someone whose role has “It has child” on.';
-        } else if (hint.getAttribute('data-empty') === '1') {
-            hint.textContent = 'Nobody is listed yet. Save a person with a role that has “It has child” on, and they will show up here.';
+        if (hint.getAttribute('data-empty') === '1') {
+            hint.textContent = 'Nobody is listed yet. First save a Director (or another role with “It has child” on) on a person — they will show up here as parents.';
+        } else if (needs) {
+            hint.textContent = 'This role has a parent. Choose someone whose role has “It has child” on, or who already has people under them.';
         } else {
-            hint.textContent = 'Who this person works under. The list is only people whose role has “It has child” on.';
+            hint.textContent = 'Who this person works under. The list is people whose role has “It has child” on, or who already have people under them.';
         }
     }
 

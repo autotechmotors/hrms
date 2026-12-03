@@ -661,7 +661,7 @@ class EmployeeController extends Controller
 
         $managers = (clone $catalog)
             ->where(function ($query) use ($employee): void {
-                $query->canManagePeople();
+                $query->parentCandidates();
                 if ($employee?->reporting_manager_id) {
                     $query->orWhere($query->getModel()->getQualifiedKeyName(), $employee->reporting_manager_id);
                 }

@@ -196,6 +196,15 @@ class Employee extends Model
         );
     }
 
+    public function isParentCandidate(): bool
+    {
+        if ($this->canBeReportingManager()) {
+            return true;
+        }
+
+        return $this->directReports()->exists();
+    }
+
     public function scopeCanManagePeople(Builder $query): Builder
     {
         return $query->where(function (Builder $inner): void {
@@ -206,6 +215,17 @@ class Employee extends Model
                 'user.roles',
                 fn (Builder $roles) => $roles->where('has_child', true)->where('is_active', true)
             );
+        });
+    }
+
+    /**
+     * People who may appear in the Parent select: child-capable role, or already
+     * a parent in the reporting tree (legacy rows that never got role_id).
+     */
+    public function scopeParentCandidates(Builder $query): Builder
+    {
+        return $query->where(function (Builder $inner): void {
+            $inner->canManagePeople()->orWhereHas('directReports');
         });
     }
 
