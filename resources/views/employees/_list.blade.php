@@ -27,14 +27,13 @@
                     @endif
                     <th>{{ __('Employee') }}</th>
                     <th>{{ __('ID') }}</th>
-                    <th>{{ __('Department') }}</th>
                     <th>{{ __('Status') }}</th>
                     <th>{{ __('Checklist') }}</th>
-                    <th>{{ __('Access Credentials') }}</th>
-                    <th>{{ __('Blocked') }}</th>
-                    <th>{{ __('Suspend') }}</th>
-                    <th>{{ __('Out Door Closed') }}</th>
-                    <th class="el-act">Actions</th>
+                    <th title="{{ __('Access Credentials') }}">{{ __('Access') }}</th>
+                    <th title="{{ __('Blocked') }}">{{ __('Block') }}</th>
+                    <th title="{{ __('Suspend') }}">{{ __('IN') }}</th>
+                    <th title="{{ __('Out Door Closed') }}">{{ __('OUT') }}</th>
+                    <th class="el-act">{{ __('Actions') }}</th>
                 </tr>
             </thead>
             <tbody data-list-rows>
@@ -63,21 +62,20 @@
                         <a class="who el-link" href="{{ route('employees.show', $employee) }}">
                             <x-employee-avatar :employee="$employee" :size="32" />
                             <div>
-                                <span class="el-name"><b>{{ $employee->full_name }}</b><span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? 'Night' : 'Day' }}</span></span>
-                                <small>{{ $employee->department?->name ?? '—' }}</small>
+                                <span class="el-name"><b title="{{ $employee->full_name }}">{{ $employee->full_name }}</b></span>
+                                <small>{{ $employee->department?->name ?? '—' }} · {{ $night ? 'Night' : 'Day' }}</small>
                             </div>
                         </a>
                     </td>
                     <td><span class="el-id">{{ $employee->employee_code }}</span></td>
-                    <td>{{ $employee->department?->name ?? '—' }}</td>
                     <td><span class="b {{ $badge }}">{{ $status }}</span></td>
                     <td>
                         <div class="el-check">
                             <a class="el-pill {{ $hasDocs ? 'ok' : 'wn' }}" href="{{ route('employees.show', $employee) }}#documents" title="{{ $hasDocs ? 'Documents added' : 'Documents pending' }}">
-                                <span class="el-dot"></span>Docs {{ $hasDocs ? 'done' : 'pending' }}
+                                <span class="el-dot"></span>{{ __('Docs') }}
                             </a>
                             <a class="el-pill {{ $hasBank ? 'ok' : 'wn' }}" href="{{ route('employees.show', $employee) }}#bank" title="{{ $hasBank ? 'Bank details added' : 'Bank details pending' }}">
-                                <span class="el-dot"></span>Bank {{ $hasBank ? 'done' : 'pending' }}
+                                <span class="el-dot"></span>{{ __('Bank') }}
                             </a>
                         </div>
                     </td>
@@ -135,7 +133,7 @@
                 </tr>
             @empty
                 <tr data-list-empty>
-                    <td colspan="{{ $canBlock ? 11 : 10 }}" class="el-empty">No employees match your filters</td>
+                    <td colspan="{{ $canBlock ? 10 : 9 }}" class="el-empty">No employees match your filters</td>
                 </tr>
             @endforelse
             </tbody>
