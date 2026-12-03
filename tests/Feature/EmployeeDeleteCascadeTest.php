@@ -66,8 +66,6 @@ class EmployeeDeleteCascadeTest extends TestCase
             'reason' => 'Confirmed',
             'from_department_id' => $org['department']->id,
             'to_department_id' => $org['department']->id,
-            'from_designation_id' => $org['designation']->id,
-            'to_designation_id' => $org['designation']->id,
         ]);
         AttendanceDay::query()->create([
             'employee_id' => $employee->id,

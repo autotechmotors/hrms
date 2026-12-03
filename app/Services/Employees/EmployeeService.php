@@ -4,7 +4,6 @@ namespace App\Services\Employees;
 
 use App\Models\Company;
 use App\Models\Department;
-use App\Models\Designation;
 use App\Models\Employee;
 use App\Models\EmployeeCustomField;
 use App\Models\EmployeeCustomFieldValue;
@@ -81,7 +80,7 @@ class EmployeeService
 
             if (($placementChanged || $statusChanged) && blank($data['movement_reason'] ?? null)) {
                 throw ValidationException::withMessages([
-                    'movement_reason' => 'A reason is required when department, designation, manager, or status changes.',
+                    'movement_reason' => 'A reason is required when department, manager, or status changes.',
                 ]);
             }
 
@@ -93,8 +92,6 @@ class EmployeeService
                     'reason' => $data['movement_reason'],
                     'from_department_id' => $employee->department_id,
                     'to_department_id' => $data['department_id'],
-                    'from_designation_id' => $employee->designation_id,
-                    'to_designation_id' => $data['designation_id'],
                     'from_manager_id' => $employee->reporting_manager_id,
                     'to_manager_id' => $data['reporting_manager_id'] ?? null,
                     'created_by' => $actor->id,
@@ -130,22 +127,14 @@ class EmployeeService
         }
 
         $department = Department::query()->find($data['department_id'] ?? null);
-        $designation = Designation::query()->find($data['designation_id'] ?? null);
         $type = EmployeeType::query()->find($data['employee_type_id'] ?? null);
         $status = EmploymentStatus::query()->find($data['employment_status_id'] ?? null);
 
         if (! $department || (int) $department->company_id !== $companyId) {
             throw ValidationException::withMessages(['department_id' => 'Select a department from the chosen company.']);
         }
-        if (! $designation || (int) $designation->company_id !== $companyId) {
-            throw ValidationException::withMessages(['designation_id' => 'Select a designation from the chosen company.']);
-        }
-        if ($designation->employee_type_id) {
-            $data['employee_type_id'] = (int) $designation->employee_type_id;
-            $type = EmployeeType::query()->find($data['employee_type_id']);
-        }
         if (! $type || (int) $type->company_id !== $companyId) {
-            throw ValidationException::withMessages(['designation_id' => 'Set an employment category on this designation first.']);
+            throw ValidationException::withMessages(['employee_type_id' => 'Select a category from the chosen company.']);
         }
         if (! $status || (int) $status->company_id !== $companyId) {
             throw ValidationException::withMessages(['employment_status_id' => 'Select a status from the chosen company.']);
@@ -162,11 +151,11 @@ class EmployeeService
 
             $hasCatalog = Employee::query()
                 ->where('company_id', $companyId)
-                ->canManagePeople()
+                ->parentCandidates()
                 ->exists();
             $keepingCurrent = $employee && (int) $employee->reporting_manager_id === (int) $manager->id;
-            if ($hasCatalog && ! $keepingCurrent && ! $manager->canBeReportingManager()) {
-                throw ValidationException::withMessages(['reporting_manager_id' => 'Select someone whose role can have children.']);
+            if ($hasCatalog && ! $keepingCurrent && ! $manager->isParentCandidate()) {
+                throw ValidationException::withMessages(['reporting_manager_id' => 'Select someone whose role can have children, or who already has people under them.']);
             }
         }
 
@@ -196,10 +185,12 @@ class EmployeeService
             }
         }
 
-        $userNeedsParent = (bool) $employee?->user?->roles->contains(
-            fn (Role $linked) => $linked->requiresReportingManager()
-        );
-        if (($role?->requiresReportingManager() || $userNeedsParent) && empty($data['reporting_manager_id'])) {
+        $roleSubmitted = array_key_exists('role_id', $data);
+        $needsParent = $role?->requiresReportingManager();
+        if (! $roleSubmitted && $employee) {
+            $needsParent = $employee->needsReportingManager();
+        }
+        if ($needsParent && empty($data['reporting_manager_id'])) {
             throw ValidationException::withMessages(['reporting_manager_id' => 'This employee’s role requires a parent / reporting manager.']);
         }
 
@@ -262,7 +253,6 @@ class EmployeeService
     private function placementChanged(Employee $employee, array $data): bool
     {
         return (int) $employee->department_id !== (int) $data['department_id']
-            || (int) $employee->designation_id !== (int) $data['designation_id']
             || (int) ($employee->reporting_manager_id ?? 0) !== (int) ($data['reporting_manager_id'] ?? 0);
     }
 

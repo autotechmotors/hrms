@@ -4,7 +4,6 @@ namespace Database\Seeders;
 
 use App\Models\Company;
 use App\Models\Department;
-use App\Models\Designation;
 use App\Models\Employee;
 use App\Models\EmployeeType;
 use App\Models\EmploymentStatus;
@@ -43,14 +42,6 @@ class SampleRosterSeeder extends Seeder
                 );
             }
 
-            $designations = [];
-            foreach ($this->designations() as $code => $name) {
-                $designations[$code] = Designation::query()->updateOrCreate(
-                    ['company_id' => $company->id, 'code' => $code],
-                    ['name' => $name, 'employee_type_id' => $permanent->id, 'is_active' => true]
-                );
-            }
-
             $roles = Role::query()->whereIn('slug', [
                 'hr-admin', 'director', 'head', 'manager', 'employee', 'accounts', 'payroll-admin',
             ])->get()->keyBy('slug');
@@ -61,7 +52,6 @@ class SampleRosterSeeder extends Seeder
                     ['company_id' => $company->id, 'employee_code' => $row['code']],
                     [
                         'department_id' => $departments[$row['department']]->id,
-                        'designation_id' => $designations[$row['designation']]->id,
                         'employee_type_id' => $permanent->id,
                         'employment_status_id' => $confirmed->id,
                         'role_id' => $row['role'] ? $roles[$row['role']]->id : null,
@@ -82,7 +72,7 @@ class SampleRosterSeeder extends Seeder
                 ]);
             }
 
-            $this->command?->info('Sample roster ready: 10 departments, 12 designations, 13 employees (CHK01–CHK13).');
+            $this->command?->info('Sample roster ready: 10 departments, 13 employees (CHK01–CHK13).');
         });
     }
 
@@ -106,45 +96,24 @@ class SampleRosterSeeder extends Seeder
     }
 
     /**
-     * @return array<string, string>
-     */
-    private function designations(): array
-    {
-        return [
-            'DIR' => 'Director',
-            'HED' => 'Head',
-            'MGR' => 'Manager',
-            'EXE' => 'Executive',
-            'HRO' => 'HR Officer',
-            'SUP' => 'Supervisor',
-            'ENG' => 'Engineer',
-            'TEC' => 'Technician',
-            'OFC' => 'Officer',
-            'AST' => 'Assistant',
-            'CLK' => 'Clerk',
-            'OPR' => 'Operator',
-        ];
-    }
-
-    /**
-     * @return list<array{code: string, first: string, last: string, department: string, designation: string, role: ?string, parent: ?string}>
+     * @return list<array{code: string, first: string, last: string, department: string, role: ?string, parent: ?string}>
      */
     private function people(): array
     {
         return [
-            ['code' => 'CHK01', 'first' => 'Nisha', 'last' => 'Shah', 'department' => 'HR', 'designation' => 'HRO', 'role' => 'hr-admin', 'parent' => null],
-            ['code' => 'CHK02', 'first' => 'Amit', 'last' => 'Desai', 'department' => 'OPS', 'designation' => 'DIR', 'role' => 'director', 'parent' => 'CHK01'],
-            ['code' => 'CHK13', 'first' => 'Mehul', 'last' => 'Patel', 'department' => 'OPS', 'designation' => 'HED', 'role' => 'head', 'parent' => 'CHK02'],
-            ['code' => 'CHK03', 'first' => 'Priya', 'last' => 'Patel', 'department' => 'OPS', 'designation' => 'MGR', 'role' => 'manager', 'parent' => 'CHK13'],
-            ['code' => 'CHK04', 'first' => 'Ravi', 'last' => 'Shah', 'department' => 'FIN', 'designation' => 'MGR', 'role' => 'manager', 'parent' => 'CHK13'],
-            ['code' => 'CHK05', 'first' => 'Kiran', 'last' => 'Joshi', 'department' => 'SAL', 'designation' => 'MGR', 'role' => 'manager', 'parent' => 'CHK13'],
-            ['code' => 'CHK06', 'first' => 'Neha', 'last' => 'Trivedi', 'department' => 'PRD', 'designation' => 'SUP', 'role' => 'employee', 'parent' => 'CHK03'],
-            ['code' => 'CHK07', 'first' => 'Hardik', 'last' => 'Mehta', 'department' => 'PRD', 'designation' => 'ENG', 'role' => 'employee', 'parent' => 'CHK03'],
-            ['code' => 'CHK08', 'first' => 'Sonal', 'last' => 'Parmar', 'department' => 'QLT', 'designation' => 'OFC', 'role' => 'employee', 'parent' => 'CHK04'],
-            ['code' => 'CHK09', 'first' => 'Jay', 'last' => 'Modi', 'department' => 'ACC', 'designation' => 'AST', 'role' => 'accounts', 'parent' => 'CHK04'],
-            ['code' => 'CHK10', 'first' => 'Pooja', 'last' => 'Dave', 'department' => 'STR', 'designation' => 'CLK', 'role' => 'employee', 'parent' => 'CHK05'],
-            ['code' => 'CHK11', 'first' => 'Manish', 'last' => 'Rao', 'department' => 'IT', 'designation' => 'TEC', 'role' => 'employee', 'parent' => 'CHK05'],
-            ['code' => 'CHK12', 'first' => 'Bhavna', 'last' => 'Patel', 'department' => 'ADM', 'designation' => 'OPR', 'role' => 'payroll-admin', 'parent' => 'CHK01'],
+            ['code' => 'CHK01', 'first' => 'Nisha', 'last' => 'Shah', 'department' => 'HR', 'role' => 'hr-admin', 'parent' => null],
+            ['code' => 'CHK02', 'first' => 'Amit', 'last' => 'Desai', 'department' => 'OPS', 'role' => 'director', 'parent' => 'CHK01'],
+            ['code' => 'CHK13', 'first' => 'Mehul', 'last' => 'Patel', 'department' => 'OPS', 'role' => 'head', 'parent' => 'CHK02'],
+            ['code' => 'CHK03', 'first' => 'Priya', 'last' => 'Patel', 'department' => 'OPS', 'role' => 'manager', 'parent' => 'CHK13'],
+            ['code' => 'CHK04', 'first' => 'Ravi', 'last' => 'Shah', 'department' => 'FIN', 'role' => 'manager', 'parent' => 'CHK13'],
+            ['code' => 'CHK05', 'first' => 'Kiran', 'last' => 'Joshi', 'department' => 'SAL', 'role' => 'manager', 'parent' => 'CHK13'],
+            ['code' => 'CHK06', 'first' => 'Neha', 'last' => 'Trivedi', 'department' => 'PRD', 'role' => 'employee', 'parent' => 'CHK03'],
+            ['code' => 'CHK07', 'first' => 'Hardik', 'last' => 'Mehta', 'department' => 'PRD', 'role' => 'employee', 'parent' => 'CHK03'],
+            ['code' => 'CHK08', 'first' => 'Sonal', 'last' => 'Parmar', 'department' => 'QLT', 'role' => 'employee', 'parent' => 'CHK04'],
+            ['code' => 'CHK09', 'first' => 'Jay', 'last' => 'Modi', 'department' => 'ACC', 'role' => 'accounts', 'parent' => 'CHK04'],
+            ['code' => 'CHK10', 'first' => 'Pooja', 'last' => 'Dave', 'department' => 'STR', 'role' => 'employee', 'parent' => 'CHK05'],
+            ['code' => 'CHK11', 'first' => 'Manish', 'last' => 'Rao', 'department' => 'IT', 'role' => 'employee', 'parent' => 'CHK05'],
+            ['code' => 'CHK12', 'first' => 'Bhavna', 'last' => 'Patel', 'department' => 'ADM', 'role' => 'payroll-admin', 'parent' => 'CHK01'],
         ];
     }
 }

@@ -36,7 +36,7 @@ class Navigation
                 self::link('Settings', 'settings.edit', ['settings.*'], 'set', ['settings.manage'], 'settings'),
                 self::link('Roles & Permissions', 'roles.index', ['roles.*'], 'shield', ['roles.view'], 'roles & permissions'),
                 self::link('Departments', 'departments.index', ['departments.*'], 'building', ['departments.view'], 'departments'),
-                self::link('Designations', 'designations.index', ['designations.*', 'employee-types.*'], 'users', ['designations.view'], 'designations'),
+                self::link('Categories', 'employee-types.index', ['employee-types.*'], 'users', ['employee_types.view'], 'categories'),
                 self::link('Statuses', 'employment-statuses.index', ['employment-statuses.*'], 'set', ['employment_statuses.view'], 'statuses'),
                 self::link('Work calendars', 'work-calendars.index', ['work-calendars.*'], 'cal', ['work_calendars.view'], 'work calendars'),
                 self::link('Custom fields', 'custom-fields.index', ['custom-fields.*'], 'set', ['custom_fields.view'], 'custom fields'),

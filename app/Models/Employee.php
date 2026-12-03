@@ -19,7 +19,6 @@ class Employee extends Model
     protected $fillable = [
         'company_id',
         'department_id',
-        'designation_id',
         'employee_type_id',
         'employment_status_id',
         'role_id',
@@ -135,11 +134,6 @@ class Employee extends Model
         );
     }
 
-    public function designation(): BelongsTo
-    {
-        return $this->belongsTo(Designation::class);
-    }
-
     public function employeeType(): BelongsTo
     {
         return $this->belongsTo(EmployeeType::class);
@@ -196,6 +190,15 @@ class Employee extends Model
         );
     }
 
+    public function isParentCandidate(): bool
+    {
+        if ($this->canBeReportingManager()) {
+            return true;
+        }
+
+        return $this->directReports()->exists();
+    }
+
     public function scopeCanManagePeople(Builder $query): Builder
     {
         return $query->where(function (Builder $inner): void {
@@ -206,6 +209,17 @@ class Employee extends Model
                 'user.roles',
                 fn (Builder $roles) => $roles->where('has_child', true)->where('is_active', true)
             );
+        });
+    }
+
+    /**
+     * People who may appear in the Parent select: child-capable role, or already
+     * a parent in the reporting tree (legacy rows that never got role_id).
+     */
+    public function scopeParentCandidates(Builder $query): Builder
+    {
+        return $query->where(function (Builder $inner): void {
+            $inner->canManagePeople()->orWhereHas('directReports');
         });
     }
 

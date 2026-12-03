@@ -20,14 +20,13 @@ class EmployeeExporter
             'phone',
             'joining_date',
             'department',
-            'designation',
             'employee_type',
             'employment_status',
             'reporting_manager',
         ], null, 'A1');
 
         $row = 2;
-        $query->with(['department', 'designation', 'employeeType', 'employmentStatus', 'manager'])
+        $query->with(['department', 'employeeType', 'employmentStatus', 'manager'])
             ->orderBy('employee_code')
             ->chunk(200, function ($employees) use ($sheet, &$row): void {
                 foreach ($employees as $employee) {
@@ -38,7 +37,6 @@ class EmployeeExporter
                         $employee->phone,
                         optional($employee->joining_date)->toDateString(),
                         $employee->department?->name,
-                        $employee->designation?->name,
                         $employee->employeeType?->name,
                         $employee->employmentStatus?->name,
                         $employee->manager?->full_name,

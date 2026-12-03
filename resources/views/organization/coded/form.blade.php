@@ -32,7 +32,7 @@
                     <option value="{{ $category->id }}" data-company="{{ $category->company_id }}" @selected(old('employee_type_id', $record->employee_type_id ?? '') == $category->id)>{{ $category->name }}</option>
                 @endforeach
             </x-select-field>
-            <p class="org-form-note">Permanent, contract, trainee, and similar. Employees inherit this from the designation. <a href="{{ route('employee-types.index') }}">Manage categories</a></p>
+            <p class="org-form-note">Permanent, contract, trainee, and similar. Categories are set directly on the employee. <a href="{{ route('employee-types.index') }}">Manage categories</a></p>
         @endif
         @if($showExit)
             <x-check-field name="is_exit" label="This status means the employee has exited" :checked="$record->is_exit ?? false" />

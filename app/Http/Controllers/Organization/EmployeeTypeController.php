@@ -13,7 +13,7 @@ class EmployeeTypeController extends CodedMasterController
 
     protected function title(): string
     {
-        return 'Employment category';
+        return 'Category';
     }
 
     protected function routeName(): string

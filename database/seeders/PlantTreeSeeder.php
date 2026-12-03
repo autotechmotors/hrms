@@ -8,7 +8,6 @@ use App\Models\AttendanceRule;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\DepartmentWorkHour;
-use App\Models\Designation;
 use App\Models\Device;
 use App\Models\DeviceTerminalUser;
 use App\Models\Employee;
@@ -128,7 +127,7 @@ class PlantTreeSeeder extends Seeder
 
     private function plant(Company $company): Department
     {
-        $type = EmployeeType::query()->updateOrCreate(
+        EmployeeType::query()->updateOrCreate(
             ['company_id' => $company->id, 'code' => 'PERM'],
             ['name' => 'Permanent', 'is_active' => true],
         );
@@ -136,18 +135,6 @@ class PlantTreeSeeder extends Seeder
             ['company_id' => $company->id, 'code' => 'CONF'],
             ['name' => 'Confirmed', 'is_exit' => false, 'is_active' => true],
         );
-        foreach ([
-            'DIR' => 'Director',
-            'HEAD' => 'Head',
-            'MGR' => 'Manager',
-            'OPR' => 'Operator',
-        ] as $code => $name) {
-            Designation::query()->updateOrCreate(
-                ['company_id' => $company->id, 'code' => $code],
-                ['name' => $name, 'employee_type_id' => $type->id, 'is_active' => true],
-            );
-        }
-
         $plant = Department::query()->create([
             'company_id' => $company->id,
             'name' => 'Plant',
@@ -161,6 +148,7 @@ class PlantTreeSeeder extends Seeder
             'weekday_end' => '18:00:00',
             'sunday_start' => '08:00:00',
             'sunday_end' => '13:00:00',
+            'works_sunday' => true,
             'weekday_break_start' => '13:00:00',
             'weekday_break_end' => '14:00:00',
             'night_weekday_start' => '21:00:00',
@@ -180,36 +168,35 @@ class PlantTreeSeeder extends Seeder
     {
         $typeId = EmployeeType::query()->where('company_id', $company->id)->where('code', 'PERM')->value('id');
         $statusId = EmploymentStatus::query()->where('company_id', $company->id)->where('code', 'CONF')->value('id');
-        $titles = Designation::query()->where('company_id', $company->id)->pluck('id', 'code');
         $roles = Role::query()->whereIn('slug', ['director', 'head', 'manager', 'employee'])->pluck('id', 'slug');
         $rows = [
-            ['PL01', 'Dharmesh', 'Patel', 'director', 'DIR', null, 'day', true],
-            ['PL02', 'Vipul', 'Shah', 'head', 'HEAD', 'PL01', 'day', true],
-            ['PL03', 'Manish', 'Dave', 'head', 'HEAD', 'PL01', 'day', true],
-            ['PL04', 'Arif', 'Khan', 'manager', 'MGR', 'PL02', 'day', true],
-            ['PL05', 'Nilesh', 'Rana', 'manager', 'MGR', 'PL02', 'night', true],
-            ['PL06', 'Kiran', 'Joshi', 'manager', 'MGR', 'PL03', 'day', true],
-            ['PL07', 'Sonal', 'Mehta', 'manager', 'MGR', 'PL03', 'day', true],
-            ['PL08', 'Ravi', 'Solanki', 'employee', 'OPR', 'PL04', 'day', true],
-            ['PL09', 'Amit', 'Parmar', 'employee', 'OPR', 'PL04', 'day', true],
-            ['PL10', 'Neha', 'Trivedi', 'employee', 'OPR', 'PL04', 'day', true],
-            ['PL11', 'Farhan', 'Shaikh', 'employee', 'OPR', 'PL04', 'day', true],
-            ['PL12', 'Pooja', 'Desai', 'employee', 'OPR', 'PL04', 'day', false],
-            ['PL13', 'Imran', 'Pathan', 'employee', 'OPR', 'PL05', 'night', true],
-            ['PL14', 'Ketan', 'Chauhan', 'employee', 'OPR', 'PL05', 'night', true],
-            ['PL15', 'Bhavin', 'Prajapati', 'employee', 'OPR', 'PL05', 'night', true],
-            ['PL16', 'Mehul', 'Patel', 'employee', 'OPR', 'PL05', 'night', true],
-            ['PL17', 'Riya', 'Shah', 'employee', 'OPR', 'PL06', 'day', true],
-            ['PL18', 'Jay', 'Modi', 'employee', 'OPR', 'PL06', 'day', true],
-            ['PL19', 'Tina', 'Raval', 'employee', 'OPR', 'PL06', 'day', true],
-            ['PL20', 'Harsh', 'Vyas', 'employee', 'OPR', 'PL06', 'day', true],
-            ['PL21', 'Suresh', 'Makwana', 'employee', 'OPR', 'PL07', 'day', true],
-            ['PL22', 'Komal', 'Jani', 'employee', 'OPR', 'PL07', 'day', true],
-            ['PL23', 'Nirav', 'Pandya', 'employee', 'OPR', 'PL07', 'day', true],
-            ['PL24', 'Alpesh', 'Gohil', 'employee', 'OPR', 'PL07', 'day', true],
+            ['PL01', 'Dharmesh', 'Patel', 'director', null, 'day', true],
+            ['PL02', 'Vipul', 'Shah', 'head', 'PL01', 'day', true],
+            ['PL03', 'Manish', 'Dave', 'head', 'PL01', 'day', true],
+            ['PL04', 'Arif', 'Khan', 'manager', 'PL02', 'day', true],
+            ['PL05', 'Nilesh', 'Rana', 'manager', 'PL02', 'night', true],
+            ['PL06', 'Kiran', 'Joshi', 'manager', 'PL03', 'day', true],
+            ['PL07', 'Sonal', 'Mehta', 'manager', 'PL03', 'day', true],
+            ['PL08', 'Ravi', 'Solanki', 'employee', 'PL04', 'day', true],
+            ['PL09', 'Amit', 'Parmar', 'employee', 'PL04', 'day', true],
+            ['PL10', 'Neha', 'Trivedi', 'employee', 'PL04', 'day', true],
+            ['PL11', 'Farhan', 'Shaikh', 'employee', 'PL04', 'day', true],
+            ['PL12', 'Pooja', 'Desai', 'employee', 'PL04', 'day', false],
+            ['PL13', 'Imran', 'Pathan', 'employee', 'PL05', 'night', true],
+            ['PL14', 'Ketan', 'Chauhan', 'employee', 'PL05', 'night', true],
+            ['PL15', 'Bhavin', 'Prajapati', 'employee', 'PL05', 'night', true],
+            ['PL16', 'Mehul', 'Patel', 'employee', 'PL05', 'night', true],
+            ['PL17', 'Riya', 'Shah', 'employee', 'PL06', 'day', true],
+            ['PL18', 'Jay', 'Modi', 'employee', 'PL06', 'day', true],
+            ['PL19', 'Tina', 'Raval', 'employee', 'PL06', 'day', true],
+            ['PL20', 'Harsh', 'Vyas', 'employee', 'PL06', 'day', true],
+            ['PL21', 'Suresh', 'Makwana', 'employee', 'PL07', 'day', true],
+            ['PL22', 'Komal', 'Jani', 'employee', 'PL07', 'day', true],
+            ['PL23', 'Nirav', 'Pandya', 'employee', 'PL07', 'day', true],
+            ['PL24', 'Alpesh', 'Gohil', 'employee', 'PL07', 'day', true],
         ];
         $made = [];
-        foreach ($rows as [$code, $first, $last, $role, $title, $parent, $kind, $sunday]) {
+        foreach ($rows as [$code, $first, $last, $role, $parent, $kind, $sunday]) {
             $user = User::query()->updateOrCreate(
                 ['email' => strtolower($code).'@autotech.test'],
                 ['name' => $first.' '.$last, 'password' => RoleLoginSeeder::PASSWORD, 'is_active' => true],
@@ -218,7 +205,6 @@ class PlantTreeSeeder extends Seeder
             $employee = Employee::query()->create([
                 'company_id' => $company->id,
                 'department_id' => $plant->id,
-                'designation_id' => $titles[$title],
                 'employee_type_id' => $typeId,
                 'employment_status_id' => $statusId,
                 'role_id' => $roles[$role],

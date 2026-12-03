@@ -19,7 +19,7 @@ class SalarySheetExporter
 {
     public function excel(SalarySheet $sheet): StreamedResponse
     {
-        $sheet->loadMissing(['lines.employee.department', 'lines.employee.designation', 'company', 'department']);
+        $sheet->loadMissing(['lines.employee.department', 'lines.employee.employeeType', 'company', 'department']);
         $book = new Spreadsheet;
         $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
 
@@ -46,7 +46,7 @@ class SalarySheetExporter
 
     public function pdf(SalarySheet $sheet): StreamedResponse|Response
     {
-        $sheet->loadMissing(['lines.employee.department', 'lines.employee.designation', 'company', 'department']);
+        $sheet->loadMissing(['lines.employee.department', 'lines.employee.employeeType', 'company', 'department']);
 
         return $this->pdfDownload($sheet, $this->filename($sheet, 'pdf'));
     }
@@ -54,7 +54,7 @@ class SalarySheetExporter
     public function excelPerson(SalarySheet $sheet, SalarySheetLine $line): StreamedResponse
     {
         $sheet->loadMissing(['company', 'department']);
-        $line->loadMissing(['employee.department', 'employee.designation']);
+        $line->loadMissing(['employee.department', 'employee.employeeType']);
         $book = new Spreadsheet;
         $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
         $tab = $book->getActiveSheet();
@@ -74,7 +74,7 @@ class SalarySheetExporter
     public function pdfPerson(SalarySheet $sheet, SalarySheetLine $line): StreamedResponse|Response
     {
         $sheet->loadMissing(['company', 'department']);
-        $line->loadMissing(['employee.department', 'employee.designation']);
+        $line->loadMissing(['employee.department', 'employee.employeeType']);
         $sheet->setRelation('lines', collect([$line]));
 
         return $this->pdfDownload($sheet, $this->personFilename($sheet, $line, 'pdf'));
@@ -122,7 +122,7 @@ class SalarySheetExporter
     {
         $tab->setCellValue('A1', $sheet->company?->name ?: 'Salary sheet');
         $tab->setCellValue('A2', $sheet->title.' · '.$sheet->starts_on->format('d M Y').' to '.$sheet->ends_on->format('d M Y'));
-        $headers = ['Code', 'Name', 'Department', 'Job title', 'Monthly', 'Hours / day', 'Day pay', 'Attended hours', 'OT hours', 'Paid leave', 'Unpaid leave', 'Absence', 'Earned', 'Advance', 'Other deductions', 'Net'];
+        $headers = ['Code', 'Name', 'Department', 'Category', 'Monthly', 'Hours / day', 'Day pay', 'Attended hours', 'OT hours', 'Paid leave', 'Unpaid leave', 'Absence', 'Earned', 'Advance', 'Other deductions', 'Net'];
         foreach ($headers as $index => $header) {
             $tab->setCellValue([$index + 1, 4], $header);
         }
@@ -135,7 +135,7 @@ class SalarySheetExporter
                 $person?->employee_code,
                 $person?->full_name,
                 $person?->department?->name,
-                $person?->designation?->name,
+                $person?->employeeType?->name,
                 (float) $line->monthly_salary,
                 (float) $line->hours_per_day,
                 (float) $line->hourly_rate,
@@ -177,8 +177,8 @@ class SalarySheetExporter
         $tab->setCellValue('F1', $person?->department?->name);
         $tab->setCellValue('G1', 'Joining Date');
         $tab->setCellValue('H1', $person?->joining_date?->format('d M Y'));
-        $tab->setCellValue('I1', 'Job Title');
-        $tab->setCellValue('J1', $person?->designation?->name);
+        $tab->setCellValue('I1', 'Category');
+        $tab->setCellValue('J1', $person?->employeeType?->name);
         $tab->getStyle('A1:J1')->getFont()->setBold(true);
 
         $labels = [

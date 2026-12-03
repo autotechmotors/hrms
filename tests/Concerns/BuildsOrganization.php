@@ -4,7 +4,6 @@ namespace Tests\Concerns;
 
 use App\Models\Company;
 use App\Models\Department;
-use App\Models\Designation;
 use App\Models\Employee;
 use App\Models\EmployeeType;
 use App\Models\EmploymentStatus;
@@ -29,10 +28,9 @@ trait BuildsOrganization
         ]);
         $department = Department::query()->create(['company_id' => $company->id, 'name' => 'Dept', 'code' => 'DEP', 'is_active' => true]);
         $type = EmployeeType::query()->create(['company_id' => $company->id, 'name' => 'Permanent', 'code' => 'PERM', 'is_active' => true]);
-        $designation = Designation::query()->create(['company_id' => $company->id, 'name' => 'Role', 'code' => 'DES', 'employee_type_id' => $type->id, 'is_active' => true]);
         $status = EmploymentStatus::query()->create(['company_id' => $company->id, 'name' => 'Confirmed', 'code' => 'CONF', 'is_exit' => false, 'is_active' => true]);
 
-        return compact('company', 'department', 'designation', 'type', 'status');
+        return compact('company', 'department', 'type', 'status');
     }
 
     protected function makeEmployee(array $org, string $code, ?int $managerId = null): Employee
@@ -40,7 +38,6 @@ trait BuildsOrganization
         return Employee::query()->create([
             'company_id' => $org['company']->id,
             'department_id' => $org['department']->id,
-            'designation_id' => $org['designation']->id,
             'employee_type_id' => $org['type']->id,
             'employment_status_id' => $org['status']->id,
             'reporting_manager_id' => $managerId,

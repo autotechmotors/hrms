@@ -72,7 +72,7 @@
                         @endif
                         <div>
                             <a class="el-link" href="{{ route('attendance.show', ['employee' => $employee, 'date' => $date->toDateString()]) }}"><b>{{ $employee->full_name }}</b></a>
-                            <small>{{ $employee->employee_code }}@if($employee->designation) · {{ $employee->designation->name }}@endif · {{ $employee->department?->name ?? '—' }}</small>
+                            <small>{{ $employee->employee_code }} · {{ $employee->department?->name ?? '—' }}</small>
                         </div>
                     </div>
                     @if($employee->phone)
@@ -167,7 +167,7 @@
                                 @endif
                                 <div>
                                     <a class="el-link" href="{{ route('attendance.show', ['employee' => $employee, 'date' => $date->toDateString()]) }}"><b>{{ $employee->full_name }}</b></a>
-                                    <small>{{ $employee->employee_code }}@if($employee->designation) · {{ $employee->designation->name }}@endif</small>
+                                    <small>{{ $employee->employee_code }} · {{ $employee->department?->name ?? '—' }}</small>
                                 </div>
                             </div>
                         </td>

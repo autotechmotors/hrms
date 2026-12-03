@@ -27,7 +27,7 @@
         </div>
     </section>
     @if($categoryLink)
-        <p class="org-note">Employment category belongs to the designation. <a href="{{ $categoryLink }}">Manage categories</a></p>
+        <p class="org-note">Categories are standalone employment types. <a href="{{ $categoryLink }}">Manage categories</a></p>
     @endif
 @endsection
 

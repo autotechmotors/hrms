@@ -164,7 +164,7 @@ class SalarySheetController extends Controller
     {
         $this->authorizeAny('salary.view', 'salary.decide', 'payroll.process');
         $this->guard($request, $salarySheet);
-        $salarySheet->load(['lines.employee.department', 'lines.employee.designation', 'department', 'company', 'author', 'decider']);
+        $salarySheet->load(['lines.employee.department', 'lines.employee.employeeType', 'department', 'company', 'author', 'decider']);
 
         $user = $request->user();
 

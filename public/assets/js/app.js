@@ -342,18 +342,6 @@ document.addEventListener('DOMContentLoaded', () => {
         filterCompany(select);
     });
 
-    const categoryField = document.getElementById('designationCategory');
-    const designationSelect = document.querySelector('[name="designation_id"]');
-    const showCategory = () => {
-        if (!categoryField || !designationSelect) {
-            return;
-        }
-        const option = designationSelect.selectedOptions[0];
-        categoryField.value = option?.dataset.category || '';
-    };
-    designationSelect?.addEventListener('change', showCategory);
-    showCategory();
-
     const themeButtons = document.querySelectorAll('[data-theme-set]');
     const paintTheme = (theme) => {
         const next = theme === 'dark' ? 'dark' : 'light';
@@ -461,21 +449,43 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    if (window.jQuery && jQuery.fn.select2) {
-        jQuery('select').not('[data-native]').each(function initSelect() {
-            const select = jQuery(this);
-            if (select.data('select2') || select.prop('multiple') && select.closest('.tw').length) {
+    function destroySelect2(el) {
+        if (!window.jQuery || !jQuery.fn.select2) {
+            return;
+        }
+        const select = jQuery(el);
+        if (select.hasClass('select2-hidden-accessible')) {
+            select.select2('destroy');
+        }
+    }
+
+    function initSelect2(scope) {
+        if (!window.jQuery || !jQuery.fn.select2) {
+            return;
+        }
+        jQuery(scope || document).find('select').not('[data-native]').each(function bindSelect() {
+            const el = this;
+            if (el.closest('[hidden]')) {
                 return;
             }
+            const select = jQuery(el);
+            if (select.prop('multiple') && select.closest('.tw').length) {
+                return;
+            }
+            destroySelect2(el);
+            const optionCount = el.querySelectorAll('option').length;
+            const alwaysSearch = !!el.closest('#employeeForm') || select.is('[data-search]');
             const blank = select.find('option[value=""]').first();
             select.select2({
                 width: '100%',
                 dropdownParent: jQuery(document.body),
-                minimumResultsForSearch: select.find('option').length > 8 ? 0 : Infinity,
+                minimumResultsForSearch: (alwaysSearch || optionCount > 6) ? 0 : Infinity,
                 placeholder: blank.length ? blank.text() : undefined,
                 scrollAfterSelect: false,
             });
-            select.on('select2:open', () => {
+            select.off('select2:open.hrms select2:close.hrms change.hrms-filter');
+            select.on('select2:open.hrms', () => {
+                document.body.classList.add('select2-open');
                 window.requestAnimationFrame(() => {
                     if (select.is('[data-parent-list], [data-role-list]')) {
                         const menu = document.querySelector('.select2-container--open .select2-dropdown');
@@ -498,13 +508,21 @@ document.addEventListener('DOMContentLoaded', () => {
                     search?.focus({ preventScroll: true });
                 });
             });
-            if (select.is('[data-submit]') && ! select.closest('[data-ajax-filter]').length) {
-                select.on('change', function submitFilter() {
+            select.on('select2:close.hrms', () => {
+                if (!document.querySelector('.select2-container--open')) {
+                    document.body.classList.remove('select2-open');
+                }
+            });
+            if (select.is('[data-submit]') && !select.closest('[data-ajax-filter]').length) {
+                select.on('change.hrms-filter', function submitFilter() {
                     this.form?.submit();
                 });
             }
         });
     }
+
+    window.HRMS = Object.assign(window.HRMS || {}, { destroySelect2, initSelect2 });
+    initSelect2(document);
 
     document.querySelectorAll('input[type="file"]').forEach((input) => {
         if (input.closest('.file')) {

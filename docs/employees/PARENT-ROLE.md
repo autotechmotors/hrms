@@ -4,10 +4,11 @@ The employee create and edit form stores one role from the same list as Roles. T
 
 - `It has parent` on the role makes Parent required for this person.
 - `It has child` on the role puts this person in other people’s Parent list.
-- A person with no role, and no login user on a child role, does not appear in Parent.
-- Login roles on Users stay separate. A linked user’s role still counts for the same two checks.
+- A person already used as someone’s parent stays in the Parent list even if `role_id` was never set.
+- A person with no role, no login on a child role, and no direct reports does not appear in Parent.
+- Login roles on a linked user still count. Saving a role on the employee also writes `employees.role_id`.
 
-Code: `employees.role_id`, `Employee::needsReportingManager()`, `Employee::scopeCanManagePeople()`, `resources/views/employees/form.blade.php`.
+Code: `employees.role_id`, `Employee::needsReportingManager()`, `Employee::scopeCanManagePeople()`, `Employee::scopeParentCandidates()`, `resources/views/employees/form.blade.php`.
 
 The reporting line is the parent each person is assigned, at every level. One example is Director, then Head, then Manager, then the people under that manager: employee, helper, or any other role. The role names are not fixed. Any active role with `It has child` can be a parent. Any active role with `It has parent` must be assigned under one.
 

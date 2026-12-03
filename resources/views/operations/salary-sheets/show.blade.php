@@ -65,7 +65,7 @@
                             @endif
                         </div>
                     </div>
-                    <p>{{ $person?->employee_code }} · {{ $person?->department?->name }} · {{ $person?->designation?->name ?: 'No job title' }} · Joined {{ $person?->joining_date?->format('d M Y') ?: '—' }}</p>
+                    <p>{{ $person?->employee_code }} · {{ $person?->department?->name }} · {{ $person?->employeeType?->name ?: 'No category' }} · Joined {{ $person?->joining_date?->format('d M Y') ?: '—' }}</p>
                 </div>
                 <div class="sg-net">
                     <small>Net pay</small>

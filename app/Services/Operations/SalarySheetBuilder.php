@@ -26,7 +26,7 @@ class SalarySheetBuilder
         $employees = Employee::query()
             ->where('company_id', $companyId)
             ->whereIn('id', $employeeIds)
-            ->with(['department', 'designation'])
+            ->with(['department', 'employeeType'])
             ->orderBy('employee_code')
             ->get();
 
@@ -47,6 +47,23 @@ class SalarySheetBuilder
 
             return $sheet->load('lines');
         });
+    }
+
+    public function refreshLine(SalarySheetLine $line): SalarySheetLine
+    {
+        $line->loadMissing('sheet', 'employee');
+        $sheet = $line->sheet;
+        abort_unless($sheet && $line->employee, 404);
+        $payload = $this->line(
+            (int) $sheet->id,
+            $line->employee,
+            Carbon::parse($sheet->starts_on)->startOfDay(),
+            Carbon::parse($sheet->ends_on)->startOfDay(),
+        );
+        unset($payload['salary_sheet_id'], $payload['employee_id']);
+        $line->update($payload);
+
+        return $line->fresh();
     }
 
     /**

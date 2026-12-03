@@ -4,7 +4,7 @@
     @php
         $status = $employee->employmentStatus?->name ?? '—';
         $badge = $employee->employmentStatus?->is_exit ? 'er' : (str_contains(strtolower($status), 'probation') ? 'wn' : 'ok');
-        $category = $employee->designation?->employeeType?->name ?? $employee->employeeType?->name;
+        $category = $employee->employeeType?->name;
         $canEdit = auth()->user()->hasPermission('employees.edit');
     @endphp
 
@@ -12,7 +12,7 @@
         <div>
             <x-back :href="route('employees.index')" label="Employees" />
             <h1>{{ $employee->full_name }}</h1>
-            <p>{{ $employee->employee_code }} · {{ $employee->designation?->name ?? '—' }} · {{ $employee->department?->name ?? '—' }}</p>
+            <p>{{ $employee->employee_code }} · {{ $employee->department?->name ?? '—' }}@if($category) · {{ $category }}@endif</p>
         </div>
         <div class="ac">
             @if($canEdit)
@@ -34,7 +34,7 @@
                         @endif
                     </div>
                     <h2>{{ $employee->full_name }}</h2>
-                    <p>{{ $employee->designation?->name ?? 'No designation' }}@if($category) · {{ $category }}@endif</p>
+                    <p>{{ $employee->department?->name ?? 'No department' }}@if($category) · {{ $category }}@endif</p>
                     <div class="ed-chips">
                         <span>{{ $employee->department?->name ?? 'No department' }}</span>
                         @php $shiftToday = app(\App\Services\Operations\ShiftSchedule::class)->kindOn($employee, now()); @endphp
@@ -129,11 +129,11 @@
                     <div class="cb">
                         <div class="ed-kv">
                             <div><span>Department</span><b>{{ $employee->department?->name ?? '—' }}</b></div>
-                            <div><span>Designation</span><b>{{ $employee->designation?->name ?? '—' }}</b></div>
+                            <div><span>Category</span><b>{{ $category ?? '—' }}</b></div>
                             <div><span>Category</span><b>{{ $category ?: '—' }}</b></div>
                             <div><span>Status</span><b>{{ $status }}</b></div>
                             <div><span>Role</span><b>{{ $employee->role?->name ?? '—' }}</b></div>
-                            <div><span>Parent</span><b>{{ $employee->manager?->full_name ?? 'No parent' }}@if($employee->manager) <small class="ed-muted">· {{ $employee->manager->employee_code }}@if($employee->manager->role) · {{ $employee->manager->role->name }}@elseif($employee->manager->designation) · {{ $employee->manager->designation->name }}@endif</small>@endif</b></div>
+                            <div><span>Parent</span><b>{{ $employee->manager?->full_name ?? 'No parent' }}@if($employee->manager) <small class="ed-muted">· {{ $employee->manager->employee_code }}@if($employee->manager->role) · {{ $employee->manager->role->name }}@elseif($employee->manager->department) · {{ $employee->manager->department->name }}@endif</small>@endif</b></div>
                         </div>
                     </div>
                 </section>

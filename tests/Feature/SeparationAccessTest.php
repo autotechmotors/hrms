@@ -117,7 +117,6 @@ class SeparationAccessTest extends TestCase
         $this->actingAsScoped($hr)
             ->put(route('employees.update', $employee), [
                 'department_id' => $org['department']->id,
-                'designation_id' => $org['designation']->id,
                 'employee_type_id' => $org['type']->id,
                 'employment_status_id' => $org['status']->id,
                 'role_id' => $hrRole,
