@@ -16,7 +16,17 @@ class Navigation
                 self::link('Dashboard', 'dashboard', ['dashboard'], 'dash', ['dashboard.view'], 'dashboard'),
             ],
             'People' => [
-                self::link('Employees', 'employees.index', ['employees.*'], 'users', ['employees.view'], 'employees'),
+                self::link('Employees', 'employees.index', [
+                    'employees.index',
+                    'employees.create',
+                    'employees.show',
+                    'employees.edit',
+                    'employees.export',
+                    'employees.import',
+                    'employees.import.*',
+                    'employees.shifts.*',
+                ], 'users', ['employees.view'], 'employees'),
+                self::link('Org Chart', 'employees.org-chart', ['employees.org-chart'], 'building', ['employees.view'], 'org chart'),
                 self::link('Attendance', 'attendance.index', ['attendance.*'], 'clock', ['attendance.view'], 'attendance'),
                 self::link('Leave Management', 'leave.index', ['leave.*'], 'minus', ['leave.view'], 'leave management'),
                 self::link('Gate Pass', 'gate-passes.index', ['gate-passes.*'], 'clock', ['gate_passes.view'], 'gate pass'),

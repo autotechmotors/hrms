@@ -13,6 +13,7 @@ use App\Http\Controllers\Employees\EmployeeController;
 use App\Http\Controllers\Employees\EmployeeDocumentController;
 use App\Http\Controllers\Employees\EmployeeExitController;
 use App\Http\Controllers\Employees\EmployeeShiftController;
+use App\Http\Controllers\Employees\OrgChartController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\Operations\AdvanceController;
@@ -196,6 +197,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     // Route::get('branding', [BrandingController::class, 'edit'])->name('branding.edit');
     // Route::put('branding/{company}', [BrandingController::class, 'update'])->name('branding.update');
 
+    Route::get('employees/org-chart', [OrgChartController::class, 'index'])->name('employees.org-chart');
     Route::get('employees/export', [EmployeeController::class, 'export'])->name('employees.export');
     Route::get('employees/import', [EmployeeController::class, 'importForm'])->name('employees.import');
     Route::post('employees/import', [EmployeeController::class, 'import'])->name('employees.import.store');
