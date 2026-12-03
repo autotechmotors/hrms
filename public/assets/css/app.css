@@ -2587,3 +2587,28 @@ html[data-theme="dark"] .oc-join,html[data-theme="dark"] .oc-depts::before,html[
   .oc-card,.oc-zbtn{background:var(--sf);backdrop-filter:none}
   .oc-canvas{background:var(--bg)}
 }
+
+.password-wrap{position:relative}
+.password-wrap .form-control{padding-right:72px}
+.password-wrap .toggle-password{position:absolute;right:12px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--mu);font-size:13px;font-weight:650;padding:0;cursor:pointer}
+.copy-field{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin-bottom:10px;min-width:0}
+.copy-field.is-compact{display:inline-flex;margin-bottom:0;vertical-align:middle}
+.copy-field-label{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mu)}
+.copy-field-box{display:flex;align-items:center;width:100%;min-width:0;min-height:42px;background:rgba(20,20,40,.04);border:1px solid var(--bd);border-radius:12px;padding-right:4px}
+.copy-field.is-compact .copy-field-box{width:max-content;max-width:100%;min-height:34px;border-radius:10px;padding-right:3px}
+.copy-field-value{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:700;color:var(--tx);padding:8px 10px;white-space:nowrap}
+.copy-btn{flex:0 0 34px;width:34px;height:34px;min-height:34px;border:0;border-radius:10px;background:#fff;color:var(--ac);display:inline-flex;align-items:center;justify-content:center;padding:0;line-height:1;box-shadow:0 1px 2px rgba(18,23,43,.06);cursor:pointer}
+.copy-field.is-compact .copy-btn{flex-basis:28px;width:28px;height:28px;min-height:28px;border-radius:8px}
+.copy-btn svg{width:16px;height:16px;display:block}
+.copy-field.is-compact .copy-btn svg{width:14px;height:14px}
+.copy-btn .copied-icon{display:none}
+.copy-btn.is-copied{color:#168a4a;background:#edf9f2;box-shadow:none}
+.copy-btn.is-copied .copy-icon{display:none}
+.copy-btn.is-copied .copied-icon{display:block}
+.copy-btn.has-label{width:auto;padding:0 12px;gap:6px}
+.copy-btn.has-label .copy-btn-text{font-size:12px;font-weight:650}
+.el-card-creds{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 14px 10px}
+.ed-login-box{display:grid;gap:10px;padding:14px 16px;border-top:1px solid var(--bd)}
+.ed-login-flash header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.ed-login-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:700px){.ed-login-grid{grid-template-columns:1fr}}

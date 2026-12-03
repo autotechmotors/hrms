@@ -7,10 +7,12 @@ use App\Models\Concerns\BelongsToCompany;
 use App\Models\Concerns\HasReportingTree;
 use App\Services\AccessScope;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Facades\Crypt;
 
 class Employee extends Model
 {
@@ -24,6 +26,7 @@ class Employee extends Model
         'role_id',
         'reporting_manager_id',
         'user_id',
+        'generated_password',
         'employee_code',
         'first_name',
         'middle_name',
@@ -66,6 +69,80 @@ class Employee extends Model
             'out_door_closed' => 'boolean',
             'out_door_forced' => 'boolean',
         ];
+    }
+
+    protected function generatedPassword(): Attribute
+    {
+        return Attribute::make(
+            get: function (?string $value): ?string {
+                if (! filled($value)) {
+                    return null;
+                }
+
+                try {
+                    return Crypt::decryptString($value);
+                } catch (\Throwable) {
+                    return $this->isEncryptedPayload($value) ? null : $value;
+                }
+            },
+            set: function (?string $value): ?string {
+                if (! filled($value)) {
+                    return null;
+                }
+
+                try {
+                    Crypt::decryptString($value);
+
+                    return $value;
+                } catch (\Throwable) {
+                    return Crypt::encryptString($value);
+                }
+            },
+        );
+    }
+
+    protected function isEncryptedPayload(string $value): bool
+    {
+        $decoded = json_decode(base64_decode($value, true) ?: '', true);
+
+        return is_array($decoded) && isset($decoded['iv'], $decoded['value'], $decoded['mac']);
+    }
+
+    public static function generatePlainPassword(string $name, string $employeeId): string
+    {
+        $firstName = strtolower((string) preg_replace('/[^a-z]/i', '', explode(' ', trim($name))[0] ?? ''));
+        $digits = preg_replace('/\D/', '', $employeeId) ?: '0';
+        $digits = str_pad($digits, 3, '0', STR_PAD_LEFT);
+        $namePart = $firstName !== '' ? $firstName : 'user';
+
+        foreach ([3, 2] as $idLen) {
+            $idPart = substr($digits, -$idLen);
+            $total = strlen($namePart) + $idLen;
+            if ($total >= 6 && $total <= 8) {
+                return $namePart.$idPart;
+            }
+        }
+
+        if (strlen($namePart) < 4) {
+            $need = 6 - strlen($namePart);
+
+            return $namePart.str_pad(substr($digits, -$need), $need, '0', STR_PAD_LEFT);
+        }
+
+        $idPart = substr($digits, -2);
+
+        return substr($namePart, 0, 8 - strlen($idPart)).$idPart;
+    }
+
+    public function loginCopyText(): string
+    {
+        $lines = ['Employee ID: '.$this->employee_code];
+
+        if (filled($this->generated_password)) {
+            $lines[] = 'Password: '.$this->generated_password;
+        }
+
+        return implode("\n", $lines);
     }
 
     public function isHoursSalary(): bool

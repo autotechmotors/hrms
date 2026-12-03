@@ -26,7 +26,8 @@
                         <th class="el-pick"></th>
                     @endif
                     <th>{{ __('Employee') }}</th>
-                    <th>{{ __('ID') }}</th>
+                    <th>{{ __('Employee ID') }}</th>
+                    <th>{{ __('Password') }}</th>
                     <th>{{ __('Status') }}</th>
                     <th>{{ __('Checklist') }}</th>
                     <th title="{{ __('Access Credentials') }}">{{ __('Access') }}</th>
@@ -67,7 +68,8 @@
                             </div>
                         </a>
                     </td>
-                    <td><span class="el-id">{{ $employee->employee_code }}</span></td>
+                    <td>@include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])</td>
+                    <td>@include('partials.copy-field', ['value' => $employee->generated_password, 'compact' => true, 'aria' => 'Password'])</td>
                     <td><span class="b {{ $badge }}">{{ $status }}</span></td>
                     <td>
                         <div class="el-check">
@@ -133,7 +135,7 @@
                 </tr>
             @empty
                 <tr data-list-empty>
-                    <td colspan="{{ $canBlock ? 10 : 9 }}" class="el-empty">No employees match your filters</td>
+                    <td colspan="{{ $canBlock ? 11 : 10 }}" class="el-empty">No employees match your filters</td>
                 </tr>
             @endforelse
             </tbody>
@@ -170,10 +172,20 @@
                             <span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? 'Night' : 'Day' }}</span>
                             <span class="b {{ $badge }}">{{ $status }}</span>
                         </div>
-                        <small>{{ $employee->employee_code }} · {{ $employee->department?->name ?? '—' }}</small>
-                        <span>{{ $employee->department?->name ?? '—' }}</span>
+                        <small>{{ $employee->department?->name ?? '—' }}</small>
                     </div>
                 </a>
+                <div class="el-card-creds">
+                    @include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])
+                    @include('partials.copy-field', ['value' => $employee->generated_password, 'compact' => true, 'aria' => 'Password'])
+                    @if($employee->generated_password)
+                        @include('partials.copy-btn', [
+                            'value' => $employee->loginCopyText(),
+                            'aria' => 'Copy login',
+                            'class' => 'is-login',
+                        ])
+                    @endif
+                </div>
                 <div class="el-card-body">
                     <div class="el-check">
                         <a class="el-pill {{ $hasDocs ? 'ok' : 'wn' }}" href="{{ route('employees.show', $employee) }}#documents">

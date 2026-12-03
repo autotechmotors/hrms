@@ -275,6 +275,8 @@ class RoleHierarchyTest extends TestCase
         $this->assertNotNull($saved->user);
         $this->assertTrue($saved->user->hasRole('manager'));
         $this->assertSame('kajal.login@autotechmotors.com', $saved->user->email);
+        $this->assertNotEmpty($saved->generated_password);
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check($saved->generated_password, $saved->user->password));
     }
 
     public function test_parent_field_follows_selected_role_has_parent(): void

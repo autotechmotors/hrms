@@ -22,6 +22,26 @@
     </div>
 
     <div class="ed">
+        @if(session('login'))
+            <section class="card ed-login-flash">
+                <header>
+                    <div>
+                        <h3>{{ __('Login created') }}</h3>
+                        <p>{{ session('login.name') }} can sign in with Employee ID and password</p>
+                    </div>
+                    @include('partials.copy-btn', [
+                        'value' => 'Employee ID: '.session('login.employee_id')."\nPassword: ".session('login.password'),
+                        'text' => 'Copy both',
+                        'aria' => 'Copy login',
+                    ])
+                </header>
+                <div class="cb ed-login-grid">
+                    @include('partials.copy-field', ['label' => 'Employee ID', 'value' => session('login.employee_id')])
+                    @include('partials.copy-field', ['label' => 'Password', 'value' => session('login.password')])
+                </div>
+            </section>
+        @endif
+
         <section class="card ed-hero">
             <div class="ed-hero-main">
                 <x-employee-avatar :employee="$employee" :size="72" class="ed-av" />
@@ -41,6 +61,17 @@
                         <span class="et-badge {{ $shiftToday === 'night' ? 'is-night' : 'is-day' }}">{{ $shiftToday === 'night' ? 'Night' : 'Day' }}</span>
                     </div>
                 </div>
+            </div>
+            <div class="ed-login-box">
+                @include('partials.copy-field', ['label' => 'Employee ID', 'value' => $employee->employee_code])
+                @include('partials.copy-field', ['label' => 'Password', 'value' => $employee->generated_password])
+                @if($employee->generated_password)
+                    @include('partials.copy-btn', [
+                        'value' => $employee->loginCopyText(),
+                        'text' => 'Copy login',
+                        'aria' => 'Copy login',
+                    ])
+                @endif
             </div>
             <div class="ed-hero-meta">
                 <div>

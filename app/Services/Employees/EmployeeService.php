@@ -12,14 +12,12 @@ use App\Models\EmploymentEvent;
 use App\Models\EmploymentStatus;
 use App\Models\Role;
 use App\Models\User;
-use App\Models\UserScope;
 use App\Services\AccessScope;
 use App\Services\NumberSequenceService;
 use App\Services\Workspace;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class EmployeeService
@@ -27,6 +25,7 @@ class EmployeeService
     public function __construct(
         private readonly NumberSequenceService $sequences,
         private readonly AccessScope $access,
+        private readonly EmployeeLoginService $logins,
     ) {}
 
     /**
@@ -322,46 +321,6 @@ class EmployeeService
 
     private function syncStaffFromRole(Employee $employee, User $actor): void
     {
-        $employee->loadMissing(['role', 'user']);
-        $role = $employee->role;
-        $user = $employee->user;
-
-        if (! $role) {
-            if ($user && ! $user->isSuperAdmin()) {
-                $user->roles()->detach();
-            }
-
-            return;
-        }
-
-        if (! $user && filled($employee->email)) {
-            $user = User::query()->firstOrCreate(
-                ['email' => strtolower((string) $employee->email)],
-                [
-                    'name' => $employee->full_name,
-                    'password' => Str::password(32),
-                    'is_active' => true,
-                ]
-            );
-            $employee->update(['user_id' => $user->id]);
-        }
-
-        if (! $user) {
-            return;
-        }
-
-        if ($user->isSuperAdmin() && $role->slug !== 'super-admin' && ! $actor->isSuperAdmin()) {
-            throw ValidationException::withMessages(['role_id' => 'Only a Super Admin can remove the Super Admin role.']);
-        }
-
-        $user->forceFill(['name' => $employee->full_name, 'is_active' => true])->save();
-        $user->roles()->sync([$role->id]);
-        $user->unsetRelation('roles');
-
-        UserScope::query()->updateOrCreate([
-            'user_id' => $user->id,
-            'scope_type' => 'company',
-            'scope_id' => $employee->company_id,
-        ]);
+        $this->logins->ensure($employee, false, $actor);
     }
 }

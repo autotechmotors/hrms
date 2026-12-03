@@ -110,8 +110,16 @@ class EmployeeController extends Controller
         }
 
         [$flash, $message] = $this->terminalMessage($employee, false);
+        $employee->refresh();
 
-        return redirect()->route('employees.show', $employee)->with($flash, $message);
+        return redirect()
+            ->route('employees.show', $employee)
+            ->with($flash, $message)
+            ->with('login', filled($employee->generated_password) ? [
+                'employee_id' => $employee->employee_code,
+                'password' => $employee->generated_password,
+                'name' => $employee->full_name,
+            ] : null);
     }
 
     public function show(Employee $employee): View

@@ -1,11 +1,28 @@
 @extends('layouts.guest')
 @section('title', 'Sign in')
 @section('heading', 'Staff sign in')
+@section('lead', 'Sign in with your Employee ID and password.')
 @section('content')
     <form method="post" action="{{ route('login') }}">
         @csrf
-        <x-text-field name="email" label="Email" type="email" required autofocus />
-        <x-text-field name="password" label="Password" type="password" required />
+        <x-text-field name="employee_id" label="Employee ID" type="text" required autofocus autocomplete="username" placeholder="e.g. AT00001" />
+        <div class="mb-3">
+            <label class="form-label" for="password">{{ __('Password') }} <span class="text-danger">*</span></label>
+            <div class="password-wrap">
+                <input
+                    type="password"
+                    name="password"
+                    id="password"
+                    class="form-control @error('password') is-invalid @enderror"
+                    required
+                    autocomplete="current-password"
+                >
+                <button type="button" class="toggle-password" data-toggle-password="#password">{{ __('Show') }}</button>
+            </div>
+            @error('password')
+                <div class="invalid-feedback d-block">{{ $message }}</div>
+            @enderror
+        </div>
         <div class="guest-extra">
             <a class="guest-link" href="{{ route('password.request') }}">{{ __('Forgot password?') }}</a>
         </div>

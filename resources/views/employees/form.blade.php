@@ -140,7 +140,7 @@
                                     >{{ $role->name }}{{ $roleNote }}</option>
                                 @endforeach
                             </x-select-field>
-                            <p class="form-text">Role is assigned here on the employee. Staff sign in with this person’s email. A new login starts with password <code>password</code>.</p>
+                            <p class="form-text">Role is assigned here on the employee. Employee ID and password are generated automatically (first name + last digits of the ID, same as Gate Pass). Copy them from the employees list after saving.</p>
                         </div>
                         <div class="ef-parent" data-parent-wrap{!! $showParent ? '' : ' hidden' !!}>
                             <x-select-field name="reporting_manager_id" label="Parent" :required="$showParent" data-parent-list data-search>

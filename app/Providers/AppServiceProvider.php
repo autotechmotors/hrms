@@ -57,9 +57,9 @@ class AppServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('login', function (Request $request) {
-            $email = strtolower((string) $request->input('email'));
+            $key = strtolower((string) ($request->input('employee_id') ?: $request->input('email')));
 
-            return Limit::perMinute(5)->by($email.'|'.$request->ip());
+            return Limit::perMinute(5)->by($key.'|'.$request->ip());
         });
 
         RateLimiter::for('two-factor', function (Request $request) {

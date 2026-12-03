@@ -722,3 +722,60 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('resize', scanLists);
     window.requestAnimationFrame(scanLists);
 })();
+
+(function () {
+    async function copyText(value) {
+        const text = String(value || '');
+        if (!text) return false;
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch (_) {}
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.left = '-9999px';
+        document.body.appendChild(area);
+        area.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) {}
+        area.remove();
+        return ok;
+    }
+
+    document.addEventListener('click', (event) => {
+        const btn = event.target.closest('[data-copy]');
+        if (!btn) return;
+        event.preventDefault();
+        event.stopPropagation();
+        copyText(btn.getAttribute('data-copy')).then((ok) => {
+            if (!ok) return;
+            btn.classList.add('is-copied');
+            const label = btn.querySelector('.copy-btn-text');
+            const original = label ? label.textContent : '';
+            if (label && /copy/i.test(original)) {
+                label.textContent = 'Copied';
+            }
+            if (window.toast) {
+                window.toast('Copied', 'ok', 1600);
+            }
+            setTimeout(() => {
+                if (label) label.textContent = original;
+                btn.classList.remove('is-copied');
+            }, 1400);
+        });
+    });
+
+    document.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const input = document.querySelector(btn.dataset.togglePassword);
+            if (!input) return;
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            btn.textContent = show ? 'Hide' : 'Show';
+        });
+    });
+})();

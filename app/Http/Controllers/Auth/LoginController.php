@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Employees\EmployeeLoginService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -15,6 +16,10 @@ use RuntimeException;
 
 class LoginController extends Controller
 {
+    public function __construct(
+        private readonly EmployeeLoginService $logins,
+    ) {}
+
     public function create(): View
     {
         return view('auth.login');
@@ -22,15 +27,16 @@ class LoginController extends Controller
 
     public function store(LoginRequest $request): RedirectResponse
     {
-        $user = User::query()->where('email', $request->string('email')->lower()->toString())->first();
+        $employeeId = trim($request->string('employee_id')->toString());
         $password = $request->string('password')->toString();
+        $user = $this->resolveUser($employeeId);
 
         if (! $user || ! $user->is_active || ! $user->hasStaffLogin() || ! $this->passwordMatches($user, $password)) {
-            AuditLogger::record('login_failed', $user, [], ['email' => $request->string('email')->toString()]);
+            AuditLogger::record('login_failed', $user, [], ['employee_id' => $employeeId]);
 
             return back()
-                ->withInput($request->only('email'))
-                ->with('error', 'These credentials do not match our records.');
+                ->withInput($request->only('employee_id'))
+                ->with('error', 'Invalid Employee ID or password.');
         }
 
         if ($user->requiresMfa()) {
@@ -54,6 +60,20 @@ class LoginController extends Controller
         $request->session()->regenerateToken();
 
         return redirect()->route('login');
+    }
+
+    private function resolveUser(string $employeeId): ?User
+    {
+        $user = $this->logins->findUserByEmployeeId($employeeId);
+        if ($user) {
+            return $user;
+        }
+
+        if (str_contains($employeeId, '@')) {
+            return User::query()->where('email', strtolower($employeeId))->first();
+        }
+
+        return null;
     }
 
     private function passwordMatches(User $user, string $password): bool
