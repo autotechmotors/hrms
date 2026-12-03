@@ -308,6 +308,14 @@
     });
     results.on('change', '.el-pick-row, .el-bulk-all', paintPickCount);
 
+    function doorError(xhr) {
+        const message = xhr.responseJSON && xhr.responseJSON.message;
+        if (!message || /SQLSTATE|Connection: mysql/i.test(message)) {
+            return 'The doors could not be saved. Try again.';
+        }
+        return message;
+    }
+
     results.on('click', '.el-bulk [data-door]', function () {
         const button = $(this);
         const field = button.data('door');
@@ -334,7 +342,7 @@
                 if (!ids.length) {
                     buttons.prop('disabled', false);
                     progress.text('');
-                    if (window.toast) toast(action + ' finished for ' + doneCount + ' people.', 'ok');
+                    if (window.toast) toast(action + ' saved for ' + doneCount + ' people. The terminals are updating.', 'ok');
                     load();
                     return;
                 }
@@ -350,7 +358,7 @@
                 }).fail(function (xhr) {
                     buttons.prop('disabled', false);
                     progress.text('');
-                    if (window.toast) toast((xhr.responseJSON && xhr.responseJSON.message) || 'Could not update the doors.', 'er');
+                    if (window.toast) toast(doorError(xhr), 'er');
                     load();
                 });
             };
@@ -375,7 +383,7 @@
                 applyChunk((res && res.ids) || [], 0);
             }).fail(function (xhr) {
                 buttons.prop('disabled', false);
-                if (window.toast) toast((xhr.responseJSON && xhr.responseJSON.message) || 'Could not update the doors.', 'er');
+                if (window.toast) toast(doorError(xhr), 'er');
             });
         });
     });

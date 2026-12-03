@@ -349,6 +349,7 @@ class EmployeeController extends Controller
         $updated = 0;
         $failed = 0;
         $rows = [];
+        $changing = [];
         foreach ($employees as $employee) {
             if (! $request->user()->can('update', $employee)) {
                 $failed++;
@@ -366,27 +367,25 @@ class EmployeeController extends Controller
 
                 continue;
             }
-            if ($inDoor) {
-                $employee->update([$field => $next]);
-            } else {
-                $employee->update([
-                    'out_door_forced' => $next,
-                    'out_door_closed' => $next,
-                ]);
-            }
-            try {
-                $inDoor ? $faces->syncIn($employee) : $faces->sync($employee);
-            } catch (\Throwable) {
-                $employee->update($inDoor
-                    ? [$field => $previous]
-                    : ['out_door_forced' => $previousForced, 'out_door_closed' => $previous]);
-                $failed++;
+            $changing[] = $employee;
+        }
 
-                continue;
+        if ($changing !== []) {
+            $ids = array_map(fn (Employee $employee) => $employee->id, $changing);
+            try {
+                Employee::query()->whereIn('id', $ids)->update($inDoor
+                    ? [$field => $next]
+                    : ['out_door_forced' => $next, 'out_door_closed' => $next]);
+            } catch (\Throwable) {
+                return response()->json([
+                    'message' => 'The doors could not be saved. Try again.',
+                ], 422);
             }
-            $employee->refresh();
-            $updated++;
-            $rows[] = ['id' => $employee->id, $field => (bool) $employee->{$field}];
+            foreach ($changing as $employee) {
+                $faces->queueDoor($employee, $inDoor, $next);
+                $updated++;
+                $rows[] = ['id' => $employee->id, $field => $next];
+            }
         }
 
         $label = match ($field) {
