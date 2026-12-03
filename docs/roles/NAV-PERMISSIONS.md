@@ -10,7 +10,7 @@ A screen shows only when both are true:
 | Group | Modules | Note |
 |---|---|---|
 | Overview | Dashboard | `dashboard.view` |
-| People | Employees, Attendance, Leave, Gate Pass, Holidays | `docs/employees/PROFILE.md`, `docs/attendance/REGISTER.md`, `docs/attendance/GATE-PASS.md`, `docs/leave/REQUESTS.md`, `docs/holidays/CALENDAR.md`. Shifts stay out of the menu. |
+| People | Employees, Org Chart, Attendance, Leave, Gate Pass, Holidays | `docs/employees/PROFILE.md`, `docs/employees/ORG-CHART.md`, `docs/attendance/REGISTER.md`, `docs/attendance/GATE-PASS.md`, `docs/leave/REQUESTS.md`, `docs/holidays/CALENDAR.md`. Shifts stay out of the menu. Org Chart uses `employees.view`. |
 | Payroll | Hours & pay, Salary sheets, Advances | `docs/salary/HOURS-AND-PAY.md`, `docs/salary/SHEETS.md`, `docs/advances/DEDUCTIONS.md`. The Payroll run screen and Salary Structures screen are gone. |
 | Operations | Devices, Reports, Bank | `docs/devices/TERMINALS.md`, `docs/reports/ANALYTICS.md`, `docs/bank/TRANSFERS.md` |
 | Administration | Settings, Roles, Departments, Categories, Statuses, Work calendars, Custom fields, Audit logs | Settings: `docs/employees/AUTO-BLOCK.md`. The rest: `docs/organization/`. Logins are on the employee, not a Users screen. `docs/users/ACCOUNTS.md`. Financial years and Branding screens are removed. |
