@@ -3,6 +3,7 @@
 namespace App\Services\Devices;
 
 use App\Models\AttendanceDay;
+use App\Models\CompanySetting;
 use App\Models\Device;
 use App\Models\Employee;
 use App\Services\Operations\GatePassAccess;
@@ -24,10 +25,13 @@ class FaceAccess
      * approved gate pass covers the moment or the saved minutes before the
      * shift end (and any time after that end). They are a normal user again then.
      */
-    public function allowsFace(Employee $employee, Carbon $at): bool
+    public function allowsFace(Employee $employee, Carbon $at, bool $ignorePause = false): bool
     {
         if ($employee->out_door_forced) {
             return false;
+        }
+        if (! $ignorePause && $this->outLockPaused($employee)) {
+            return true;
         }
 
         $at = $at->copy()->timezone('Asia/Kolkata');
@@ -281,11 +285,18 @@ class FaceAccess
         if ($forced) {
             $employee->out_door_forced = false;
         }
-        $allow = $this->allowsFace($employee, $at);
+        $allow = $this->allowsFace($employee, $at, true);
         if ($forced) {
             $employee->out_door_forced = true;
         }
 
         return $allow;
+    }
+
+    private function outLockPaused(Employee $employee): bool
+    {
+        return (bool) CompanySetting::query()
+            ->where('company_id', $employee->company_id)
+            ->value('out_lock_paused');
     }
 }

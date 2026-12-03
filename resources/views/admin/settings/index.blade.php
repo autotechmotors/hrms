@@ -58,6 +58,12 @@
                         />
                         <p class="form-text">After the morning IN, that person stays blocked on the OUT device until this many minutes before the shift end. Shift end 6:00 and 5 minutes opens OUT at 5:55. An approved gate pass opens OUT at the time written on the pass. Company work still counts in pay. Personal work outside the break does not.</p>
                     </div>
+                    <x-flag-switch
+                        name="out_lock_paused"
+                        label="Pause OUT lock"
+                        hint="On for a game or a test: an IN does not close the OUT door, so people can go in and out. Off puts the rule back. OUT stays closed until the minutes above, and it opens only for an approved gate pass or that time. A person closed by hand stays closed."
+                        :checked="$setting->out_lock_paused"
+                    />
                 </div>
             </form>
 
@@ -71,6 +77,11 @@
                     <small>Rule</small>
                     <b class="{{ $setting->block_inactive_enabled ? 'on' : '' }}">{{ $setting->block_inactive_enabled ? 'On' : 'Off' }}</b>
                     <span>{{ $setting->block_inactive_days }} days without a punch</span>
+                </section>
+                <section class="card st-stat">
+                    <small>OUT lock</small>
+                    <b class="{{ $setting->out_lock_paused ? '' : 'on' }}">{{ $setting->out_lock_paused ? 'Paused' : 'On' }}</b>
+                    <span>{{ $setting->out_lock_paused ? 'IN does not close OUT. Turn this off to use the shift and gate pass again.' : 'After IN, OUT stays closed until the saved minutes or an approved gate pass.' }}</span>
                 </section>
                 <section class="card st-stat">
                     <small>Overdue now</small>

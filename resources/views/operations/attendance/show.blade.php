@@ -15,6 +15,10 @@
             <p>{{ $employee->employee_code }} · {{ $employee->department?->name ?? 'No department' }} · {{ $month->format('F Y') }}</p>
         </div>
         <div class="ac">
+            @if($canTest ?? false)
+                <button type="button" class="btn pr" data-test-punch="in">{{ __('Punch IN') }}</button>
+                <button type="button" class="btn" data-test-punch="out">{{ __('Punch OUT') }}</button>
+            @endif
             <a class="btn" href="{{ route('attendance.show', ['employee' => $employee, 'date' => $prev]) }}" title="Previous month"><x-i name="back" :size="14" /></a>
             <span class="att-date-label">{{ $month->format('F Y') }}</span>
             <a class="btn" href="{{ route('attendance.show', ['employee' => $employee, 'date' => $next]) }}" title="Next month">→</a>
@@ -30,7 +34,8 @@
         data-update="{{ route('attendance.day.update', $employee) }}"
         data-delete="{{ route('attendance.day.destroy', $employee) }}"
         data-csrf="{{ csrf_token() }}"
-        data-since="{{ $payload['since'] }}">
+        data-since="{{ $payload['since'] }}"
+        @if($canTest ?? false) data-punch="{{ route('attendance.test-punch', $employee) }}" @endif>
         <section class="card ed-hero">
             <div class="ed-hero-main">
                 <x-employee-avatar :employee="$employee" :size="64" class="ed-av" />
@@ -202,6 +207,27 @@
         <img id="attViewImg" alt="Attendance photo">
     </div>
     @include('operations.attendance._gate_pop')
+
+    @if($canTest ?? false)
+        <div class="modal fade" id="attTestModal" tabindex="-1" aria-labelledby="attTestTitle" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="attTestTitle">{{ __('Punch IN') }}</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p id="attTestCopy" style="margin:0">{{ __('Open the IN door downstairs as well?') }}</p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
+                        <button type="button" class="btn" id="attTestEntry">{{ __('Entry only') }}</button>
+                        <button type="button" class="btn pr" id="attTestDoor">{{ __('Open door') }}</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
 @endsection
 
 @push('scripts')
@@ -397,6 +423,54 @@
 
     apply({ days: state.days, refreshed_at: @json($payload['refreshed_at']), since: state.since });
     setInterval(refresh, 1500);
+
+    @if($canTest ?? false)
+    const punchUrl = root.getAttribute('data-punch');
+    if (punchUrl) {
+        let punchDirection = 'in';
+        let punching = false;
+        const testModal = document.getElementById('attTestModal');
+        const copy = {
+            in: 'Open the IN door downstairs as well? Open door records the punch and unlocks that door. Entry only records the punch.',
+            out: 'Open the OUT door downstairs as well? Open door records the punch and unlocks that door. Entry only records the punch.'
+        };
+        $(document).on('click', '[data-test-punch]', function () {
+            punchDirection = this.getAttribute('data-test-punch') === 'out' ? 'out' : 'in';
+            document.getElementById('attTestTitle').textContent = punchDirection === 'out' ? 'Punch OUT' : 'Punch IN';
+            document.getElementById('attTestCopy').textContent = copy[punchDirection];
+            if (testModal && window.bootstrap) bootstrap.Modal.getOrCreateInstance(testModal).show();
+        });
+        function sendPunch(openDoor) {
+            if (punching) return;
+            punching = true;
+            $.ajax({
+                url: punchUrl,
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                data: { _token: root.getAttribute('data-csrf'), direction: punchDirection, open_door: openDoor ? 1 : 0 }
+            }).done(function (payload) {
+                if (testModal && window.bootstrap) bootstrap.Modal.getOrCreateInstance(testModal).hide();
+                if (window.toast) window.toast(payload.message || 'Punch saved.');
+                if (payload.date) {
+                    state.selected = payload.date;
+                    if (payload.date.slice(0, 7) !== state.month) state.month = payload.date.slice(0, 7);
+                    state.since = '';
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('date', payload.date);
+                    history.replaceState(null, '', url);
+                }
+                refresh();
+            }).fail(function (xhr) {
+                const message = (xhr.responseJSON && xhr.responseJSON.message) || 'The punch could not be saved.';
+                if (window.toast) window.toast(message, 'er');
+            }).always(function () {
+                punching = false;
+            });
+        }
+        $('#attTestDoor').on('click', function () { sendPunch(true); });
+        $('#attTestEntry').on('click', function () { sendPunch(false); });
+    }
+    @endif
 })(jQuery);
 </script>
 @endpush

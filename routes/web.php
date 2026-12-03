@@ -94,6 +94,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('attendance/punches/{punch}/photo', [AttendanceController::class, 'punchPhoto'])->name('attendance.punch.photo');
     Route::get('attendance/credentials/{credential}/photo', [AttendanceController::class, 'credentialPhoto'])->name('attendance.credential.photo');
     Route::get('attendance/{employee}/feed', [AttendanceController::class, 'employeeFeed'])->name('attendance.employee.feed');
+    Route::post('attendance/{employee}/test-punch', [AttendanceController::class, 'testPunch'])->name('attendance.test-punch');
     Route::post('attendance/{employee}/day', [AttendanceController::class, 'updateDay'])->name('attendance.day.update');
     Route::delete('attendance/{employee}/day', [AttendanceController::class, 'destroyDay'])->name('attendance.day.destroy');
     Route::get('attendance/{employee}', [AttendanceController::class, 'show'])->name('attendance.show');

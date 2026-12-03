@@ -362,6 +362,33 @@ class BreakGateTest extends TestCase
         $this->assertTrue($faces->allowsFace($employee, Carbon::parse('2026-11-18 11:10:00', 'Asia/Kolkata')));
     }
 
+    public function test_pausing_the_out_lock_lets_people_through_until_it_is_on_again(): void
+    {
+        [$employee] = $this->person();
+        CompanySetting::forCompany($employee->company_id)->update(['out_inactive_minutes' => 10]);
+        AttendanceDay::query()->create([
+            'employee_id' => $employee->id,
+            'work_date' => '2026-11-18',
+            'punch_in' => '10:30:00',
+            'status' => 'present',
+            'source' => 'device',
+        ]);
+        $duringShift = Carbon::parse('2026-11-18 10:39:00', 'Asia/Kolkata');
+        $faces = app(FaceAccess::class);
+
+        $this->assertFalse($faces->allowsFace($employee, $duringShift));
+
+        CompanySetting::forCompany($employee->company_id)->update(['out_lock_paused' => true]);
+        $this->assertTrue($faces->allowsFace($employee->fresh(), $duringShift));
+
+        $employee->update(['out_door_forced' => true]);
+        $this->assertFalse($faces->allowsFace($employee->fresh(), $duringShift));
+
+        $employee->update(['out_door_forced' => false]);
+        CompanySetting::forCompany($employee->company_id)->update(['out_lock_paused' => false]);
+        $this->assertFalse($faces->allowsFace($employee->fresh(), $duringShift));
+    }
+
     public function test_a_face_the_next_morning_closes_the_open_shift(): void
     {
         [$employee] = $this->person();

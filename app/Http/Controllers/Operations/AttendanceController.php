@@ -13,6 +13,7 @@ use App\Models\Employee;
 use App\Models\EmployeeCredential;
 use App\Models\GatePass;
 use App\Services\Devices\DeviceSync;
+use App\Services\Devices\TerminalPunch;
 use App\Services\Operations\AttendanceCalculator;
 use App\Services\Operations\PayDayMath;
 use App\Support\Clock;
@@ -216,7 +217,40 @@ class AttendanceController extends Controller
             'payload' => $this->monthPayload($employee, $selected->copy()->startOfMonth()),
             'credentials' => $employee->credentials,
             'canEdit' => $request->user()->hasPermission('attendance.edit'),
+            'canTest' => $request->user()->isSuperAdmin(),
         ]);
+    }
+
+    public function testPunch(Request $request, Employee $employee, TerminalPunch $punches): JsonResponse
+    {
+        abort_unless($request->user()->isSuperAdmin(), 403);
+        $this->authorizeAny('attendance.view');
+        $this->guardEmployee($employee);
+        $data = $request->validate([
+            'direction' => ['required', 'in:in,out'],
+            'open_door' => ['required', 'boolean'],
+        ]);
+
+        try {
+            $result = $punches->record($employee, $data['direction'], $request->boolean('open_door'));
+        } catch (\RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        } catch (\Throwable) {
+            return response()->json(['message' => 'The face terminal did not answer.'], 422);
+        }
+
+        $side = $result['direction'] === 'out' ? 'OUT' : 'IN';
+        if ($result['manual']) {
+            $message = 'Punch '.$side.' saved at '.$result['at'].'. This day is Manual, so the register time stayed as it was.';
+        } elseif ($result['door_requested'] && $result['door']) {
+            $message = 'Punch '.$side.' saved at '.$result['at'].'. The '.$side.' door opened.';
+        } elseif ($result['door_requested']) {
+            $message = 'Punch '.$side.' saved at '.$result['at'].'. The '.$side.' door did not open.';
+        } else {
+            $message = 'Punch '.$side.' saved at '.$result['at'].'. The door stayed closed.';
+        }
+
+        return response()->json(['message' => $message] + $result);
     }
 
     public function feed(Request $request): JsonResponse

@@ -12,6 +12,7 @@ class CompanySetting extends Model
         'block_inactive_enabled',
         'block_inactive_days',
         'out_inactive_minutes',
+        'out_lock_paused',
     ];
 
     protected function casts(): array
@@ -20,6 +21,7 @@ class CompanySetting extends Model
             'block_inactive_enabled' => 'boolean',
             'block_inactive_days' => 'integer',
             'out_inactive_minutes' => 'integer',
+            'out_lock_paused' => 'boolean',
         ];
     }
 
@@ -36,6 +38,7 @@ class CompanySetting extends Model
                 'block_inactive_enabled' => false,
                 'block_inactive_days' => 7,
                 'out_inactive_minutes' => 10,
+                'out_lock_paused' => false,
             ]
         );
     }
