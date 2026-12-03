@@ -18,7 +18,7 @@ class WorkCalendarController extends Controller
     public function index(Request $request): View
     {
         $this->authorize('viewAny', WorkCalendar::class);
-        $calendars = WorkCalendar::query()->with('company')->visibleTo($request->user())->orderByDesc('effective_from')->paginate(15);
+        $calendars = WorkCalendar::query()->with('company')->visibleTo($request->user())->orderByDesc('effective_from')->paginate(\App\Support\PageSize::resolve($request, 15));
 
         return view('organization.calendars.index', compact('calendars'));
     }

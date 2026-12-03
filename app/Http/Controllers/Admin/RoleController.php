@@ -17,7 +17,7 @@ class RoleController extends Controller
     {
         $this->authorize('viewAny', Role::class);
 
-        $roles = Role::query()->withCount('employees', 'permissions')->orderBy('name')->paginate(20);
+        $roles = Role::query()->withCount('employees', 'permissions')->orderBy('name')->paginate(\App\Support\PageSize::resolve(request(), 20));
 
         return view('admin.roles.index', [
             'roles' => $roles,

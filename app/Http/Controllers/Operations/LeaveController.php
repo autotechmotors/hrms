@@ -266,7 +266,7 @@ class LeaveController extends Controller
                 });
             })
             ->latest()
-            ->paginate(20)
+            ->paginate(\App\Support\PageSize::resolve($request, 20))
             ->withQueryString();
 
         $own = $user->employee;

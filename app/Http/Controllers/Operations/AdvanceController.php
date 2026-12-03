@@ -43,7 +43,7 @@ class AdvanceController extends Controller
         $user = $request->user();
 
         return view($partial ? 'operations.advances._list' : 'operations.advances.index', [
-            'advances' => $query->latest()->paginate(20)->withQueryString(),
+            'advances' => $query->latest()->paginate(\App\Support\PageSize::resolve($request, 20))->withQueryString(),
             'employees' => $partial ? collect() : $this->activeEmployees()->get(),
             'canEdit' => $user->hasPermission('advances.manage') || $user->hasPermission('payroll.process'),
             'canDecide' => $user->hasPermission('advances.decide'),

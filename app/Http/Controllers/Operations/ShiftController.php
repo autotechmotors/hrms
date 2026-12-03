@@ -37,7 +37,7 @@ class ShiftController extends Controller
             ->get();
 
         $stats = $this->rosterStats(clone $employeesQuery, $start, $end, $shifts->count());
-        $employees = $employeesQuery->paginate(24)->withQueryString();
+        $employees = $employeesQuery->paginate(\App\Support\PageSize::resolve($request, 24))->withQueryString();
         $pageIds = $employees->getCollection()->pluck('id');
 
         $rosters = $pageIds->isEmpty()

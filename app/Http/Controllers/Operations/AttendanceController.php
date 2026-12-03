@@ -57,7 +57,7 @@ class AttendanceController extends Controller
             $filtered->whereIn('id', $matched ?: [0]);
         }
 
-        $employees = $filtered->paginate(30)->withQueryString();
+        $employees = $filtered->paginate(\App\Support\PageSize::resolve($request, 30))->withQueryString();
         $days = AttendanceDay::query()
             ->whereIn('employee_id', $employees->pluck('id'))
             ->whereDate('work_date', $date)

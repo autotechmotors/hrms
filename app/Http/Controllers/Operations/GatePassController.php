@@ -37,7 +37,7 @@ class GatePassController extends Controller
             ->when($request->filled('work_type'), fn ($query) => $query->where('work_type', $request->string('work_type')))
             ->when($request->filled('q'), fn ($query) => $query->search((string) $request->input('q')))
             ->latest()
-            ->paginate(20)
+            ->paginate(\App\Support\PageSize::resolve($request, 20))
             ->withQueryString();
 
         $managed = $user->employee?->managedEmployeeIds() ?? collect();

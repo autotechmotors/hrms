@@ -10,6 +10,7 @@
             'q' => $filters['q'] ?: null,
             'department_id' => $filters['department_id'] ?: null,
             'status' => $filters['status'] ?: null,
+            'per_page' => request('per_page') ?: null,
         ]);
         $statusLabels = [
             'present' => 'Present',

@@ -667,6 +667,33 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function rememberPageSize(value) {
+        document.querySelectorAll('form').forEach(function (form) {
+            const method = (form.getAttribute('method') || 'get').toLowerCase();
+            if (method !== 'get') return;
+            let field = form.querySelector('input[type="hidden"][name="per_page"]');
+            if (!field) {
+                field = document.createElement('input');
+                field.type = 'hidden';
+                field.name = 'per_page';
+                form.appendChild(field);
+            }
+            field.value = value;
+        });
+    }
+
+    document.addEventListener('change', function (event) {
+        const select = event.target.closest('[data-page-size]');
+        if (!select) return;
+        const host = select.closest('[data-live-list]');
+        if (!host) return;
+        rememberPageSize(select.value);
+        const url = new URL(window.location.href);
+        url.searchParams.set('per_page', select.value);
+        url.searchParams.delete('page');
+        loadList(host, url.toString(), false);
+    });
+
     document.addEventListener('click', function (event) {
         const link = event.target.closest('[data-live-list] .pgn a');
         if (!link) return;

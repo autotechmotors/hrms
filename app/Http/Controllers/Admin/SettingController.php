@@ -30,7 +30,7 @@ class SettingController extends Controller
                 return str_contains($haystack, mb_strtolower($term));
             })->values();
 
-        $perPage = 12;
+        $perPage = \App\Support\PageSize::resolve($request, 12);
         $page = max(1, (int) $request->query('page', 1));
         $idle = new LengthAwarePaginator(
             $matched->forPage($page, $perPage)->values(),

@@ -48,7 +48,7 @@ abstract class CodedMasterController extends Controller
             })
             ->orderBy('name');
         $this->prepareIndex($query);
-        $records = $query->paginate(15)->withQueryString();
+        $records = $query->paginate(\App\Support\PageSize::resolve($request, 15))->withQueryString();
 
         $partial = $request->ajax() || $request->boolean('partial');
 
