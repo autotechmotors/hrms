@@ -660,21 +660,7 @@ class HikvisionEvents
                 $pathAt = strpos($url, '/', 8);
                 $url = $pathAt === false ? $base : $base.substr($url, $pathAt);
             }
-            try {
-                $photo = $this->client->call('GET', $url, $username, $password);
-            } catch (\Throwable) {
-                $photo = null;
-            }
-            if (is_array($photo) && (int) ($photo['status'] ?? 0) === 200) {
-                $body = (string) ($photo['body'] ?? '');
-                if (! str_starts_with($body, "\xFF\xD8\xFF")) {
-                    $decoded = base64_decode($body, true);
-                    $body = is_string($decoded) ? $decoded : '';
-                }
-                if (str_starts_with($body, "\xFF\xD8\xFF") && strlen($body) <= 2_000_000) {
-                    $jpeg = $body;
-                }
-            }
+            $jpeg = $this->pictureBytes($url, $username, $password);
         }
 
         return ['jpeg' => $jpeg, 'model' => $model];
@@ -709,16 +695,39 @@ class HikvisionEvents
             $url = $base.$url;
         }
 
+        $picture = $this->pictureBytes($url, $username, $password);
+
+        return $picture === null ? null : StoredImage::normalize(base64_encode($picture));
+    }
+
+    /**
+     * Some terminals publish the face on HTTPS and only serve the picture on HTTP.
+     */
+    private function pictureBytes(string $url, string $username, string $password): ?string
+    {
+        $picture = $this->readPicture($url, $username, $password);
+        if ($picture === null && str_starts_with($url, 'https://')) {
+            $picture = $this->readPicture('http://'.substr($url, 8), $username, $password);
+        }
+        if ($picture === null || ! str_starts_with($picture, "\xFF\xD8\xFF") || strlen($picture) > 2_000_000) {
+            return null;
+        }
+
+        return $picture;
+    }
+
+    private function readPicture(string $url, string $username, string $password): ?string
+    {
         try {
             $photo = $this->client->call('GET', $url, $username, $password);
         } catch (\Throwable) {
             return null;
         }
-        if ($photo['status'] !== 200 || $photo['body'] === '' || strlen($photo['body']) > 2_000_000) {
+        if ($photo['status'] !== 200 || $photo['body'] === '') {
             return null;
         }
 
-        return StoredImage::normalize(base64_encode($photo['body']));
+        return $photo['body'];
     }
 
     private function baseUrl(string $host): string

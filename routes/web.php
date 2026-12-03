@@ -211,6 +211,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::delete('employees/{employee}/documents/{document}', [EmployeeDocumentController::class, 'destroy'])->name('employees.documents.destroy');
     Route::post('employees/{employee}/exit', [EmployeeExitController::class, 'store'])->name('employees.exit.store');
     Route::post('employees/{employee}/bank-accounts', [EmployeeBankAccountController::class, 'store'])->name('employees.bank-accounts.store');
+    Route::post('employees/doors', [EmployeeController::class, 'bulkDoors'])->name('employees.doors');
     Route::patch('employees/{employee}/blocked', [EmployeeController::class, 'toggleBlocked'])->name('employees.blocked');
     Route::patch('employees/{employee}/suspended', [EmployeeController::class, 'toggleSuspended'])->name('employees.suspended');
     Route::patch('employees/{employee}/out-door', [EmployeeController::class, 'toggleOutDoor'])->name('employees.out-door');

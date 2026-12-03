@@ -5,11 +5,26 @@
     $canSalary = $canSalary ?? false;
     $credentialCounts = $credentialCounts ?? [];
 @endphp
-<div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}">
+<div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($canBlock) data-doors="{{ route('employees.doors') }}" @endif>
+    @if($canBlock)
+        <div class="el-bulk">
+            <label class="el-bulk-check"><input type="checkbox" class="el-pick-all"> {{ __('This page') }}</label>
+            <label class="el-bulk-check"><input type="checkbox" class="el-bulk-all"> {{ __('Everyone in this filter') }}</label>
+            <span class="el-bulk-count"></span>
+            <button class="btn" type="button" data-door="in_suspended" data-value="0">{{ __('IN Open') }}</button>
+            <button class="btn" type="button" data-door="in_suspended" data-value="1">{{ __('IN Suspend') }}</button>
+            <button class="btn" type="button" data-door="out_door_closed" data-value="0">{{ __('OUT Open') }}</button>
+            <button class="btn" type="button" data-door="out_door_closed" data-value="1">{{ __('OUT Close') }}</button>
+            <span class="el-bulk-progress"></span>
+        </div>
+    @endif
     <div class="el-table tw">
         <table>
             <thead>
                 <tr>
+                    @if($canBlock)
+                        <th class="el-pick"></th>
+                    @endif
                     <th>{{ __('Employee') }}</th>
                     <th>{{ __('ID') }}</th>
                     <th>{{ __('Department') }}</th>
@@ -41,6 +56,9 @@
                     $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
                 @endphp
                 <tr class="{{ $pending ? 'el-pending' : '' }} {{ $blocked ? 'el-blocked' : '' }}" data-employee-row="{{ $employee->id }}">
+                    @if($canBlock)
+                        <td class="el-pick"><input type="checkbox" class="el-pick-row" value="{{ $employee->id }}" aria-label="{{ __('Select :name', ['name' => $employee->full_name]) }}"></td>
+                    @endif
                     <td>
                         <a class="who el-link" href="{{ route('employees.show', $employee) }}">
                             <x-employee-avatar :employee="$employee" :size="32" />
@@ -117,7 +135,7 @@
                 </tr>
             @empty
                 <tr data-list-empty>
-                    <td colspan="10" class="el-empty">No employees match your filters</td>
+                    <td colspan="{{ $canBlock ? 11 : 10 }}" class="el-empty">No employees match your filters</td>
                 </tr>
             @endforelse
             </tbody>
@@ -143,6 +161,9 @@
                 $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
             @endphp
             <article class="el-card {{ $pending ? 'el-pending' : '' }} {{ $blocked ? 'el-blocked' : '' }}" data-employee-row="{{ $employee->id }}">
+                @if($canBlock)
+                    <label class="el-pick el-card-pick"><input type="checkbox" class="el-pick-row" value="{{ $employee->id }}" aria-label="{{ __('Select :name', ['name' => $employee->full_name]) }}"> {{ __('Select') }}</label>
+                @endif
                 <a class="el-card-main" href="{{ route('employees.show', $employee) }}">
                     <x-employee-avatar :employee="$employee" :size="44" />
                     <div class="el-card-copy">

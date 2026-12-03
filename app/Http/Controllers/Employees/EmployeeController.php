@@ -307,6 +307,94 @@ class EmployeeController extends Controller
         return back()->with('success', $employee->is_blocked ? 'Employee blocked.' : 'Employee unblocked.');
     }
 
+    public function bulkDoors(Request $request, FaceAccess $faces): JsonResponse
+    {
+        $this->authorize('viewAny', Employee::class);
+        abort_unless($request->user()->hasPermission('employees.edit'), 403);
+
+        $data = $request->validate([
+            'field' => ['required', 'in:in_suspended,out_door_closed'],
+            'value' => ['required', 'boolean'],
+            'preview' => ['sometimes', 'boolean'],
+            'ids' => ['required_without:preview', 'array', 'max:40'],
+            'ids.*' => ['integer'],
+        ]);
+        $field = $data['field'];
+        $next = $request->boolean('value');
+        $inDoor = $field === 'in_suspended';
+
+        if ($request->boolean('preview')) {
+            $ids = $this->employeeListQuery($request)
+                ->orderBy('employee_code')
+                ->limit(2000)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            return response()->json(['ids' => $ids]);
+        }
+
+        $employees = $this->employeeListQuery($request)
+            ->whereIn('id', $request->input('ids', []))
+            ->orderBy('employee_code')
+            ->get();
+
+        $updated = 0;
+        $failed = 0;
+        $rows = [];
+        foreach ($employees as $employee) {
+            if (! $request->user()->can('update', $employee)) {
+                $failed++;
+
+                continue;
+            }
+            $previous = (bool) $employee->{$field};
+            $previousForced = (bool) $employee->out_door_forced;
+            $already = $inDoor
+                ? $previous === $next
+                : $previous === $next && $previousForced === $next;
+            if ($already) {
+                $updated++;
+                $rows[] = ['id' => $employee->id, $field => $previous];
+
+                continue;
+            }
+            if ($inDoor) {
+                $employee->update([$field => $next]);
+            } else {
+                $employee->update([
+                    'out_door_forced' => $next,
+                    'out_door_closed' => $next,
+                ]);
+            }
+            try {
+                $inDoor ? $faces->syncIn($employee) : $faces->sync($employee);
+            } catch (\Throwable) {
+                $employee->update($inDoor
+                    ? [$field => $previous]
+                    : ['out_door_forced' => $previousForced, 'out_door_closed' => $previous]);
+                $failed++;
+
+                continue;
+            }
+            $employee->refresh();
+            $updated++;
+            $rows[] = ['id' => $employee->id, $field => (bool) $employee->{$field}];
+        }
+
+        $label = match ($field) {
+            'in_suspended' => $next ? 'Suspended on the IN device.' : 'IN device opened.',
+            default => $next ? 'OUT door closed.' : 'OUT door follows the shift again.',
+        };
+
+        return response()->json([
+            'message' => $label,
+            'updated' => $updated,
+            'failed' => $failed,
+            'rows' => $rows,
+        ]);
+    }
+
     public function toggleSuspended(Request $request, Employee $employee, FaceAccess $faces): JsonResponse|RedirectResponse
     {
         return $this->toggleDoor($request, $employee, $faces, 'in_suspended', true);
@@ -532,26 +620,31 @@ class EmployeeController extends Controller
         return in_array($size, [12, 24, 48], true) ? $size : 12;
     }
 
-    private function filteredEmployees(Request $request): LengthAwarePaginator
+    private function employeeListQuery(Request $request)
     {
         return Employee::query()
-            ->with(['department', 'designation', 'employmentStatus', 'workHour', 'shiftSpans'])
-            ->withCount([
-                'documents',
-                'activeBankAccount as active_bank_accounts_count',
-            ])
             ->visibleTo($request->user())
             ->when($request->filled('department_id'), fn ($query) => $query->where('department_id', $request->integer('department_id')))
             ->when($request->filled('employment_status_id'), fn ($query) => $query->where('employment_status_id', $request->integer('employment_status_id')))
             ->when($request->filled('q'), function ($query) use ($request): void {
-                $term = '%'.trim((string) $request->query('q')).'%';
+                $term = '%'.trim((string) $request->input('q')).'%';
                 $query->where(function ($inner) use ($term): void {
                     $inner->where('employee_code', 'like', $term)
                         ->orWhere('first_name', 'like', $term)
                         ->orWhere('last_name', 'like', $term)
                         ->orWhere('email', 'like', $term);
                 });
-            })
+            });
+    }
+
+    private function filteredEmployees(Request $request): LengthAwarePaginator
+    {
+        return $this->employeeListQuery($request)
+            ->with(['department', 'designation', 'employmentStatus', 'workHour', 'shiftSpans'])
+            ->withCount([
+                'documents',
+                'activeBankAccount as active_bank_accounts_count',
+            ])
             ->orderBy('employee_code')
             ->paginate($this->pageSize($request))
             ->onEachSide(1)

@@ -285,6 +285,102 @@
         });
     }
 
+    function selectedIds() {
+        const scope = results.attr('data-view') === 'block' ? '.el-card' : '.el-table';
+        const ids = [];
+        results.find(scope + ' .el-pick-row:checked').each(function () {
+            ids.push(parseInt(this.value, 10));
+        });
+        return ids.filter(function (id) { return id > 0; });
+    }
+
+    function paintPickCount() {
+        const everyone = results.find('.el-bulk-all').is(':checked');
+        const total = parseInt(results.find('.el-body').attr('data-total') || '0', 10);
+        const count = everyone ? total : selectedIds().length;
+        results.find('.el-bulk-count').text(count ? count + ' selected' : '');
+    }
+
+    results.on('change', '.el-pick-all', function () {
+        const on = $(this).is(':checked');
+        const scope = results.attr('data-view') === 'block' ? '.el-card' : '.el-table';
+        results.find(scope + ' .el-pick-row').prop('checked', on);
+        paintPickCount();
+    });
+    results.on('change', '.el-pick-row, .el-bulk-all', paintPickCount);
+
+    results.on('click', '.el-bulk [data-door]', function () {
+        const button = $(this);
+        const field = button.data('door');
+        const value = String(button.data('value')) === '1' ? 1 : 0;
+        const everyone = results.find('.el-bulk-all').is(':checked');
+        const picked = selectedIds();
+        if (!everyone && !picked.length) {
+            if (window.toast) toast('Select people first.', 'er');
+            return;
+        }
+        const total = everyone ? parseInt(results.find('.el-body').attr('data-total') || '0', 10) : picked.length;
+        const action = field === 'in_suspended'
+            ? (value ? 'Suspend' : 'Open')
+            : (value ? 'Close' : 'Open');
+        const door = field === 'in_suspended' ? 'IN' : 'OUT';
+        window.askConfirm(action + ' the ' + door + ' door for ' + total + ' people?', {
+            label: action,
+            danger: value === 1,
+        }).then(function (ok) {
+            if (!ok) return;
+            const buttons = results.find('.el-bulk [data-door]').prop('disabled', true);
+            const progress = results.find('.el-bulk-progress');
+            const applyChunk = function (ids, doneCount) {
+                if (!ids.length) {
+                    buttons.prop('disabled', false);
+                    progress.text('');
+                    if (window.toast) toast(action + ' finished for ' + doneCount + ' people.', 'ok');
+                    load();
+                    return;
+                }
+                const chunk = ids.slice(0, 20);
+                progress.text(Math.min(doneCount + chunk.length, ids.length + doneCount) + ' of ' + (doneCount + ids.length));
+                $.ajax({
+                    url: results.find('.el-body').data('doors'),
+                    method: 'POST',
+                    data: { _token: csrf, field: field, value: value, ids: chunk },
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                }).done(function () {
+                    applyChunk(ids.slice(20), doneCount + chunk.length);
+                }).fail(function (xhr) {
+                    buttons.prop('disabled', false);
+                    progress.text('');
+                    if (window.toast) toast((xhr.responseJSON && xhr.responseJSON.message) || 'Could not update the doors.', 'er');
+                    load();
+                });
+            };
+            if (!everyone) {
+                applyChunk(picked, 0);
+                return;
+            }
+            const filters = {};
+            form.serializeArray().forEach(function (item) {
+                if (String(item.value || '').trim() !== '') filters[item.name] = item.value;
+            });
+            filters._token = csrf;
+            filters.preview = 1;
+            filters.field = field;
+            filters.value = value;
+            $.ajax({
+                url: results.find('.el-body').data('doors'),
+                method: 'POST',
+                data: filters,
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            }).done(function (res) {
+                applyChunk((res && res.ids) || [], 0);
+            }).fail(function (xhr) {
+                buttons.prop('disabled', false);
+                if (window.toast) toast((xhr.responseJSON && xhr.responseJSON.message) || 'Could not update the doors.', 'er');
+            });
+        });
+    });
+
     document.getElementById('confirmButton')?.addEventListener('click', function () {
         const pending = window.__elPendingDelete;
         if (!pending) return;

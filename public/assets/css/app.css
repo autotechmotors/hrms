@@ -276,6 +276,13 @@ tr.el-blocked{background:#fff7f8}
 .el-block-switch:has(input:checked){color:var(--er)}
 .el-block-switch input:disabled + .el-switch-ui{opacity:.6}
 .el-door{white-space:nowrap}
+.el-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.el-bulk .btn{min-height:32px;padding:0 10px;font-size:12px}
+.el-bulk-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:var(--mu)}
+.el-bulk-count,.el-bulk-progress{font-size:12px;color:var(--mu)}
+.el-pick{width:42px;text-align:center}
+.el-pick input,.el-bulk input[type=checkbox]{width:16px;height:16px;accent-color:var(--ac)}
+.el-card-pick{display:flex;align-items:center;gap:6px;padding:10px 12px 0;font-size:12px;font-weight:650;color:var(--mu)}
 .el-card-access{display:grid;gap:6px;min-width:0}
 .el-card-access > span{color:var(--mu);font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
 .el-link{color:inherit}

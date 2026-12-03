@@ -287,4 +287,42 @@ class InactivePunchBlockTest extends TestCase
         $this->assertTrue($blocked->fresh()->out_door_forced);
         $this->assertFalse($open->fresh()->out_door_closed);
     }
+
+    public function test_door_switches_can_be_changed_for_many_people_at_once(): void
+    {
+        $org = $this->makeCompany('ST9');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $first = $this->makeEmployee($org, 'BK1');
+        $second = $this->makeEmployee($org, 'BK2');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('OUT Close')
+            ->assertSee('Everyone in this filter');
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.doors'), [
+                'field' => 'out_door_closed',
+                'value' => 1,
+                'ids' => [$first->id, $second->id],
+            ])
+            ->assertOk()
+            ->assertJsonPath('updated', 2);
+
+        $this->assertTrue($first->fresh()->out_door_closed);
+        $this->assertTrue($first->fresh()->out_door_forced);
+        $this->assertTrue($second->fresh()->out_door_closed);
+        $this->assertFalse($first->fresh()->is_blocked);
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.doors'), [
+                'preview' => 1,
+                'field' => 'in_suspended',
+                'value' => 1,
+                'q' => 'BK1',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ids', [$first->id]);
+    }
 }
