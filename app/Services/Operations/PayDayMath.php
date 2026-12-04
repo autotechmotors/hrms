@@ -139,7 +139,11 @@ class PayDayMath
                 $sameSalary = false;
             }
 
-            $beforeJoin = $employee->joining_date && $cursor->lt($employee->joining_date->copy()->startOfDay());
+            // Day order: before pay-start → BJ; else no salary on date → NS; else holiday/leave/Sunday/attendance.
+            // Pay-start is the earlier of joining date and the first salary effective_from, so a salary
+            // started on 01 Oct is counted from that day even if joining was stored later by mistake.
+            $payableFrom = $this->payableFrom($employee, $salaries);
+            $beforeJoin = $payableFrom !== null && $key < $payableFrom;
             $leave = $this->leaveOn($leaves, $cursor);
             $companyHoliday = $publicHolidays->get($key);
             $ownHoliday = $ownHolidays->get($key);
@@ -155,7 +159,9 @@ class PayDayMath
             }
 
             $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift);
-            if ($companyHoliday && $kind === 'holiday_cutoff') {
+            if ($kind === 'before_join') {
+                $cell['grid']['holiday'] = 'Before pay start'.($payableFrom ? ' · '.$payableFrom : '');
+            } elseif ($companyHoliday && $kind === 'holiday_cutoff') {
                 $cell['grid']['holiday'] = 'Company holiday · '.$companyHoliday->name.' · cutoff';
             } elseif ($companyHoliday) {
                 $cell['grid']['holiday'] = 'Company holiday · '.$companyHoliday->name;
@@ -605,9 +611,32 @@ class PayDayMath
     /**
      * @param  Collection<int, EmployeeSalary>  $salaries
      */
+    /**
+     * @param  Collection<int, EmployeeSalary>  $salaries
+     */
+    private function payableFrom(Employee $employee, Collection $salaries): ?string
+    {
+        $joinOn = $employee->joining_date?->toDateString();
+        $salaryStart = $salaries
+            ->sortBy(fn (EmployeeSalary $salary) => $salary->effective_from->toDateString())
+            ->first()
+            ?->effective_from
+            ?->toDateString();
+
+        if ($joinOn && $salaryStart) {
+            return $joinOn <= $salaryStart ? $joinOn : $salaryStart;
+        }
+
+        return $joinOn ?? $salaryStart;
+    }
+
+    /**
+     * @param  Collection<int, EmployeeSalary>  $salaries
+     */
     private function monthlyOn(Collection $salaries, CarbonInterface $on): float
     {
-        $row = $salaries->first(fn (EmployeeSalary $salary) => $salary->effective_from->copy()->startOfDay()->lte(Carbon::parse($on)->startOfDay()));
+        $day = Carbon::parse($on)->toDateString();
+        $row = $salaries->first(fn (EmployeeSalary $salary) => $salary->effective_from->toDateString() <= $day);
 
         return $row ? (float) $row->gross_monthly : 0.0;
     }

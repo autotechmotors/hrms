@@ -33,7 +33,7 @@
                 <div><dt>UL</dt><dd>Unpaid leave — leave with salary cutoff</dd></div>
                 <div><dt>H</dt><dd>Holiday — company / own paid holiday (or holiday cutoff when marked)</dd></div>
                 <div><dt>N</dt><dd>Sunday off — paid day off, no punch needed</dd></div>
-                <div><dt>BJ</dt><dd>Before joining — date is before the person’s joining date; not paid</dd></div>
+                <div><dt>BJ</dt><dd>Before pay start — before joining date, or before the first salary start if that is earlier; not paid</dd></div>
                 <div><dt>NS</dt><dd>No salary — no monthly salary amount set for that date; not paid</dd></div>
             </dl>
             <p class="sg-pop-note">The day grid also names the holiday, the leave, and any gate pass. Late and early leave are minutes against the clock window.</p>

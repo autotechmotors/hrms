@@ -10,6 +10,7 @@ use App\Models\SalarySheetLine;
 use App\Models\User;
 use App\Notifications\SalarySheetNotice;
 use App\Services\AccessScope;
+use App\Services\Operations\AttendanceListExporter;
 use App\Services\Operations\PayDayMath;
 use App\Services\Operations\SalarySheetBuilder;
 use App\Services\Operations\SalarySheetExporter;
@@ -17,8 +18,10 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SalarySheetController extends Controller
 {
@@ -27,6 +30,7 @@ class SalarySheetController extends Controller
     public function __construct(
         private readonly SalarySheetBuilder $builder,
         private readonly SalarySheetExporter $exporter,
+        private readonly AttendanceListExporter $attendanceExporter,
         private readonly PayDayMath $pay,
     ) {}
 
@@ -169,80 +173,44 @@ class SalarySheetController extends Controller
 
     public function attendance(Request $request): View|RedirectResponse
     {
-        $this->authorizeAny('salary.view', 'salary.manage', 'payroll.process', 'attendance.view');
-        $data = $request->validate([
-            'starts_on' => ['required', 'date'],
-            'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
-            'department_id' => ['required', 'integer'],
-            'employee_ids' => ['required', 'array', 'min:1'],
-            'employee_ids.*' => ['integer'],
-        ]);
-
-        $start = Carbon::parse($data['starts_on'])->startOfDay();
-        $end = Carbon::parse($data['ends_on'])->startOfDay();
-        if ($end->gt($start->copy()->addDays(30))) {
-            return back()->withErrors(['ends_on' => 'Choose 31 days or fewer.'])->withInput();
+        $payload = $this->attendancePayload($request);
+        if ($payload instanceof RedirectResponse) {
+            return $payload;
         }
 
-        $department = Department::query()->visibleTo($request->user())->whereKey($data['department_id'])->first();
-        abort_unless($department, 403);
+        return view('operations.salary-sheets.attendance', $payload);
+    }
 
-        $people = $this->activeEmployees()
-            ->where('department_id', $department->id)
-            ->whereIn('id', $data['employee_ids'])
-            ->with(['department', 'employeeType'])
-            ->reorder('employees.employee_code')
-            ->get([
-                'employees.id',
-                'employees.company_id',
-                'employees.employee_code',
-                'employees.first_name',
-                'employees.middle_name',
-                'employees.last_name',
-                'employees.salary_type',
-                'employees.department_id',
-                'employees.employee_type_id',
-                'employees.joining_date',
-            ]);
-
-        if ($people->isEmpty()) {
-            return back()->withErrors(['employee_ids' => 'Choose at least one person.'])->withInput();
+    public function attendanceExcel(Request $request): StreamedResponse|RedirectResponse
+    {
+        $payload = $this->attendancePayload($request);
+        if ($payload instanceof RedirectResponse) {
+            return $payload;
         }
 
-        $dates = [];
-        $cursor = $start->copy();
-        while ($cursor->lte($end)) {
-            $dates[] = $cursor->toDateString();
-            $cursor->addDay();
+        return $this->attendanceExporter->excel(
+            $payload['department'],
+            $payload['starts'],
+            $payload['ends'],
+            $payload['dates'],
+            $payload['rows'],
+        );
+    }
+
+    public function attendancePdf(Request $request): StreamedResponse|Response|RedirectResponse
+    {
+        $payload = $this->attendancePayload($request);
+        if ($payload instanceof RedirectResponse) {
+            return $payload;
         }
 
-        $rows = $people->map(function ($person) use ($start, $end) {
-            $pay = $this->pay->range($person, $start, $end);
-            $days = $pay['days'];
-            $present = collect($days)->filter(fn ($cell) => ($cell['status'] ?? '') === 'P')->count();
-            $absent = collect($days)->filter(fn ($cell) => ($cell['status'] ?? '') === 'A')->count();
-
-            return [
-                'employee' => $person,
-                'days' => $days,
-                'attended_minutes' => (int) $pay['attended_minutes'],
-                'late_minutes' => (int) $pay['late_minutes'],
-                'early_minutes' => (int) $pay['early_minutes'],
-                'break_minutes' => (int) $pay['break_minutes'],
-                'present_days' => $present,
-                'absent_days' => $absent,
-                'paid_leave_days' => (float) $pay['paid_leave_days'],
-                'unpaid_leave_days' => (float) $pay['unpaid_leave_days'],
-            ];
-        });
-
-        return view('operations.salary-sheets.attendance', [
-            'department' => $department,
-            'starts' => $start,
-            'ends' => $end,
-            'dates' => $dates,
-            'rows' => $rows,
-        ]);
+        return $this->attendanceExporter->pdf(
+            $payload['department'],
+            $payload['starts'],
+            $payload['ends'],
+            $payload['dates'],
+            $payload['rows'],
+        );
     }
 
     public function approve(Request $request, SalarySheet $salarySheet): JsonResponse|RedirectResponse
@@ -280,7 +248,13 @@ class SalarySheetController extends Controller
     {
         $this->authorizeAny('salary.view', 'salary.decide', 'payroll.process');
         $this->guard($request, $salarySheet);
-        $salarySheet->load(['lines.employee.department', 'lines.employee.employeeType', 'department', 'company', 'author', 'decider']);
+
+        // Pending sheets re-count day-by-day from live joining/salary/attendance so BJ/NS stay correct.
+        if ($salarySheet->isPending()) {
+            $salarySheet = $this->builder->refreshSheet($salarySheet);
+        } else {
+            $salarySheet->load(['lines.employee.department', 'lines.employee.employeeType', 'department', 'company', 'author', 'decider']);
+        }
 
         $user = $request->user();
 
@@ -487,6 +461,88 @@ class SalarySheetController extends Controller
                 'employees.last_name',
                 'employees.salary_type',
             ]);
+    }
+
+    /**
+     * @return array{department: Department, starts: Carbon, ends: Carbon, dates: list<string>, rows: \Illuminate\Support\Collection<int, array<string, mixed>>}|RedirectResponse
+     */
+    private function attendancePayload(Request $request): array|RedirectResponse
+    {
+        $this->authorizeAny('salary.view', 'salary.manage', 'payroll.process', 'attendance.view');
+        $data = $request->validate([
+            'starts_on' => ['required', 'date'],
+            'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
+            'department_id' => ['required', 'integer'],
+            'employee_ids' => ['required', 'array', 'min:1'],
+            'employee_ids.*' => ['integer'],
+        ]);
+
+        $start = Carbon::parse($data['starts_on'])->startOfDay();
+        $end = Carbon::parse($data['ends_on'])->startOfDay();
+        if ($end->gt($start->copy()->addDays(30))) {
+            return back()->withErrors(['ends_on' => 'Choose 31 days or fewer.'])->withInput();
+        }
+
+        $department = Department::query()->visibleTo($request->user())->whereKey($data['department_id'])->first();
+        abort_unless($department, 403);
+
+        $people = $this->activeEmployees()
+            ->where('department_id', $department->id)
+            ->whereIn('id', $data['employee_ids'])
+            ->with(['department', 'employeeType'])
+            ->reorder('employees.employee_code')
+            ->get([
+                'employees.id',
+                'employees.company_id',
+                'employees.employee_code',
+                'employees.first_name',
+                'employees.middle_name',
+                'employees.last_name',
+                'employees.salary_type',
+                'employees.department_id',
+                'employees.employee_type_id',
+                'employees.joining_date',
+            ]);
+
+        if ($people->isEmpty()) {
+            return back()->withErrors(['employee_ids' => 'Choose at least one person.'])->withInput();
+        }
+
+        $dates = [];
+        $cursor = $start->copy();
+        while ($cursor->lte($end)) {
+            $dates[] = $cursor->toDateString();
+            $cursor->addDay();
+        }
+
+        $rows = $people->map(function ($person) use ($start, $end) {
+            $pay = $this->pay->range($person, $start, $end);
+            $days = $pay['days'];
+            $present = collect($days)->filter(fn ($cell) => ($cell['status'] ?? '') === 'P')->count();
+            $absent = collect($days)->filter(fn ($cell) => ($cell['status'] ?? '') === 'A')->count();
+
+            return [
+                'employee' => $person,
+                'days' => $days,
+                'attended_minutes' => (int) $pay['attended_minutes'],
+                'late_minutes' => (int) $pay['late_minutes'],
+                'early_minutes' => (int) $pay['early_minutes'],
+                'break_minutes' => (int) $pay['break_minutes'],
+                'ot_minutes' => (int) ($pay['overtime_minutes'] ?? 0),
+                'present_days' => $present,
+                'absent_days' => $absent,
+                'paid_leave_days' => (float) $pay['paid_leave_days'],
+                'unpaid_leave_days' => (float) $pay['unpaid_leave_days'],
+            ];
+        });
+
+        return [
+            'department' => $department,
+            'starts' => $start,
+            'ends' => $end,
+            'dates' => $dates,
+            'rows' => $rows,
+        ];
     }
 
     private function guard(Request $request, SalarySheet $sheet): void

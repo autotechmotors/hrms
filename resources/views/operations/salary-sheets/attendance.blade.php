@@ -1,6 +1,14 @@
 @extends('layouts.app')
 @section('title', 'Attendance list')
 @section('content')
+    @php
+        $query = [
+            'starts_on' => $starts->toDateString(),
+            'ends_on' => $ends->toDateString(),
+            'department_id' => $department->id,
+            'employee_ids' => $rows->map(fn ($row) => $row['employee']->id)->all(),
+        ];
+    @endphp
     <div class="ph">
         <div>
             <x-back :href="route('salary-sheets.index', ['department_id' => $department->id, 'starts_on' => $starts->toDateString(), 'ends_on' => $ends->toDateString()])" label="Salary sheets" />
@@ -9,6 +17,10 @@
                 @include('operations.salary-sheets._help', ['id' => 'sgAttHelp', 'wide' => true])
             </div>
             <p>{{ $department->name }} · {{ $starts->format('d M Y') }} – {{ $ends->format('d M Y') }} · {{ $rows->count() }} {{ $rows->count() === 1 ? 'person' : 'people' }} · no salary amounts</p>
+        </div>
+        <div class="sg-ops">
+            <a class="btn" href="{{ route('salary-sheets.attendance.excel', $query) }}">Excel</a>
+            <a class="btn pr" href="{{ route('salary-sheets.attendance.pdf', $query) }}">PDF</a>
         </div>
     </div>
 
@@ -38,6 +50,7 @@
                 <span><small>Late</small><b>{{ (int) $row['late_minutes'] }} m</b></span>
                 <span><small>Early leave</small><b>{{ (int) $row['early_minutes'] }} m</b></span>
                 <span><small>Break</small><b>{{ (int) $row['break_minutes'] }} m</b></span>
+                <span><small>OT</small><b>{{ (int) ($row['ot_minutes'] ?? 0) }} m</b></span>
             </div>
 
             <div class="tw sg-grid-wrap">

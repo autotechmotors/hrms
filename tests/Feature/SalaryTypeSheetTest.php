@@ -58,7 +58,27 @@ class SalaryTypeSheetTest extends TestCase
             ->assertSee('no salary amounts')
             ->assertDontSee('Net pay')
             ->assertDontSee('Monthly')
-            ->assertDontSee('Earned');
+            ->assertDontSee('Earned')
+            ->assertSee('Excel')
+            ->assertSee('PDF')
+            ->assertSee('Gate pass')
+            ->assertSee('Early Leave');
+
+        $query = [
+            'starts_on' => '2026-11-01',
+            'ends_on' => '2026-11-07',
+            'department_id' => $org['department']->id,
+            'employee_ids' => [$piece->id],
+        ];
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.attendance.excel', $query))
+            ->assertOk()
+            ->assertHeader('content-disposition');
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.attendance.pdf', $query))
+            ->assertOk();
 
         $this->actingAsScoped($hr)
             ->post(route('salary-sheets.store'), [

@@ -183,15 +183,27 @@ class HoursPayController extends Controller
             'effective_from.required' => 'Choose the date this salary starts.',
         ]);
 
+        $from = \Carbon\Carbon::parse($data['effective_from'])->toDateString();
         EmployeeSalary::query()->create([
             'employee_id' => $employee->id,
             'gross_monthly' => $data['gross_monthly'],
-            'effective_from' => $data['effective_from'],
+            'effective_from' => $from,
         ]);
 
+        // Salary sheets mark days before joining as BJ. If HR starts salary earlier than
+        // the stored joining date, align joining so day-by-day pay matches the salary start.
+        $message = 'Monthly salary saved. Salary sheets use the amount that is already effective on the pay date.';
+        $joined = $employee->joining_date?->toDateString();
+        if ($joined === null || $from < $joined) {
+            $employee->update(['joining_date' => $from]);
+            $message .= $joined === null
+                ? ' Joining date set to '.$from.' so attendance days count from the salary start.'
+                : ' Joining date moved from '.$joined.' to '.$from.' so days are not marked BJ before the salary start.';
+        }
+
         return response()->json([
-            'message' => 'Monthly salary saved. Salary sheets use the amount that is already effective on the pay date.',
-            'html' => view('operations.hours-pay._detail', $this->detail($request, $employee))->render(),
+            'message' => $message,
+            'html' => view('operations.hours-pay._detail', $this->detail($request, $employee->fresh()))->render(),
         ]);
     }
 

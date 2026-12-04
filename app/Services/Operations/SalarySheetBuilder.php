@@ -67,6 +67,18 @@ class SalarySheetBuilder
         return $line->fresh();
     }
 
+    public function refreshSheet(SalarySheet $sheet): SalarySheet
+    {
+        $sheet->loadMissing('lines.employee');
+        foreach ($sheet->lines as $line) {
+            if ($line->employee) {
+                $this->refreshLine($line);
+            }
+        }
+
+        return $sheet->fresh(['lines.employee.department', 'lines.employee.employeeType', 'department', 'company', 'author', 'decider']);
+    }
+
     /**
      * @return array<string, mixed>
      */
