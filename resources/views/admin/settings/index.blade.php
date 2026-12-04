@@ -42,7 +42,7 @@
                         <p class="form-text">Full days with no in and no out. This turns on Suspend and blocks the IN device. Turn Suspend off on Employees to open it. The Blocked switch on that list stays separate.</p>
                     </div>
                     <ul class="st-notes">
-                        <li>The count starts from the last punch, or from the joining date when there is none. Turning Suspend off starts that person's count from that moment. Punches before it do not count. Today is not counted until it is over.</li>
+                        <li>The count starts from the last punch, or from the joining date when there is none. Turning Suspend off starts that person's count from that moment. Entries before it do not count, and the next runs leave them open until this many full days pass with no later in or out. Today is not counted until it is over.</li>
                         <li>Saving while the rule is on suspends everyone already over their limit. The scheduled job does the same once each day.</li>
                         <li>Super Admin and HR Admin stay open on the IN device even when they have no punches.</li>
                     </ul>

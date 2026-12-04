@@ -43,6 +43,31 @@ class InactivePunchBlocker
     }
 
     /**
+     * People an admin opened by hand, who are still inside the saved day count.
+     * Punches from before that open do not count.
+     *
+     * @param  Collection<int, Employee>  $employees
+     * @return list<int>
+     */
+    public function heldOpenIds(Collection $employees): array
+    {
+        $employees = $employees
+            ->filter(fn (Employee $employee) => $employee->in_opened_at !== null)
+            ->values();
+        if ($employees->isEmpty()) {
+            return [];
+        }
+
+        $this->rememberActivity($employees);
+        $limits = $this->limitsFor($employees);
+
+        return $employees
+            ->filter(fn (Employee $employee) => $this->idleDays($employee) < $limits[$employee->id])
+            ->map(fn (Employee $employee) => (int) $employee->id)
+            ->all();
+    }
+
+    /**
      * @return Collection<int, Employee>
      */
     public function candidates(CompanySetting $setting): Collection
@@ -150,39 +175,72 @@ class InactivePunchBlocker
     /**
      * A punch day is not an empty day. With no punch, the joining date is the first empty day.
      * Today is never counted, because it is not a full day yet.
+     * After a manual open, only an in or out later than that time can start the count.
      *
      * @return array{at: Carbon, from_punch: bool}
      */
     private function resolveMark(mixed $punch, mixed $day, Employee $employee): array
     {
-        $dates = array_filter([
-            $punch ? Carbon::parse($punch) : null,
-            $day ? Carbon::parse($day)->endOfDay() : null,
-        ]);
+        $opened = $employee->in_opened_at ? Carbon::parse($employee->in_opened_at) : null;
+        $punchAt = $punch ? Carbon::parse($punch) : null;
+        $dayAt = $day ? Carbon::parse($day)->endOfDay() : null;
+        if ($opened) {
+            if ($punchAt && $punchAt->lte($opened)) {
+                $punchAt = null;
+            }
+            if ($dayAt && $dayAt->lte($opened)) {
+                $dayAt = null;
+            }
+        }
 
+        $dates = array_filter([$punchAt, $dayAt]);
         if ($dates !== []) {
-            $mark = [
+            return [
                 'at' => collect($dates)->reduce(
                     fn (?Carbon $best, Carbon $date) => $best && $best->gt($date) ? $best : $date
                 ),
                 'from_punch' => true,
             ];
-        } else {
-            $mark = [
-                'at' => Carbon::parse($employee->joining_date ?? $employee->created_at)->startOfDay(),
-                'from_punch' => false,
-            ];
         }
 
-        $opened = $employee->in_opened_at;
-        if ($opened instanceof Carbon && $opened->gt($mark['at'])) {
+        if ($opened) {
             return [
                 'at' => $opened->copy(),
                 'from_punch' => true,
             ];
         }
 
-        return $mark;
+        return [
+            'at' => Carbon::parse($employee->joining_date ?? $employee->created_at)->startOfDay(),
+            'from_punch' => false,
+        ];
+    }
+
+    /**
+     * @param  Collection<int, Employee>  $employees
+     * @return array<int, int>
+     */
+    private function limitsFor(Collection $employees): array
+    {
+        $settings = CompanySetting::query()
+            ->whereIn('company_id', $employees->pluck('company_id')->unique()->filter())
+            ->get()
+            ->keyBy('company_id');
+        $limits = [];
+        foreach ($employees as $employee) {
+            $setting = $settings->get($employee->company_id);
+            if ($setting && ! $setting->block_inactive_enabled) {
+                $limits[$employee->id] = PHP_INT_MAX;
+
+                continue;
+            }
+            $companyDays = max(1, (int) ($setting->block_inactive_days ?? 7));
+            $limits[$employee->id] = $employee->block_inactive_days !== null
+                ? max(1, (int) $employee->block_inactive_days)
+                : $companyDays;
+        }
+
+        return $limits;
     }
 
     public function isProtected(Employee $employee): bool

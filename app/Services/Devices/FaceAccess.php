@@ -6,6 +6,7 @@ use App\Models\AttendanceDay;
 use App\Models\CompanySetting;
 use App\Models\Device;
 use App\Models\Employee;
+use App\Services\Employees\InactivePunchBlocker;
 use App\Services\Operations\GatePassAccess;
 use App\Services\Operations\WorkHourResolver;
 use Carbon\Carbon;
@@ -182,8 +183,21 @@ class FaceAccess
                 $count++;
             });
 
+        $heldIds = app(InactivePunchBlocker::class)->heldOpenIds(
+            Employee::query()->whereNotNull('in_opened_at')->get()
+        );
+        if ($heldIds !== []) {
+            Employee::query()->whereIn('id', $heldIds)->orderBy('id')->each(function (Employee $employee): void {
+                if ($employee->in_suspended) {
+                    $employee->update(['in_suspended' => false]);
+                }
+                $this->syncIn($employee);
+            });
+        }
+
         Employee::query()
             ->where('in_suspended', true)
+            ->when($heldIds !== [], fn ($query) => $query->whereNotIn('id', $heldIds))
             ->orderBy('id')
             ->each(function (Employee $employee): void {
                 $this->syncIn($employee);
@@ -235,16 +249,29 @@ class FaceAccess
     public function matchSwitches(int $companyId, array $types, string $door): int
     {
         $changed = 0;
+        $held = $door === 'in'
+            ? array_flip(app(InactivePunchBlocker::class)->heldOpenIds(
+                Employee::query()->where('company_id', $companyId)->whereNotNull('in_opened_at')->get()
+            ))
+            : [];
         Employee::query()
             ->where('company_id', $companyId)
             ->orderBy('id')
-            ->each(function (Employee $employee) use ($types, $door, &$changed): void {
+            ->each(function (Employee $employee) use ($types, $door, $held, &$changed): void {
                 $code = trim((string) $employee->employee_code);
                 if ($code === '' || ! array_key_exists($code, $types)) {
                     return;
                 }
                 $blocked = $types[$code] === 'blackList';
                 if ($door === 'in') {
+                    if (isset($held[$employee->id])) {
+                        if ($employee->in_suspended) {
+                            $employee->update(['in_suspended' => false]);
+                            $changed++;
+                        }
+
+                        return;
+                    }
                     if ((bool) $employee->in_suspended === $blocked) {
                         return;
                     }

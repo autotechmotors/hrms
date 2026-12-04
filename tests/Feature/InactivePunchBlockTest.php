@@ -411,6 +411,15 @@ class InactivePunchBlockTest extends TestCase
         $this->assertNotNull($punched->in_opened_at);
         $this->assertSame(0, app(InactivePunchBlocker::class)->idleDays($opened));
 
+        $opened->update(['in_suspended' => true]);
+        app(FaceAccess::class)->matchSwitches((int) $org['company']->id, [
+            'OPN7' => 'blackList',
+            'NEW7' => 'blackList',
+        ], 'in');
+        $this->assertFalse($opened->fresh()->in_suspended);
+        $this->assertFalse($punched->fresh()->in_suspended);
+        $this->assertNotNull($opened->fresh()->in_opened_at);
+
         $this->assertSame(0, app(InactivePunchBlocker::class)->apply($org['company']->id));
         $this->assertFalse($opened->fresh()->in_suspended);
         $this->assertFalse($punched->fresh()->in_suspended);
@@ -423,6 +432,11 @@ class InactivePunchBlockTest extends TestCase
         ]);
 
         Carbon::setTestNow(Carbon::parse('2026-12-11 10:00:00', 'Asia/Kolkata'));
+        $opened->update(['in_suspended' => true]);
+        app(FaceAccess::class)->matchSwitches((int) $org['company']->id, [
+            'OPN7' => 'blackList',
+        ], 'in');
+        $this->assertFalse($opened->fresh()->in_suspended);
         $this->assertSame(0, app(InactivePunchBlocker::class)->apply($org['company']->id));
         $this->assertFalse($opened->fresh()->in_suspended);
 
@@ -430,6 +444,13 @@ class InactivePunchBlockTest extends TestCase
         $this->assertSame(1, app(InactivePunchBlocker::class)->apply($org['company']->id));
         $this->assertTrue($opened->fresh()->in_suspended);
         $this->assertNull($opened->fresh()->in_opened_at);
+        $this->assertFalse($punched->fresh()->in_suspended);
+
+        app(FaceAccess::class)->matchSwitches((int) $org['company']->id, [
+            'OPN7' => 'blackList',
+            'NEW7' => 'blackList',
+        ], 'in');
+        $this->assertTrue($opened->fresh()->in_suspended);
         $this->assertFalse($punched->fresh()->in_suspended);
 
         Carbon::setTestNow();

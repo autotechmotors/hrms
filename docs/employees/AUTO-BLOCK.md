@@ -4,7 +4,7 @@ Settings stores the company rule. Off suspends nobody. On turns Suspend on after
 
 The employee form has its own day count. A blank count uses the company number. The count starts on the joining date when there is no punch. A punch day, including a manual M day, is not an empty day. Today is not counted until it is over. Super Admin and HR Admin stay open on the IN device.
 
-Turning Suspend off starts that person's count at that moment. Punches from before the switch was turned off do not count. The next check waits the saved number of full days, then suspends again only if there is still no in and no out. The day the switch was turned off is not an empty day.
+Turning Suspend off from Employees starts that person's count at that moment. In and out from before that time do not count. The scheduled jobs leave that person open until the saved number of full days pass with no later in and no later out. The day the switch was turned off is not an empty day. The minute read of the IN block list does not turn Suspend back on during that wait, and it keeps the person allowed on the IN terminal.
 
 This does not use the Blocked switch. Blocked still only removes the person from attendance, leave, shifts, gate pass, pay, and device enrollment. Suspend and Out Door Closed are separate switches on the employee list.
 
