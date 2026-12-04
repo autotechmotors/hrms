@@ -374,7 +374,7 @@ class EmployeeController extends Controller
             $ids = array_map(fn (Employee $employee) => $employee->id, $changing);
             try {
                 Employee::query()->whereIn('id', $ids)->update($inDoor
-                    ? [$field => $next]
+                    ? ['in_suspended' => $next, 'in_opened_at' => $next ? null : now()]
                     : ['out_door_forced' => $next, 'out_door_closed' => $next]);
             } catch (\Throwable) {
                 return response()->json([
@@ -417,9 +417,13 @@ class EmployeeController extends Controller
 
         $previous = (bool) $employee->{$field};
         $previousForced = (bool) $employee->out_door_forced;
+        $previousOpened = $employee->in_opened_at;
         $next = $request->boolean($field, ! $previous);
         if ($inDoor) {
-            $employee->update([$field => $next]);
+            $employee->update([
+                $field => $next,
+                'in_opened_at' => $next ? null : now(),
+            ]);
         } else {
             $employee->update([
                 'out_door_forced' => $next,
@@ -431,7 +435,7 @@ class EmployeeController extends Controller
             $inDoor ? $faces->syncIn($employee) : $faces->sync($employee);
         } catch (\Throwable $exception) {
             $employee->update($inDoor
-                ? [$field => $previous]
+                ? [$field => $previous, 'in_opened_at' => $previousOpened]
                 : ['out_door_forced' => $previousForced, 'out_door_closed' => $previous]);
 
             if ($request->ajax() || $request->expectsJson()) {

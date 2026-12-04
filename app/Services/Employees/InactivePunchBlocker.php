@@ -33,7 +33,7 @@ class InactivePunchBlocker
                 if ($employee->in_suspended) {
                     return;
                 }
-                $employee->update(['in_suspended' => true]);
+                $employee->update(['in_suspended' => true, 'in_opened_at' => null]);
                 app(FaceAccess::class)->syncIn($employee);
                 $blocked++;
             });
@@ -161,18 +161,28 @@ class InactivePunchBlocker
         ]);
 
         if ($dates !== []) {
-            return [
+            $mark = [
                 'at' => collect($dates)->reduce(
                     fn (?Carbon $best, Carbon $date) => $best && $best->gt($date) ? $best : $date
                 ),
                 'from_punch' => true,
             ];
+        } else {
+            $mark = [
+                'at' => Carbon::parse($employee->joining_date ?? $employee->created_at)->startOfDay(),
+                'from_punch' => false,
+            ];
         }
 
-        return [
-            'at' => Carbon::parse($employee->joining_date ?? $employee->created_at)->startOfDay(),
-            'from_punch' => false,
-        ];
+        $opened = $employee->in_opened_at;
+        if ($opened instanceof Carbon && $opened->gt($mark['at'])) {
+            return [
+                'at' => $opened->copy(),
+                'from_punch' => true,
+            ];
+        }
+
+        return $mark;
     }
 
     public function isProtected(Employee $employee): bool

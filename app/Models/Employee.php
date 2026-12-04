@@ -49,6 +49,7 @@ class Employee extends Model
         'is_blocked',
         'block_inactive_days',
         'in_suspended',
+        'in_opened_at',
         'out_door_closed',
         'out_door_forced',
     ];
@@ -66,6 +67,7 @@ class Employee extends Model
             'is_blocked' => 'boolean',
             'block_inactive_days' => 'integer',
             'in_suspended' => 'boolean',
+            'in_opened_at' => 'datetime',
             'out_door_closed' => 'boolean',
             'out_door_forced' => 'boolean',
         ];

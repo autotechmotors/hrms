@@ -354,4 +354,84 @@ class InactivePunchBlockTest extends TestCase
             ->assertSee('PG01')
             ->assertDontSee('PG13');
     }
+
+    public function test_turning_suspend_off_counts_empty_days_from_that_moment(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-04 09:55:00', 'Asia/Kolkata'));
+        Cache::flush();
+
+        $org = $this->makeCompany('ST12');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        CompanySetting::forCompany($org['company']->id)->update([
+            'block_inactive_enabled' => true,
+            'block_inactive_days' => 7,
+        ]);
+
+        $opened = $this->makeEmployee($org, 'OPN7');
+        $opened->update([
+            'joining_date' => '2026-01-01',
+            'in_suspended' => true,
+        ]);
+        AttendancePunch::query()->create([
+            'employee_id' => $opened->id,
+            'punched_at' => '2026-11-01 09:00:00',
+            'direction' => 'in',
+            'external_key' => 'st12-old',
+        ]);
+
+        $punched = $this->makeEmployee($org, 'NEW7');
+        $punched->update([
+            'joining_date' => '2026-01-01',
+            'in_suspended' => true,
+        ]);
+        AttendancePunch::query()->create([
+            'employee_id' => $punched->id,
+            'punched_at' => '2026-11-01 09:00:00',
+            'direction' => 'in',
+            'external_key' => 'st12-new-old',
+        ]);
+
+        $this->actingAsScoped($hr)
+            ->patchJson(route('employees.suspended', $opened), ['in_suspended' => 0])
+            ->assertOk()
+            ->assertJson(['in_suspended' => false]);
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.doors'), [
+                'field' => 'in_suspended',
+                'value' => 0,
+                'ids' => [$punched->id],
+            ])
+            ->assertOk();
+
+        $opened->refresh();
+        $punched->refresh();
+        $this->assertFalse($opened->in_suspended);
+        $this->assertNotNull($opened->in_opened_at);
+        $this->assertNotNull($punched->in_opened_at);
+        $this->assertSame(0, app(InactivePunchBlocker::class)->idleDays($opened));
+
+        $this->assertSame(0, app(InactivePunchBlocker::class)->apply($org['company']->id));
+        $this->assertFalse($opened->fresh()->in_suspended);
+        $this->assertFalse($punched->fresh()->in_suspended);
+
+        AttendancePunch::query()->create([
+            'employee_id' => $punched->id,
+            'punched_at' => '2026-12-08 09:00:00',
+            'direction' => 'in',
+            'external_key' => 'st12-later',
+        ]);
+
+        Carbon::setTestNow(Carbon::parse('2026-12-11 10:00:00', 'Asia/Kolkata'));
+        $this->assertSame(0, app(InactivePunchBlocker::class)->apply($org['company']->id));
+        $this->assertFalse($opened->fresh()->in_suspended);
+
+        Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'Asia/Kolkata'));
+        $this->assertSame(1, app(InactivePunchBlocker::class)->apply($org['company']->id));
+        $this->assertTrue($opened->fresh()->in_suspended);
+        $this->assertNull($opened->fresh()->in_opened_at);
+        $this->assertFalse($punched->fresh()->in_suspended);
+
+        Carbon::setTestNow();
+    }
 }
