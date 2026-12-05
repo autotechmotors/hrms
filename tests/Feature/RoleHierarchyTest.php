@@ -45,7 +45,6 @@ class RoleHierarchyTest extends TestCase
         $this->actingAsScoped($admin)
             ->put(route('roles.update', $role), [
                 'name' => 'Manager',
-                'slug' => 'manager',
                 'has_parent' => '1',
                 'has_child' => '0',
                 'is_active' => '1',

@@ -35,6 +35,7 @@ class RolePermissionModulesTest extends TestCase
             ->assertSee('Advances & Deductions')
             ->assertSee('Categories')
             ->assertSee('Statuses')
+            ->assertDontSee('name="slug"', false)
             ->assertDontSee('Employee Documents')
             ->assertDontSee('Employee Exits')
             ->assertDontSee('Employee types')

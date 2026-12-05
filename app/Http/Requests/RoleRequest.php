@@ -4,7 +4,6 @@ namespace App\Http\Requests;
 
 use App\Models\Role;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class RoleRequest extends FormRequest
 {
@@ -33,7 +32,6 @@ class RoleRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:120'],
-            'slug' => ['required', 'string', 'max:80', 'alpha_dash', Rule::unique('roles', 'slug')->ignore($roleId)],
             'description' => ['nullable', 'string', 'max:255'],
             'has_parent' => ['required', 'boolean'],
             'has_child' => ['required', 'boolean'],

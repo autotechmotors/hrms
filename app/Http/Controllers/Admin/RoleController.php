@@ -48,9 +48,10 @@ class RoleController extends Controller
 
     public function store(RoleRequest $request): RedirectResponse
     {
+        $name = $request->string('name')->toString();
         $role = Role::query()->create([
-            'name' => $request->string('name')->toString(),
-            'slug' => Str::slug($request->string('slug')->toString()),
+            'name' => $name,
+            'slug' => $this->uniqueSlug($name),
             'description' => $request->input('description'),
             'is_system' => false,
             'requires_mfa' => $request->boolean('requires_mfa'),
@@ -111,9 +112,10 @@ class RoleController extends Controller
             return back()->with('error', 'Only a Super Admin can change the Super Admin role.');
         }
 
+        $name = $request->string('name')->toString();
         $role->update([
-            'name' => $request->string('name')->toString(),
-            'slug' => $role->is_system ? $role->slug : Str::slug($request->string('slug')->toString()),
+            'name' => $name,
+            'slug' => $role->is_system ? $role->slug : $this->uniqueSlug($name, $role->id),
             'description' => $request->input('description'),
             'requires_mfa' => $request->boolean('requires_mfa'),
             'has_parent' => $request->boolean('has_parent'),
@@ -173,5 +175,21 @@ class RoleController extends Controller
             : 'Role deleted.';
 
         return back()->with('success', $message);
+    }
+
+    protected function uniqueSlug(string $name, ?int $ignoreId = null): string
+    {
+        $base = Str::slug($name) ?: 'role';
+        $slug = $base;
+        $n = 2;
+        while (Role::query()
+            ->where('slug', $slug)
+            ->when($ignoreId, fn ($query) => $query->whereKeyNot($ignoreId))
+            ->exists()) {
+            $slug = $base.'-'.$n;
+            $n++;
+        }
+
+        return $slug;
     }
 }

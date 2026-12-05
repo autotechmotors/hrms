@@ -33,10 +33,7 @@
                     </header>
                     <div class="cb">
                         <x-text-field name="name" label="Role name" :value="$role->name ?? ''" required placeholder="Manager" />
-                        <div class="g c2">
-                            <x-text-field name="slug" label="Slug" :value="$role->slug ?? ''" required :readonly="$role?->is_system" placeholder="manager" />
-                            <x-text-field name="description" label="Description" :value="$role->description ?? ''" placeholder="Team lead who approves gate passes" />
-                        </div>
+                        <x-text-field name="description" label="Description" :value="$role->description ?? ''" placeholder="Team lead who approves gate passes" />
                     </div>
                 </section>
 
@@ -152,17 +149,6 @@
         input.addEventListener('change', sync);
         sync();
     });
-
-    var name = document.getElementById('name');
-    var slug = document.getElementById('slug');
-    if (name && slug && !slug.readOnly) {
-        name.addEventListener('input', function () {
-            if (slug.dataset.locked || slug.value && slug.value !== slug.dataset.auto) return;
-            slug.value = name.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-            slug.dataset.auto = slug.value;
-        });
-        slug.addEventListener('input', function () { slug.dataset.locked = '1'; });
-    }
 
     document.querySelectorAll('[data-rl-module]').forEach(function (module) {
         var all = module.querySelector('[data-rl-all]');

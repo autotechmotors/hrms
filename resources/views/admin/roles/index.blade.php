@@ -54,7 +54,9 @@
                                 <b>{{ $role->name }}</b>
                                 <span class="b {{ $role->is_active ? 'ok' : '' }}">{{ $role->is_active ? 'Active' : 'Inactive' }}</span>
                             </span>
-                            <small>{{ $role->slug }}{{ $role->is_system ? ' · System' : '' }}</small>
+                            @if($role->is_system)
+                                <small>System</small>
+                            @endif
                             @if($role->description)
                                 <span>{{ $role->description }}</span>
                             @endif
