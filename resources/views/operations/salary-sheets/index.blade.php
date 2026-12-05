@@ -1,12 +1,12 @@
 @extends('layouts.app')
-@section('title', 'Salary sheets')
+@section('title', __('Salary sheets'))
 @section('content')
     <div class="ph">
         <div>
             <div class="sg-title">
                 <h1>{{ __('Salary sheets') }}</h1>
                 <div class="sg-help" id="sgHelp">
-                    <button class="sg-info" id="sgInfo" type="button" aria-label="How a salary sheet works" aria-expanded="false" aria-controls="sgPop">
+                    <button class="sg-info" id="sgInfo" type="button" aria-label="{{ __('How a salary sheet works') }}" aria-expanded="false" aria-controls="sgPop">
                         <x-i name="help" :size="15" />
                     </button>
                     <div class="sg-pop" id="sgPop" hidden>
@@ -79,7 +79,7 @@
                 </label>
                 <label class="sg-search">
                     <span>Search</span>
-                    <input class="in" id="sgQ" type="search" placeholder="Name or code" value="{{ request('q') }}">
+                    <input class="in" id="sgQ" type="search" placeholder="{{ __('Name or code') }}" value="{{ request('q') }}">
                 </label>
             </div>
         </header>

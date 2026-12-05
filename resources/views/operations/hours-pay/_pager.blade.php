@@ -1,9 +1,9 @@
 @if ($paginator->hasPages())
-    <nav class="el-pager" aria-label="People pages">
+    <nav class="el-pager" aria-label="{{ __('People pages') }}">
         @if ($paginator->onFirstPage())
             <span class="is-off" aria-hidden="true">‹</span>
         @else
-            <a href="{{ $paginator->previousPageUrl() }}" rel="prev" aria-label="Previous page">‹</a>
+            <a href="{{ $paginator->previousPageUrl() }}" rel="prev" aria-label="{{ __('Previous page') }}">‹</a>
         @endif
 
         @foreach ($elements as $element)
@@ -23,7 +23,7 @@
         @endforeach
 
         @if ($paginator->hasMorePages())
-            <a href="{{ $paginator->nextPageUrl() }}" rel="next" aria-label="Next page">›</a>
+            <a href="{{ $paginator->nextPageUrl() }}" rel="next" aria-label="{{ __('Next page') }}">›</a>
         @else
             <span class="is-off" aria-hidden="true">›</span>
         @endif

@@ -100,15 +100,15 @@
                                 <span>Monday–Saturday</span>
                                 <div class="hp-line">
                                     <b>{{ __('Work') }}</b>
-                                    <input class="form-control" type="time" name="weekday_start" value="{{ $windows['weekday_start'] }}" @if($mode === 'own') required @endif aria-label="Day start">
+                                    <input class="form-control" type="time" name="weekday_start" value="{{ $windows['weekday_start'] }}" @if($mode === 'own') required @endif aria-label="{{ __('Day start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="weekday_end" value="{{ $windows['weekday_end'] }}" @if($mode === 'own') required @endif aria-label="Day end">
+                                    <input class="form-control" type="time" name="weekday_end" value="{{ $windows['weekday_end'] }}" @if($mode === 'own') required @endif aria-label="{{ __('Day end') }}">
                                 </div>
                                 <div class="hp-line">
                                     <b>{{ __('Break') }}</b>
-                                    <input class="form-control" type="time" name="weekday_break_start" value="{{ $windows['weekday_break_start'] }}" aria-label="Day break start">
+                                    <input class="form-control" type="time" name="weekday_break_start" value="{{ $windows['weekday_break_start'] }}" aria-label="{{ __('Day break start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="weekday_break_end" value="{{ $windows['weekday_break_end'] }}" aria-label="Day break end">
+                                    <input class="form-control" type="time" name="weekday_break_end" value="{{ $windows['weekday_break_end'] }}" aria-label="{{ __('Day break end') }}">
                                 </div>
                             </div>
                             <div class="hp-clock" data-person-day>
@@ -124,15 +124,15 @@
                                 <p class="hp-night-note" data-day-sunday-off @if($daySundayOn) hidden @endif>Off. Paid Sunday, no punch and no cutoff.</p>
                                 <div class="hp-line" data-day-sunday-times @unless($daySundayOn) hidden @endunless>
                                     <b>{{ __('Work') }}</b>
-                                    <input class="form-control" type="time" name="sunday_start" value="{{ $windows['sunday_start'] }}" aria-label="Sunday start">
+                                    <input class="form-control" type="time" name="sunday_start" value="{{ $windows['sunday_start'] }}" aria-label="{{ __('Sunday start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="sunday_end" value="{{ $windows['sunday_end'] }}" aria-label="Sunday end">
+                                    <input class="form-control" type="time" name="sunday_end" value="{{ $windows['sunday_end'] }}" aria-label="{{ __('Sunday end') }}">
                                 </div>
                                 <div class="hp-line" data-day-sunday-times @unless($daySundayOn) hidden @endunless>
                                     <b>{{ __('Break') }}</b>
-                                    <input class="form-control" type="time" name="sunday_break_start" value="{{ $windows['sunday_break_start'] }}" aria-label="Sunday break start">
+                                    <input class="form-control" type="time" name="sunday_break_start" value="{{ $windows['sunday_break_start'] }}" aria-label="{{ __('Sunday break start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="sunday_break_end" value="{{ $windows['sunday_break_end'] }}" aria-label="Sunday break end">
+                                    <input class="form-control" type="time" name="sunday_break_end" value="{{ $windows['sunday_break_end'] }}" aria-label="{{ __('Sunday break end') }}">
                                 </div>
                             </div>
                         </section>
@@ -142,15 +142,15 @@
                                 <span>Monday–Saturday</span>
                                 <div class="hp-line">
                                     <b>{{ __('Work') }}</b>
-                                    <input class="form-control" type="time" name="night_weekday_start" value="{{ $windows['night_weekday_start'] }}" @if($mode === 'own') required @endif aria-label="Night start">
+                                    <input class="form-control" type="time" name="night_weekday_start" value="{{ $windows['night_weekday_start'] }}" @if($mode === 'own') required @endif aria-label="{{ __('Night start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="night_weekday_end" value="{{ $windows['night_weekday_end'] }}" @if($mode === 'own') required @endif aria-label="Night end">
+                                    <input class="form-control" type="time" name="night_weekday_end" value="{{ $windows['night_weekday_end'] }}" @if($mode === 'own') required @endif aria-label="{{ __('Night end') }}">
                                 </div>
                                 <div class="hp-line">
                                     <b>{{ __('Break') }}</b>
-                                    <input class="form-control" type="time" name="night_weekday_break_start" value="{{ $windows['night_weekday_break_start'] }}" aria-label="Night break start">
+                                    <input class="form-control" type="time" name="night_weekday_break_start" value="{{ $windows['night_weekday_break_start'] }}" aria-label="{{ __('Night break start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="night_weekday_break_end" value="{{ $windows['night_weekday_break_end'] }}" aria-label="Night break end">
+                                    <input class="form-control" type="time" name="night_weekday_break_end" value="{{ $windows['night_weekday_break_end'] }}" aria-label="{{ __('Night break end') }}">
                                 </div>
                             </div>
                             <div class="hp-clock" data-person-night>
@@ -166,15 +166,15 @@
                                 <p class="hp-night-note" data-night-sunday-off @if($nightSundayOn) hidden @endif>Off. Paid Sunday, no punch and no cutoff.</p>
                                 <div class="hp-line" data-night-sunday-times @unless($nightSundayOn) hidden @endunless>
                                     <b>{{ __('Work') }}</b>
-                                    <input class="form-control" type="time" name="night_sunday_start" value="{{ $windows['night_sunday_start'] }}" aria-label="Sunday night start">
+                                    <input class="form-control" type="time" name="night_sunday_start" value="{{ $windows['night_sunday_start'] }}" aria-label="{{ __('Sunday night start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="night_sunday_end" value="{{ $windows['night_sunday_end'] }}" aria-label="Sunday night end">
+                                    <input class="form-control" type="time" name="night_sunday_end" value="{{ $windows['night_sunday_end'] }}" aria-label="{{ __('Sunday night end') }}">
                                 </div>
                                 <div class="hp-line" data-night-sunday-times @unless($nightSundayOn) hidden @endunless>
                                     <b>{{ __('Break') }}</b>
-                                    <input class="form-control" type="time" name="night_sunday_break_start" value="{{ $windows['night_sunday_break_start'] ?: '01:00' }}" aria-label="Sunday night break start">
+                                    <input class="form-control" type="time" name="night_sunday_break_start" value="{{ $windows['night_sunday_break_start'] ?: '01:00' }}" aria-label="{{ __('Sunday night break start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="night_sunday_break_end" value="{{ $windows['night_sunday_break_end'] ?: '02:00' }}" aria-label="Sunday night break end">
+                                    <input class="form-control" type="time" name="night_sunday_break_end" value="{{ $windows['night_sunday_break_end'] ?: '02:00' }}" aria-label="{{ __('Sunday night break end') }}">
                                 </div>
                             </div>
                         </section>

@@ -1,12 +1,12 @@
 @extends('layouts.app')
-@section('title', 'Hours & pay')
+@section('title', __('Hours & pay'))
 @section('content')
     <div class="ph">
         <div>
             <div class="sg-title">
                 <h1>{{ __('Hours & pay') }}</h1>
                 <div class="sg-help" id="hpHelp">
-                    <button class="sg-info" id="hpInfo" type="button" aria-label="How hours and pay work" aria-expanded="false" aria-controls="hpPop">
+                    <button class="sg-info" id="hpInfo" type="button" aria-label="{{ __('How hours and pay work') }}" aria-expanded="false" aria-controls="hpPop">
                         <x-i name="help" :size="15" />
                     </button>
                     <div class="sg-pop" id="hpPop" hidden>
@@ -52,15 +52,15 @@
                                                 <span>Day · Mon–Sat</span>
                                                 <div class="hp-line">
                                                     <b>{{ __('Work') }}</b>
-                                                    <input class="form-control" type="time" name="weekday_start" value="{{ $department['weekday_start'] }}" required aria-label="Day start">
+                                                    <input class="form-control" type="time" name="weekday_start" value="{{ $department['weekday_start'] }}" required aria-label="{{ __('Day start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="weekday_end" value="{{ $department['weekday_end'] }}" required aria-label="Day end">
+                                                    <input class="form-control" type="time" name="weekday_end" value="{{ $department['weekday_end'] }}" required aria-label="{{ __('Day end') }}">
                                                 </div>
                                                 <div class="hp-line">
                                                     <b>{{ __('Break') }}</b>
-                                                    <input class="form-control" type="time" name="weekday_break_start" value="{{ $department['weekday_break_start'] }}" aria-label="Day break start">
+                                                    <input class="form-control" type="time" name="weekday_break_start" value="{{ $department['weekday_break_start'] }}" aria-label="{{ __('Day break start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="weekday_break_end" value="{{ $department['weekday_break_end'] }}" aria-label="Day break end">
+                                                    <input class="form-control" type="time" name="weekday_break_end" value="{{ $department['weekday_break_end'] }}" aria-label="{{ __('Day break end') }}">
                                                 </div>
                                             </div>
                                             <div class="hp-clock">
@@ -76,30 +76,30 @@
                                                 <p class="hp-night-note" data-day-sunday-off @if($department['works_sunday']) hidden @endif>Off. Paid Sunday, no punch and no cutoff.</p>
                                                 <div class="hp-line" data-day-sunday-times @unless($department['works_sunday']) hidden @endunless>
                                                     <b>{{ __('Work') }}</b>
-                                                    <input class="form-control" type="time" name="sunday_start" value="{{ $department['sunday_start'] }}" @disabled(! $department['works_sunday']) @required($department['works_sunday']) aria-label="Sunday start">
+                                                    <input class="form-control" type="time" name="sunday_start" value="{{ $department['sunday_start'] }}" @disabled(! $department['works_sunday']) @required($department['works_sunday']) aria-label="{{ __('Sunday start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="sunday_end" value="{{ $department['sunday_end'] }}" @disabled(! $department['works_sunday']) @required($department['works_sunday']) aria-label="Sunday end">
+                                                    <input class="form-control" type="time" name="sunday_end" value="{{ $department['sunday_end'] }}" @disabled(! $department['works_sunday']) @required($department['works_sunday']) aria-label="{{ __('Sunday end') }}">
                                                 </div>
                                                 <div class="hp-line" data-day-sunday-times @unless($department['works_sunday']) hidden @endunless>
                                                     <b>{{ __('Break') }}</b>
-                                                    <input class="form-control" type="time" name="sunday_break_start" value="{{ $department['sunday_break_start'] }}" @disabled(! $department['works_sunday']) aria-label="Sunday break start">
+                                                    <input class="form-control" type="time" name="sunday_break_start" value="{{ $department['sunday_break_start'] }}" @disabled(! $department['works_sunday']) aria-label="{{ __('Sunday break start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="sunday_break_end" value="{{ $department['sunday_break_end'] }}" @disabled(! $department['works_sunday']) aria-label="Sunday break end">
+                                                    <input class="form-control" type="time" name="sunday_break_end" value="{{ $department['sunday_break_end'] }}" @disabled(! $department['works_sunday']) aria-label="{{ __('Sunday break end') }}">
                                                 </div>
                                             </div>
                                             <div class="hp-clock">
                                                 <span>Night · Mon–Sat</span>
                                                 <div class="hp-line">
                                                     <b>{{ __('Work') }}</b>
-                                                    <input class="form-control" type="time" name="night_weekday_start" value="{{ $department['night_weekday_start'] }}" required aria-label="Night start">
+                                                    <input class="form-control" type="time" name="night_weekday_start" value="{{ $department['night_weekday_start'] }}" required aria-label="{{ __('Night start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="night_weekday_end" value="{{ $department['night_weekday_end'] }}" required aria-label="Night end">
+                                                    <input class="form-control" type="time" name="night_weekday_end" value="{{ $department['night_weekday_end'] }}" required aria-label="{{ __('Night end') }}">
                                                 </div>
                                                 <div class="hp-line">
                                                     <b>{{ __('Break') }}</b>
-                                                    <input class="form-control" type="time" name="night_weekday_break_start" value="{{ $department['night_weekday_break_start'] }}" aria-label="Night break start">
+                                                    <input class="form-control" type="time" name="night_weekday_break_start" value="{{ $department['night_weekday_break_start'] }}" aria-label="{{ __('Night break start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="night_weekday_break_end" value="{{ $department['night_weekday_break_end'] }}" aria-label="Night break end">
+                                                    <input class="form-control" type="time" name="night_weekday_break_end" value="{{ $department['night_weekday_break_end'] }}" aria-label="{{ __('Night break end') }}">
                                                 </div>
                                             </div>
                                             <div class="hp-clock">
@@ -115,15 +115,15 @@
                                                 <p class="hp-night-note" data-night-sunday-off @if($department['night_works_sunday']) hidden @endif>Off. Paid Sunday, no punch and no cutoff.</p>
                                                 <div class="hp-line" data-night-sunday-times @unless($department['night_works_sunday']) hidden @endunless>
                                                     <b>{{ __('Work') }}</b>
-                                                    <input class="form-control" type="time" name="night_sunday_start" value="{{ $department['night_sunday_start'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="Sunday night start">
+                                                    <input class="form-control" type="time" name="night_sunday_start" value="{{ $department['night_sunday_start'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="{{ __('Sunday night start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="night_sunday_end" value="{{ $department['night_sunday_end'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="Sunday night end">
+                                                    <input class="form-control" type="time" name="night_sunday_end" value="{{ $department['night_sunday_end'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="{{ __('Sunday night end') }}">
                                                 </div>
                                                 <div class="hp-line" data-night-sunday-times @unless($department['night_works_sunday']) hidden @endunless>
                                                     <b>{{ __('Break') }}</b>
-                                                    <input class="form-control" type="time" name="night_sunday_break_start" value="{{ $department['night_sunday_break_start'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="Sunday night break start">
+                                                    <input class="form-control" type="time" name="night_sunday_break_start" value="{{ $department['night_sunday_break_start'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="{{ __('Sunday night break start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="night_sunday_break_end" value="{{ $department['night_sunday_break_end'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="Sunday night break end">
+                                                    <input class="form-control" type="time" name="night_sunday_break_end" value="{{ $department['night_sunday_break_end'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="{{ __('Sunday night break end') }}">
                                                 </div>
                                             </div>
                                         </div>
@@ -153,12 +153,12 @@
                 <form id="hpFind" class="hp-find">
                     <label class="hp-search">
                         <span class="visually-hidden">Search people</span>
-                        <input class="form-control" id="hpQ" type="search" name="q" value="{{ $filters['q'] }}" placeholder="Search name or code">
+                        <input class="form-control" id="hpQ" type="search" name="q" value="{{ $filters['q'] }}" placeholder="{{ __('Search name or code') }}">
                     </label>
                     <label>
                         <span class="visually-hidden">Department</span>
                         <select class="form-select" name="department_id" data-native>
-                            <option value="">All departments</option>
+                            <option value="">{{ __('All departments') }}</option>
                             @foreach($departments as $department)
                                 <option value="{{ $department['id'] }}" @selected($filters['department_id'] === (string) $department['id'])>{{ $department['name'] }}</option>
                             @endforeach

@@ -19,7 +19,7 @@
     <label>
         <span>Department</span>
         <select class="form-select" name="department_id" data-native>
-            <option value="">All departments</option>
+            <option value="">{{ __('All departments') }}</option>
             @foreach($departments as $department)
                 <option value="{{ $department->id }}" @selected($departmentId === (int) $department->id)>{{ $department->name }}</option>
             @endforeach

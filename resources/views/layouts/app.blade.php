@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="{{ asset('assets/vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/select2/select2.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/flatpickr/flatpickr.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=172">
+    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=173">
     @stack('styles')
     <script>
         (function () {
@@ -49,7 +49,7 @@
             <div class="sp"></div>
             @include('partials.lang-switch')
             {{-- White / Dark stays available. Small screens hide this control in CSS; the buttons are not removed. --}}
-          {{-- Work, then break. Sunday uses the switch. Night uses this person’s Sunday night. --}}net
+          {{-- Work, then break. Sunday uses the switch. Night uses this person’s Sunday night. --}}
             @php $unreadNotifications = auth()->user()->unreadNotifications()->count(); @endphp
             <a class="ib tb-bell" href="{{ route('notifications.index', [], false) }}" aria-label="{{ __('Notifications') }}">
                 <x-i name="bell" :size="18" />

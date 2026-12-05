@@ -8,7 +8,9 @@ class EmployeeBankAccountRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('bank_accounts.manage') ?? false;
+        $user = $this->user();
+
+        return (bool) ($user?->hasPermission('bank_accounts.manage') || $user?->hasPermission('employees.edit'));
     }
 
     public function rules(): array

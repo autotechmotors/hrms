@@ -1,12 +1,12 @@
 @extends('layouts.app')
-@section('title', 'Gate Pass')
+@section('title', __('Gate Pass'))
 @section('content')
     @php
         $statusLabels = [
-            'pending' => 'Pending',
-            'approved' => 'Approved',
-            'rejected' => 'Rejected',
-            'expired' => 'Expired',
+            'pending' => __('Pending'),
+            'approved' => __('Approved'),
+            'rejected' => __('Rejected'),
+            'expired' => __('Expired'),
         ];
         $hasFilters = $filters['q'] !== '' || $filters['status'] !== '' || $filters['date'] !== '' || $filters['work_type'] !== '' || $filters['employee_id'] || $filters['today'];
     @endphp
@@ -15,14 +15,14 @@
         <div class="ph">
             <div>
                 <h1>{{ __('Gate Pass') }}</h1>
-                <p>{{ $passes->total() }} {{ \Illuminate\Support\Str::plural('pass', $passes->total()) }} in your scope</p>
+                <p>{{ __(':count passes in your scope', ['count' => $passes->total()]) }}</p>
             </div>
             <div class="ac">
                 @if($canManage)
-                    <a class="btn" href="{{ route('gate-passes.settings') }}"><x-i name="set" :size="14" />Rules</a>
+                    <a class="btn" href="{{ route('gate-passes.settings') }}"><x-i name="set" :size="14" />{{ __('Rules') }}</a>
                 @endif
                 @if($canCreate)
-                    <a class="btn pr" href="{{ route('gate-passes.create') }}"><x-i name="plus" :size="14" />New Gate Pass</a>
+                    <a class="btn pr" href="{{ route('gate-passes.create') }}"><x-i name="plus" :size="14" />{{ __('New Gate Pass') }}</a>
                 @endif
             </div>
         </div>
@@ -31,24 +31,24 @@
 
         <div class="lv-stats g c4">
             <a class="card kp" href="{{ route('gate-passes.index', ['status' => 'pending']) }}">
-                <small>New requested</small>
+                <small>{{ __('New requested') }}</small>
                 <b>{{ $stats['pending'] }}</b>
-                <span>Waiting for approval</span>
+                <span>{{ __('Waiting for approval') }}</span>
             </a>
             <a class="card kp" href="{{ route('gate-passes.index', ['status' => 'approved', 'today' => 1]) }}">
-                <small>Approved today</small>
+                <small>{{ __('Approved today') }}</small>
                 <b>{{ $stats['approved_today'] }}</b>
-                <span>Decided today</span>
+                <span>{{ __('Decided today') }}</span>
             </a>
             <a class="card kp" href="{{ route('gate-passes.index', ['status' => 'approved']) }}">
-                <small>Active now</small>
+                <small>{{ __('Active now') }}</small>
                 <b>{{ $stats['active'] }}</b>
-                <span>Still valid</span>
+                <span>{{ __('Still valid') }}</span>
             </a>
             <a class="card kp" href="{{ route('gate-passes.index') }}">
-                <small>Total passes</small>
+                <small>{{ __('Total passes') }}</small>
                 <b>{{ $stats['total'] }}</b>
-                <span>In your scope</span>
+                <span>{{ __('In your scope') }}</span>
             </a>
         </div>
 
@@ -57,7 +57,7 @@
                 <header>
                     <div>
                         <h3>{{ __('Today\'s pending passes') }}</h3>
-                        <p>Only people under you. Your own pass is not listed here.</p>
+                        <p>{{ __('Only people under you. Your own pass is not listed here.') }}</p>
                     </div>
                 </header>
                 <div class="cb gp-today-list">
@@ -69,7 +69,7 @@
                                     <b>{{ $row->employee?->full_name }}</b>
                                     <small>{{ $row->employee?->employee_code }} · {{ $row->work_type_label }} · {{ $row->formatted_out_time }} · {{ $row->duration_label }}</small>
                                 </div>
-                                <span class="b wn">Pending</span>
+                                <span class="b wn">{{ __('Pending') }}</span>
                             </a>
                             @include('operations.gate-passes._actions', ['row' => $row, 'canDecide' => $canDecide, 'live' => true, 'wrap' => 'gp-req-ops'])
                         </article>
@@ -78,7 +78,7 @@
             </section>
         @elseif(auth()->user()->employee?->isSupervisor())
             <section class="card gp-today gp-today-empty">
-                <div class="cb" style="color:var(--mu)">No pending Gate Pass from people under you today.</div>
+                <div class="cb" style="color:var(--mu)">{{ __('No pending Gate Pass from people under you today.') }}</div>
             </section>
         @endif
 
@@ -87,24 +87,24 @@
                 <div class="el-find">
                     <div class="sr el-search lv-search">
                         <span><x-i name="search" /></span>
-                        <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="Search employee or GP number…" autocomplete="off">
+                        <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="{{ __('Search employee or GP number…') }}" autocomplete="off">
                     </div>
-                    <button class="btn el-filter-open {{ $hasFilters ? 'on' : '' }}" id="elFilterOpen" type="button" aria-controls="elFilterSheet" aria-expanded="false" aria-label="Filter">
+                    <button class="btn el-filter-open {{ $hasFilters ? 'on' : '' }}" id="elFilterOpen" type="button" aria-controls="elFilterSheet" aria-expanded="false" aria-label="{{ __('Filter') }}">
                         <x-i name="set" :size="18" />
                     </button>
                 </div>
                 <div class="el-sheet" id="elFilterSheet">
                     <div class="el-sheet-bar">
-                        <b>Filters</b>
-                        <button class="ib" id="elFilterClose" type="button" aria-label="Close filters">×</button>
+                        <b>{{ __('Filters') }}</b>
+                        <button class="ib" id="elFilterClose" type="button" aria-label="{{ __('Close filters') }}">×</button>
                     </div>
                     <select class="in" name="work_type" data-filter form="gatePassFilters">
-                        <option value="">All types</option>
-                        <option value="personal" @selected($filters['work_type'] === 'personal')>Personal Work</option>
-                        <option value="office" @selected($filters['work_type'] === 'office')>Office Work</option>
+                        <option value="">{{ __('All types') }}</option>
+                        <option value="personal" @selected($filters['work_type'] === 'personal')>{{ __('Personal Work') }}</option>
+                        <option value="office" @selected($filters['work_type'] === 'office')>{{ __('Office Work') }}</option>
                     </select>
                     <select class="in" name="status" data-filter form="gatePassFilters">
-                        <option value="">All statuses</option>
+                        <option value="">{{ __('All statuses') }}</option>
                         @foreach($statusLabels as $value => $label)
                             <option value="{{ $value }}" @selected($filters['status'] === $value)>{{ $label }}</option>
                         @endforeach
@@ -119,9 +119,9 @@
                     <label class="lv-check"><input type="checkbox" name="today" value="1" @checked($filters['today']) data-filter form="gatePassFilters"><span>Today</span></label>
                     <div class="el-sheet-actions">
                         <a class="btn el-reset lv-reset" href="{{ route('gate-passes.index') }}" title="Reset filters">
-                            <x-i name="reset" :size="14" />Reset
+                            <x-i name="reset" :size="14" />{{ __('Reset') }}
                         </a>
-                        <button class="btn pr" id="elFilterApply" type="submit" form="gatePassFilters">Apply</button>
+                        <button class="btn pr" id="elFilterApply" type="submit" form="gatePassFilters">{{ __('Apply') }}</button>
                     </div>
                 </div>
                 <div class="el-sheet-bg" id="elFilterBg"></div>
@@ -173,7 +173,7 @@
                         </tr>
                     @empty
                         <tr data-list-empty>
-                            <td colspan="8" class="lv-empty-row">No Gate Passes match these filters.</td>
+                            <td colspan="8" class="lv-empty-row">{{ __('No Gate Passes match these filters.') }}</td>
                         </tr>
                     @endforelse
                     </tbody>
@@ -200,13 +200,13 @@
                         <footer class="el-card-foot">
                             <span class="el-pill {{ $row->isOfficeWork() ? 'wn' : 'ok' }}">{{ $row->work_type_label }}</span>
                             <div class="el-ops">
-                                <a class="ib" href="{{ route('gate-passes.show', $row) }}" title="View" aria-label="View"><x-i name="eye" :size="15" /></a>
+                                <a class="ib" href="{{ route('gate-passes.show', $row) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                                 @include('operations.gate-passes._actions', ['row' => $row, 'canDecide' => $canDecide, 'live' => true])
                             </div>
                         </footer>
                     </article>
                 @empty
-                    <div class="el-empty" data-list-empty>No Gate Passes match these filters.</div>
+                    <div class="el-empty" data-list-empty>{{ __('No Gate Passes match these filters.') }}</div>
                 @endforelse
             </div>
 

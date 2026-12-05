@@ -13,13 +13,13 @@
                             <small>{{ $record->description }}</small>
                         @endif
                     </div>
-                    <span class="b {{ $record->is_active ? 'ok' : '' }}">{{ $record->is_active ? 'Active' : 'Inactive' }}</span>
+                    <span class="b {{ $record->is_active ? 'ok' : '' }}">{{ $record->is_active ? __('Active') : __('Inactive') }}</span>
                 </div>
                 @if($showCategory || $showExit || $showPeople)
                     <div class="org-card-meta">
                         @if($showPeople)<span>{{ (int) $record->employees_count }} {{ \Illuminate\Support\Str::plural('person', (int) $record->employees_count) }}</span>@endif
-                        @if($showCategory)<span>{{ $record->employeeType?->name ?: 'No category' }}</span>@endif
-                        @if($showExit)<span>{{ $record->is_exit ? 'Exit status' : 'Working status' }}</span>@endif
+                        @if($showCategory)<span>{{ $record->employeeType?->name ?: __('No category') }}</span>@endif
+                        @if($showExit)<span>{{ $record->is_exit ? __('Exit status') : __('Working status') }}</span>@endif
                     </div>
                 @endif
                 <div class="org-ops">
@@ -32,7 +32,7 @@
                 </div>
             </article>
         @empty
-            <p class="org-empty" data-list-empty>Nothing here yet.</p>
+            <p class="org-empty" data-list-empty>{{ __('Nothing here yet.') }}</p>
         @endforelse
     </div>
 
@@ -65,7 +65,7 @@
                     @if($showCategory)<td>{{ $record->employeeType?->name ?: 'Not set' }}</td>@endif
                     @if($showExit)<td>{{ $record->is_exit ? 'Yes' : 'No' }}</td>@endif
                     @if($showPeople)<td>{{ (int) $record->employees_count }}</td>@endif
-                    <td><span class="b {{ $record->is_active ? 'ok' : '' }}">{{ $record->is_active ? 'Active' : 'Inactive' }}</span></td>
+                    <td><span class="b {{ $record->is_active ? 'ok' : '' }}">{{ $record->is_active ? __('Active') : __('Inactive') }}</span></td>
                     <td class="org-act">
                         <div class="org-ops">
                             @permission($permission.'.edit')

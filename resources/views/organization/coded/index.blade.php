@@ -17,7 +17,7 @@
         <form class="tbar org-bar" id="orgFilters" method="get" action="{{ route($route.'.index') }}">
             <div class="sr org-search">
                 <span><x-i name="search" /></span>
-                <input type="search" name="q" value="{{ request('q') }}" placeholder="Search name or code" autocomplete="off">
+                <input type="search" name="q" value="{{ request('q') }}" placeholder="{{ __('Search name or code') }}" autocomplete="off">
             </div>
             <div class="sp"></div>
             <span class="org-count" id="orgCount">{{ $records->total() }} {{ \Illuminate\Support\Str::plural('record', $records->total()) }}</span>

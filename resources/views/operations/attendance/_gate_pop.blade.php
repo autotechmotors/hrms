@@ -5,7 +5,7 @@
                 <p class="gp-kicker">Attendance</p>
                 <h3 id="gpTitle">Gate pass</h3>
             </div>
-            <button type="button" class="ib" data-gp-close title="Close">
+            <button type="button" class="ib" data-gp-close title="{{ __('Close') }}">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
             </button>
         </header>

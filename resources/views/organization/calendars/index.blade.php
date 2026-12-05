@@ -1,14 +1,14 @@
 @extends('layouts.app')
-@section('title', 'Work calendars')
+@section('title', __('Work calendars'))
 @section('content')
     <div class="ph">
         <div>
             <h1>{{ __('Work calendars') }}</h1>
-            <p>Which weekdays count as working days.</p>
+            <p>{{ __('Which weekdays count as working days.') }}</p>
         </div>
         <div class="ac">
             @permission('work_calendars.create')
-                <a class="btn pr" href="{{ route('work-calendars.create') }}"><x-i name="plus" :size="14" />Add calendar</a>
+                <a class="btn pr" href="{{ route('work-calendars.create') }}"><x-i name="plus" :size="14" />{{ __('Add calendar') }}</a>
             @endpermission
         </div>
     </div>
@@ -29,7 +29,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr data-list-empty><td colspan="3" style="text-align:center;color:var(--mu);padding:32px">No calendars yet.</td></tr>
+                    <tr data-list-empty><td colspan="3" style="text-align:center;color:var(--mu);padding:32px">{{ __('No calendars yet.') }}</td></tr>
                 @endforelse
                 </tbody>
             </table>

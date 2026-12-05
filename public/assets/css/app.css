@@ -466,6 +466,10 @@ img.ed-av{border-radius:18px;font-size:0}
 .ed-bank-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .ed-bank b{font-weight:650}
 .ed-bank span,.ed-bank small{color:var(--mu);font-size:12px}
+.ed-bank-ops{margin-top:8px}
+.ed-bank-ops .copy-btn.ib{width:32px;height:32px;padding:0;border-radius:8px}
+.ed-bank-ops .copy-btn.ib .copy-btn-text{display:none}
+.ed-bank-ops .copy-btn.ib svg{width:15px;height:15px}
 .ed-docs{display:grid;gap:12px}
 .ed-doc{display:grid;gap:10px;padding:12px;border:1px solid var(--bd);border-radius:14px;background:#fafafe}
 .ed-doc-preview{height:140px;border-radius:10px;overflow:hidden;border:1px solid var(--bd);background:#fff;display:grid;place-items:center}

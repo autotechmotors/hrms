@@ -5,6 +5,7 @@ namespace App\Services\Employees;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmployeeBankAccount;
 use App\Models\EmployeeCustomField;
 use App\Models\EmployeeCustomFieldValue;
 use App\Models\EmployeeType;
@@ -49,8 +50,10 @@ class EmployeeService
             }
             $data = $this->nullBlanks($data);
 
+            $bank = $this->pullBank($data);
             $employee = Employee::query()->create($data);
             $this->syncCustomFields($employee, $data['field_values'] ?? []);
+            $this->syncBank($employee, $bank, $actor);
 
             if ($photo) {
                 $this->storePhoto($employee, $photo);
@@ -97,9 +100,11 @@ class EmployeeService
                 ]);
             }
 
+            $bank = $this->pullBank($data);
             unset($data['field_values'], $data['movement_reason'], $data['movement_effective_date']);
             $employee->update($data);
             $this->syncCustomFields($employee, $fieldValues);
+            $this->syncBank($employee, $bank, $actor);
 
             if ($photo) {
                 $this->storePhoto($employee, $photo);
@@ -112,6 +117,74 @@ class EmployeeService
 
             return $employee->fresh(['role', 'user.roles']);
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>|null
+     */
+    private function pullBank(array &$data): ?array
+    {
+        $keys = ['beneficiary_name', 'bank_name', 'account_number', 'ifsc', 'branch_name', 'effective_from'];
+        $bank = [];
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $data)) {
+                $bank[$key] = $data[$key];
+                unset($data[$key]);
+            }
+        }
+
+        if (blank($bank['account_number'] ?? null) || blank($bank['bank_name'] ?? null) || blank($bank['ifsc'] ?? null) || blank($bank['beneficiary_name'] ?? null)) {
+            return null;
+        }
+
+        $number = preg_replace('/\s+/', '', (string) $bank['account_number']) ?? '';
+        $bank['account_number'] = $number;
+        $bank['account_last4'] = substr($number, -4);
+        $bank['ifsc'] = strtoupper((string) $bank['ifsc']);
+        $bank['effective_from'] = $bank['effective_from'] ?: now()->toDateString();
+
+        return $bank;
+    }
+
+    /**
+     * @param  array<string, mixed>  $bank
+     */
+    private function syncBank(Employee $employee, ?array $bank, User $actor): void
+    {
+        if ($bank === null) {
+            return;
+        }
+
+        $current = $employee->activeBankAccount()->first();
+        $same = $current
+            && (string) $current->account_number === (string) $bank['account_number']
+            && strtoupper((string) $current->ifsc) === (string) $bank['ifsc']
+            && (string) $current->bank_name === (string) $bank['bank_name']
+            && (string) $current->beneficiary_name === (string) $bank['beneficiary_name']
+            && (string) ($current->branch_name ?? '') === (string) ($bank['branch_name'] ?? '');
+
+        if ($same) {
+            return;
+        }
+
+        EmployeeBankAccount::query()
+            ->where('employee_id', $employee->id)
+            ->where('is_active', true)
+            ->update(['is_active' => false]);
+
+        EmployeeBankAccount::query()->create([
+            'employee_id' => $employee->id,
+            'beneficiary_name' => $bank['beneficiary_name'],
+            'bank_name' => $bank['bank_name'],
+            'account_number' => $bank['account_number'],
+            'account_last4' => $bank['account_last4'],
+            'ifsc' => $bank['ifsc'],
+            'branch_name' => $bank['branch_name'] ?? null,
+            'effective_from' => $bank['effective_from'],
+            'is_active' => true,
+            'created_by' => $actor->id,
+        ]);
     }
 
     /**

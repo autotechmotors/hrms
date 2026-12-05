@@ -220,7 +220,7 @@
                         <h5 class="modal-title">Change net pay</h5>
                         <p class="sg-modal-sub" id="sgNetName">One person only. A reason is required.</p>
                     </div>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                 </div>
                 <div class="modal-body">
                     <p class="sg-modal-hint">Counted net: <b id="sgNetCounted">—</b>. Overtime and advances stay as counted. Only this person’s final net changes.</p>
@@ -230,7 +230,7 @@
                     </label>
                     <label class="d-block">
                         <span>Reason</span>
-                        <textarea class="in form-control" name="reason" rows="3" minlength="3" maxlength="500" required placeholder="Why this net pay is different"></textarea>
+                        <textarea class="in form-control" name="reason" rows="3" minlength="3" maxlength="500" required placeholder="{{ __('Why this net pay is different') }}"></textarea>
                     </label>
                 </div>
                 <div class="modal-footer">

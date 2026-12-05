@@ -1,9 +1,9 @@
 @extends('layouts.app')
-@section('title', 'New Gate Pass')
+@section('title', __('New Gate Pass'))
 @section('content')
     <div class="ph">
         <div>
-            <x-back :href="route('gate-passes.index')" label="Gate Pass" />
+            <x-back :href="route('gate-passes.index')" :label="__('Gate Pass')" />
             <h1>{{ __('New Gate Pass') }}</h1>
             <p>Date is today only. Choose work type, then coming back or early leave.</p>
         </div>
@@ -27,7 +27,7 @@
                         </div>
                     </header>
                     <div class="cb">
-                        <x-select-field name="employee_id" label="Employee" required>
+                        <x-select-field name="employee_id" :label="__('Employee')" required>
                             <option value="">Select employee</option>
                             @foreach($employees as $employee)
                                 <option value="{{ $employee->id }}" @selected((string) old('employee_id', $selfEmployee?->id) === (string) $employee->id)>
@@ -48,8 +48,8 @@
                     </header>
                     <div class="cb">
                         <div class="g c2">
-                            <x-text-field name="date" label="Date" type="date" :value="old('date', now()->toDateString())" required readonly />
-                            <x-text-field name="out_time" label="Out time" type="time" :value="old('out_time', now()->format('H:i'))" required />
+                            <x-text-field name="date" :label="__('Date')" type="date" :value="old('date', now()->toDateString())" required readonly />
+                            <x-text-field name="out_time" :label="__('Out time')" type="time" :value="old('out_time', now()->format('H:i'))" required />
                         </div>
                     </div>
                 </section>
@@ -98,11 +98,11 @@
                             <label class="form-label">Duration <span class="text-danger">*</span></label>
                             <div class="g c2">
                                 <div>
-                                    <input class="in w-100" type="number" name="duration_hours" min="0" max="24" step="1" inputmode="numeric" required value="{{ (int) $durationHours }}" aria-label="Duration hours">
+                                    <input class="in w-100" type="number" name="duration_hours" min="0" max="24" step="1" inputmode="numeric" required value="{{ (int) $durationHours }}" aria-label="{{ __('Duration hours') }}">
                                     <small class="gp-hint">Hours</small>
                                 </div>
                                 <div>
-                                    <input class="in w-100" type="number" name="duration_minutes" min="0" max="59" step="1" inputmode="numeric" required value="{{ (int) $durationMinutes }}" aria-label="Duration minutes">
+                                    <input class="in w-100" type="number" name="duration_minutes" min="0" max="59" step="1" inputmode="numeric" required value="{{ (int) $durationMinutes }}" aria-label="{{ __('Duration minutes') }}">
                                     <small class="gp-hint">Minutes</small>
                                 </div>
                             </div>
@@ -120,7 +120,7 @@
                         </div>
                     </header>
                     <div class="cb">
-                        <x-text-field name="reason" label="Reason" type="textarea" rows="4" required placeholder="Why is this Gate Pass needed?" />
+                        <x-text-field name="reason" :label="__('Reason')" type="textarea" rows="4" required placeholder="{{ __('Why is this Gate Pass needed?') }}" />
                     </div>
                 </section>
             </div>

@@ -31,12 +31,12 @@
     </header>
     <div class="cb">
         <div class="ss-bar">
-            <button class="ib" type="button" data-shift-nav data-year="{{ $shift['prev']['year'] }}" data-month="{{ $shift['prev']['month'] }}" title="Previous month" aria-label="Previous month"><x-i name="back" :size="16" /></button>
+            <button class="ib" type="button" data-shift-nav data-year="{{ $shift['prev']['year'] }}" data-month="{{ $shift['prev']['month'] }}" title="Previous month" aria-label="{{ __('Previous month') }}"><x-i name="back" :size="16" /></button>
             <div>
                 <b>{{ $shift['label'] }}</b>
                 <small>{{ $shift['days'] }} days</small>
             </div>
-            <button class="ib" type="button" data-shift-nav data-year="{{ $shift['next']['year'] }}" data-month="{{ $shift['next']['month'] }}" title="Next month" aria-label="Next month"><x-i name="right" :size="16" /></button>
+            <button class="ib" type="button" data-shift-nav data-year="{{ $shift['next']['year'] }}" data-month="{{ $shift['next']['month'] }}" title="Next month" aria-label="{{ __('Next month') }}"><x-i name="right" :size="16" /></button>
         </div>
         <div class="ss-key" aria-hidden="true"><span class="is-day">Day</span><span class="is-night">Night</span></div>
         <div class="ss-cells" data-shift-cells>
@@ -101,7 +101,7 @@
                         <div class="ss-range" data-range>
                             <label class="ss-field">
                                 <span>Shift</span>
-                                <select class="form-select" name="ranges[{{ $index }}][kind]" data-range-kind data-native aria-label="Shift">
+                                <select class="form-select" name="ranges[{{ $index }}][kind]" data-range-kind data-native aria-label="{{ __('Shift') }}">
                                     <option value="day" @selected($row['kind'] === 'day')>Day</option>
                                     <option value="night" @selected($row['kind'] === 'night')>Night</option>
                                 </select>
@@ -110,9 +110,9 @@
                                 <span>Dates</span>
                                 <input type="hidden" name="ranges[{{ $index }}][starts_on]" data-from value="{{ $row['starts_on'] }}">
                                 <input type="hidden" name="ranges[{{ $index }}][ends_on]" data-to value="{{ $row['ends_on'] }}">
-                                <input class="form-control" type="text" data-range-pick readonly placeholder="Select dates" aria-label="Dates">
+                                <input class="form-control" type="text" data-range-pick readonly placeholder="{{ __('Select dates') }}" aria-label="{{ __('Dates') }}">
                             </label>
-                            <button class="ib" type="button" data-range-remove title="Remove" aria-label="Remove"><x-i name="close" :size="14" /></button>
+                            <button class="ib" type="button" data-range-remove title="Remove" aria-label="{{ __('Remove') }}"><x-i name="close" :size="14" /></button>
                         </div>
                     @endforeach
                 </div>
@@ -120,7 +120,7 @@
                     <div class="ss-range" data-range>
                         <label class="ss-field">
                             <span>Shift</span>
-                            <select class="form-select" data-range-kind data-native aria-label="Shift">
+                            <select class="form-select" data-range-kind data-native aria-label="{{ __('Shift') }}">
                                 <option value="day">Day</option>
                                 <option value="night">Night</option>
                             </select>
@@ -129,9 +129,9 @@
                             <span>Dates</span>
                             <input type="hidden" data-from value="">
                             <input type="hidden" data-to value="">
-                            <input class="form-control" type="text" data-range-pick readonly placeholder="Select dates" aria-label="Dates">
+                            <input class="form-control" type="text" data-range-pick readonly placeholder="{{ __('Select dates') }}" aria-label="{{ __('Dates') }}">
                         </label>
-                        <button class="ib" type="button" data-range-remove title="Remove" aria-label="Remove"><x-i name="close" :size="14" /></button>
+                        <button class="ib" type="button" data-range-remove title="Remove" aria-label="{{ __('Remove') }}"><x-i name="close" :size="14" /></button>
                     </div>
                 </template>
                 <div class="ss-actions">

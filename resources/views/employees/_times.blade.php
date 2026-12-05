@@ -61,15 +61,15 @@
                         <span>Monday to Saturday</span>
                         <div class="hp-line">
                             <b>{{ __('Work') }}</b>
-                            <input class="form-control" type="time" name="weekday_start" value="{{ $weekStart }}" required aria-label="Monday to Saturday start">
+                            <input class="form-control" type="time" name="weekday_start" value="{{ $weekStart }}" required aria-label="{{ __('Monday to Saturday start') }}">
                             <em>to</em>
-                            <input class="form-control" type="time" name="weekday_end" value="{{ $weekEnd }}" required aria-label="Monday to Saturday end">
+                            <input class="form-control" type="time" name="weekday_end" value="{{ $weekEnd }}" required aria-label="{{ __('Monday to Saturday end') }}">
                         </div>
                         <div class="hp-line">
                             <b>{{ __('Break') }}</b>
-                            <input class="form-control" type="time" name="weekday_break_start" value="{{ $weekBreakStart }}" aria-label="Monday to Saturday break start">
+                            <input class="form-control" type="time" name="weekday_break_start" value="{{ $weekBreakStart }}" aria-label="{{ __('Monday to Saturday break start') }}">
                             <em>to</em>
-                            <input class="form-control" type="time" name="weekday_break_end" value="{{ $weekBreakEnd }}" aria-label="Monday to Saturday break end">
+                            <input class="form-control" type="time" name="weekday_break_end" value="{{ $weekBreakEnd }}" aria-label="{{ __('Monday to Saturday break end') }}">
                         </div>
                     </div>
                     <div class="et-sunday">
@@ -84,15 +84,15 @@
                         </div>
                         <div class="hp-line" data-sunday-times @unless($worksSunday) hidden @endunless>
                             <b>{{ __('Work') }}</b>
-                            <input class="form-control" type="time" name="sunday_start" value="{{ $sunStart }}" @if($worksSunday) required @endif aria-label="Sunday start">
+                            <input class="form-control" type="time" name="sunday_start" value="{{ $sunStart }}" @if($worksSunday) required @endif aria-label="{{ __('Sunday start') }}">
                             <em>to</em>
-                            <input class="form-control" type="time" name="sunday_end" value="{{ $sunEnd }}" @if($worksSunday) required @endif aria-label="Sunday end">
+                            <input class="form-control" type="time" name="sunday_end" value="{{ $sunEnd }}" @if($worksSunday) required @endif aria-label="{{ __('Sunday end') }}">
                         </div>
                         <div class="hp-line" data-sunday-times @unless($worksSunday) hidden @endunless>
                             <b>{{ __('Break') }}</b>
-                            <input class="form-control" type="time" name="sunday_break_start" value="{{ $sunBreakStart }}" aria-label="Sunday break start">
+                            <input class="form-control" type="time" name="sunday_break_start" value="{{ $sunBreakStart }}" aria-label="{{ __('Sunday break start') }}">
                             <em>to</em>
-                            <input class="form-control" type="time" name="sunday_break_end" value="{{ $sunBreakEnd }}" aria-label="Sunday break end">
+                            <input class="form-control" type="time" name="sunday_break_end" value="{{ $sunBreakEnd }}" aria-label="{{ __('Sunday break end') }}">
                         </div>
                         <p class="et-off" data-sunday-off @if($worksSunday) hidden @endif>Off. Paid day, no punch and no cutoff.</p>
                     </div>

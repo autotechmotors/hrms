@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Dashboard')
+@section('title', __('Dashboard'))
 @section('content')
     @include('dashboard._panel')
 @endsection

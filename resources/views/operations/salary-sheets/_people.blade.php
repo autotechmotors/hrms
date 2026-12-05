@@ -11,7 +11,7 @@
             <span>Select all listed</span>
         </label>
         <b id="sgCount">0 selected</b>
-        <input class="in" id="sgFind" type="search" placeholder="Find a person" autocomplete="off">
+        <input class="in" id="sgFind" type="search" placeholder="{{ __('Find a person') }}" autocomplete="off">
     </div>
     <div class="tw sg-people-scroll">
         <table class="sg-table sg-pick-table">

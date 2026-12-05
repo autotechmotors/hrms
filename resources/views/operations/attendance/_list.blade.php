@@ -1,14 +1,14 @@
 @php
     $statusLabels = [
-        'present' => 'Present',
-        'late' => 'Late',
-        'half_day' => 'Half day',
-        'absent' => 'Absent',
-        'on_leave' => 'On leave',
-        'holiday' => 'Holiday',
-        'weekly_off' => 'Weekly off',
-        'unmarked' => 'Unmarked',
-        'pending' => 'Not calculated',
+        'present' => __('Present'),
+        'late' => __('Late'),
+        'half_day' => __('Half day'),
+        'absent' => __('Absent'),
+        'on_leave' => __('On leave'),
+        'holiday' => __('Holiday'),
+        'weekly_off' => __('Weekly off'),
+        'unmarked' => __('Unmarked'),
+        'pending' => __('Not calculated'),
     ];
     $statusClass = [
         'present' => 'ok',

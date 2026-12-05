@@ -16,6 +16,7 @@ These are on the employee form and are saved with the employee.
 - `confirmation_date`
 - `address`, `city`, `state`, `postal_code`
 - `salary_type` — `hours` (Hours based) or `piece` (Piece based). Required on create and edit. Piece based people stay on attendance only and are not put on salary sheets. Hours based people need a monthly amount on Hours & pay before generate.
+- Bank account — beneficiary, bank, account number, IFSC, branch, effective from. Optional on create and edit. Saving a changed account keeps the previous row as history. Also editable from the profile when `employees.edit` or `bank_accounts.manage` is allowed.
 
 ## Code
 

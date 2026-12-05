@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Shifts & Rosters')
+@section('title', __('Shifts & Rosters'))
 @section('content')
     @php
         $prevWeek = $start->copy()->subWeek()->toDateString();
@@ -112,16 +112,16 @@
             <input type="hidden" name="week" value="{{ $start->toDateString() }}">
             <div class="sr sh-search">
                 <span><x-i name="search" /></span>
-                <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="Search employee…" autocomplete="off">
+                <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="{{ __('Search employee…') }}" autocomplete="off">
             </div>
             <select class="in" name="department_id" data-filter>
-                <option value="">All departments</option>
+                <option value="">{{ __('All departments') }}</option>
                 @foreach($departments as $department)
                     <option value="{{ $department->id }}" @selected((string) $filters['department_id'] === (string) $department->id)>{{ $department->name }}</option>
                 @endforeach
             </select>
             <a class="btn sh-reset" href="{{ route('shifts.index', ['week' => $start->toDateString()]) }}" title="Reset filters">
-                <x-i name="reset" :size="14" />Reset
+                <x-i name="reset" :size="14" />{{ __('Reset') }}
             </a>
             <div class="sp"></div>
             <span class="sh-meta" id="shCount">{{ $employees->total() }} {{ \Illuminate\Support\Str::plural('person', $employees->total()) }}</span>
@@ -167,17 +167,17 @@
                     @if($filters['department_id'])<input type="hidden" name="department_id" value="{{ $filters['department_id'] }}">@endif
                     <div class="modal-header">
                         <h5 class="modal-title" id="shiftModalTitle">Add shift</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body sh-modal-body">
                         <div class="sh-modal-grid">
                             <div>
                                 <label class="form-label">Name *</label>
-                                <input class="in w-100" name="name" required value="{{ old('name') }}" placeholder="General">
+                                <input class="in w-100" name="name" required value="{{ old('name') }}" placeholder="{{ __('General') }}">
                             </div>
                             <div>
                                 <label class="form-label">Code *</label>
-                                <input class="in w-100" name="code" required value="{{ old('code') }}" placeholder="GEN" maxlength="40">
+                                <input class="in w-100" name="code" required value="{{ old('code') }}" placeholder="{{ __('GEN') }}" maxlength="40">
                             </div>
                         </div>
                         <div class="sh-modal-grid">

@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Holidays')
+@section('title', __('Holidays'))
 @section('content')
     <div class="ph">
         <div>
@@ -32,12 +32,12 @@
                     @csrf
                     <div class="modal-header">
                         <h5 class="modal-title">Add holiday</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
-                        <x-text-field name="holiday_date" label="Date" type="date" :value="old('holiday_date')" required />
-                        <x-text-field name="name" label="Holiday name" :value="old('name')" required placeholder="e.g. Republic Day" />
-                        <x-select-field name="kind" label="Kind" required>
+                        <x-text-field name="holiday_date" :label="__('Date')" type="date" :value="old('holiday_date')" required />
+                        <x-text-field name="name" :label="__('Holiday name')" :value="old('name')" required placeholder="{{ __('e.g. Republic Day') }}" />
+                        <x-select-field name="kind" :label="__('Kind')" required>
                             <option value="public" @selected(old('kind', 'public') === 'public')>Public — paid day for everyone</option>
                             <option value="cutoff" @selected(old('kind') === 'cutoff')>Cutoff — cut this day from everyone’s salary</option>
                         </x-select-field>
@@ -56,22 +56,22 @@
                     @csrf
                     <div class="modal-header">
                         <h5 class="modal-title">One person’s paid day</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
-                        <x-select-field name="employee_id" label="Person" required>
-                            <option value="">Select</option>
+                        <x-select-field name="employee_id" :label="__('Person')" required>
+                            <option value="">{{ __('Select') }}</option>
                             @foreach($employees as $person)
                                 <option value="{{ $person->id }}">{{ $person->employee_code }} · {{ $person->full_name }}</option>
                             @endforeach
                         </x-select-field>
                         <div class="hc-range">
-                            <x-text-field name="starts_on" label="From" type="date" required />
-                            <x-text-field name="ends_on" label="To" type="date" required />
+                            <x-text-field name="starts_on" :label="__('From')" type="date" required />
+                            <x-text-field name="ends_on" :label="__('To')" type="date" required />
                         </div>
                         <div class="mb-3">
                             <label class="form-label" for="person_reason">Reason <span class="text-danger">*</span></label>
-                            <input class="form-control" id="person_reason" name="name" maxlength="120" required placeholder="e.g. Sunday off">
+                            <input class="form-control" id="person_reason" name="name" maxlength="120" required placeholder="{{ __('e.g. Sunday off') }}">
                         </div>
                         <p class="hc-paid-note">Pays only this person for each day in the range. Everyone else still works.</p>
                     </div>
@@ -89,7 +89,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="holidayViewTitle">Holiday</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                 </div>
                 <div class="modal-body">
                     <div class="hc-view">

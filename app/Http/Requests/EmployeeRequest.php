@@ -50,6 +50,12 @@ class EmployeeRequest extends FormRequest
             'remove_photo' => ['sometimes', 'boolean'],
             'field_values' => ['nullable', 'array'],
             'field_values.*' => ['nullable', 'string', 'max:1000'],
+            'beneficiary_name' => ['nullable', 'required_with:bank_name,account_number,ifsc', 'string', 'max:160'],
+            'bank_name' => ['nullable', 'required_with:beneficiary_name,account_number,ifsc', 'string', 'max:160'],
+            'account_number' => ['nullable', 'required_with:beneficiary_name,bank_name,ifsc', 'string', 'min:6', 'max:30'],
+            'ifsc' => ['nullable', 'required_with:beneficiary_name,bank_name,account_number', 'string', 'size:11'],
+            'branch_name' => ['nullable', 'string', 'max:160'],
+            'effective_from' => ['nullable', 'required_with:beneficiary_name,bank_name,account_number,ifsc', 'date'],
         ];
     }
 

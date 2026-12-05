@@ -3,17 +3,17 @@
 @section('content')
     <div class="ph">
         <div>
-            <x-back :href="route('users.index')" label="Users" />
+            <x-back :href="route('users.index')" :label="__('Users')" />
             <h1>{{ $account ? __('Edit user') : __('New user') }}</h1>
         </div>
     </div>
     <form class="card card-body org-form" method="post" action="{{ $account ? route('users.update', $account) : route('users.store') }}">
         @csrf @if($account) @method('put') @endif
-        <x-text-field name="name" label="Name" :value="$account->name ?? ''" required />
-        <x-text-field name="email" label="Email" type="email" :value="$account->email ?? ''" required />
-        <x-text-field name="password" label="Password" type="password" :required="!$account" />
-        <x-text-field name="password_confirmation" label="Confirm password" type="password" :required="!$account" />
-        <x-check-field name="is_active" label="Active" :checked="$account->is_active ?? true" />
+        <x-text-field name="name" :label="__('Name')" :value="$account->name ?? ''" required />
+        <x-text-field name="email" :label="__('Email')" type="email" :value="$account->email ?? ''" required />
+        <x-text-field name="password" :label="__('Password')" type="password" :required="!$account" />
+        <x-text-field name="password_confirmation" :label="__('Confirm password')" type="password" :required="!$account" />
+        <x-check-field name="is_active" :label="__('Active')" :checked="$account->is_active ?? true" />
         <div class="mb-3">
             <div class="form-label">Roles</div>
             <p class="small text-secondary">A person can sign in only after a role is assigned. The Employee role sees only that person's own records. Authenticator stays on for roles that require it.</p>

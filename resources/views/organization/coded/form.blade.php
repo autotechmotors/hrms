@@ -21,13 +21,13 @@
         @if($record) @method('put') @endif
         @include('partials.workspace-ids', ['companyId' => $record->company_id ?? null])
         <div class="org-form-grid">
-            <x-text-field name="name" label="Name" :value="$record->name ?? ''" required />
-            <x-text-field name="code" label="Code" :value="$record->code ?? ''" required />
+            <x-text-field name="name" :label="__('Name')" :value="$record->name ?? ''" required />
+            <x-text-field name="code" :label="__('Code')" :value="$record->code ?? ''" required />
         </div>
-        <x-text-field name="description" label="Description" type="textarea" :value="$record->description ?? ''" />
+        <x-text-field name="description" :label="__('Description')" type="textarea" :value="$record->description ?? ''" />
         @if($showCategory)
-            <x-select-field name="employee_type_id" label="Employment category" required>
-                <option value="">Select</option>
+            <x-select-field name="employee_type_id" :label="__('Employment category')" required>
+                <option value="">{{ __('Select') }}</option>
                 @foreach($categories as $category)
                     <option value="{{ $category->id }}" data-company="{{ $category->company_id }}" @selected(old('employee_type_id', $record->employee_type_id ?? '') == $category->id)>{{ $category->name }}</option>
                 @endforeach
@@ -35,9 +35,9 @@
             <p class="org-form-note">Permanent, contract, trainee, and similar. Categories are set directly on the employee. <a href="{{ route('employee-types.index') }}">Manage categories</a></p>
         @endif
         @if($showExit)
-            <x-check-field name="is_exit" label="This status means the employee has exited" :checked="$record->is_exit ?? false" />
+            <x-check-field name="is_exit" :label="__('This status means the employee has exited')" :checked="$record->is_exit ?? false" />
         @endif
-        <x-check-field name="is_active" label="Active" :checked="$record->is_active ?? true" />
+        <x-check-field name="is_active" :label="__('Active')" :checked="$record->is_active ?? true" />
         <div class="org-form-actions">
             <a class="btn" href="{{ $listUrl }}">{{ __('Cancel') }}</a>
             <button class="btn pr" type="submit">{{ __('Save') }}</button>

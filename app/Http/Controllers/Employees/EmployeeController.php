@@ -133,6 +133,10 @@ class EmployeeController extends Controller
 
         $attendanceRows = null;
         $user = request()->user();
+        if ($user->hasPermission('bank_accounts.view') || $user->hasPermission('bank_accounts.manage') || $user->hasPermission('employees.edit')) {
+            $employee->bankAccounts->each->makeVisible('account_number');
+            $employee->activeBankAccount?->makeVisible('account_number');
+        }
         if ($user->hasPermission('attendance.view') && app(AccessScope::class)->canAccessEmployee($user, $employee)) {
             $stored = AttendanceDay::query()
                 ->where('employee_id', $employee->id)
@@ -155,7 +159,7 @@ class EmployeeController extends Controller
             'customFields' => EmployeeCustomField::query()->where('company_id', $employee->company_id)->where('is_active', true)->orderBy('sort_order')->get(),
             'exitStatuses' => EmploymentStatus::query()->where('company_id', $employee->company_id)->where('is_exit', true)->where('is_active', true)->orderBy('name')->get(),
             'canViewAccount' => $user->hasPermission('bank_accounts.view'),
-            'canManageBank' => $user->hasPermission('bank_accounts.manage'),
+            'canManageBank' => $user->hasPermission('bank_accounts.manage') || $user->hasPermission('employees.edit'),
             'activeBank' => $employee->activeBankAccount,
             'attendanceRows' => $attendanceRows,
             'times' => $this->hours->editor($employee),
@@ -745,7 +749,10 @@ class EmployeeController extends Controller
     private function formData(?Employee $employee): array
     {
         $user = request()->user();
-        $employee?->load(['customValues', 'role', 'user.roles']);
+        $employee?->load(['customValues', 'role', 'user.roles', 'activeBankAccount']);
+        if ($employee?->activeBankAccount) {
+            $employee->activeBankAccount->makeVisible('account_number');
+        }
         $companyId = $employee?->company_id ?? app(Workspace::class)->company($user)?->id;
 
         $catalog = Employee::query()

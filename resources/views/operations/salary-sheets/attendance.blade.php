@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Attendance list')
+@section('title', __('Attendance list'))
 @section('content')
     @php
         $query = [
@@ -11,7 +11,7 @@
     @endphp
     <div class="ph">
         <div>
-            <x-back :href="route('salary-sheets.index', ['department_id' => $department->id, 'starts_on' => $starts->toDateString(), 'ends_on' => $ends->toDateString()])" label="Salary sheets" />
+            <x-back :href="route('salary-sheets.index', ['department_id' => $department->id, 'starts_on' => $starts->toDateString(), 'ends_on' => $ends->toDateString()])" :label="__('Salary sheets')" />
             <div class="sg-title">
                 <h1>{{ __('Attendance list') }}</h1>
                 @include('operations.salary-sheets._help', ['id' => 'sgAttHelp', 'wide' => true])

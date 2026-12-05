@@ -10,7 +10,7 @@
 
     <div class="ph">
         <div>
-            <x-back :href="route('employees.index')" label="Employees" />
+            <x-back :href="route('employees.index')" :label="__('Employees')" />
             <h1>{{ $employee->full_name }}</h1>
             <p>{{ $employee->employee_code }} · {{ $employee->department?->name ?? '—' }}@if($category) · {{ $category }}@endif</p>
         </div>
@@ -282,10 +282,10 @@
                     <header>
                         <div>
                             <h3>{{ __('Documents') }}</h3>
-                            <p>Files linked to this person</p>
+                            <p>{{ __('Files linked to this person') }}</p>
                         </div>
                         @permission('employees.edit')
-                            <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#docUploadModal"><x-i name="plus" :size="14" />Add</button>
+                            <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#docUploadModal"><x-i name="plus" :size="14" />{{ __('Add') }}</button>
                         @endpermission
                     </header>
                     <div class="cb">
@@ -312,7 +312,7 @@
                                         <b>{{ $document->title }}</b>
                                         <small>{{ $document->original_name }}@if($sizeKb) · {{ $sizeKb }}@endif</small>
                                         <div class="el-ops">
-                                            <button class="ib" type="button" title="View" aria-label="View"
+                                            <button class="ib" type="button" title="{{ __('View') }}" aria-label="{{ __('View') }}"
                                                 data-bs-toggle="modal" data-bs-target="#docViewModal"
                                                 data-title="{{ $document->title }}"
                                                 data-name="{{ $document->original_name }}"
@@ -321,91 +321,126 @@
                                                 data-download="{{ route('employees.documents.download', [$employee, $document]) }}">
                                                 <x-i name="eye" :size="14" />
                                             </button>
-                                            <a class="ib" href="{{ route('employees.documents.download', [$employee, $document]) }}" title="Download" aria-label="Download"><x-i name="dl" :size="14" /></a>
+                                            <a class="ib" href="{{ route('employees.documents.download', [$employee, $document]) }}" title="{{ __('Download') }}" aria-label="{{ __('Download') }}"><x-i name="dl" :size="14" /></a>
                                             @permission('employees.edit')
                                                 <form method="post" action="{{ route('employees.documents.destroy', [$employee, $document]) }}" data-confirm="{{ __('Delete this document?') }}">
                                                     @csrf @method('delete')
-                                                    <button class="ib er" type="submit" title="Delete" aria-label="Delete"><x-i name="trash" :size="14" /></button>
+                                                    <button class="ib er" type="submit" title="{{ __('Delete') }}" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="14" /></button>
                                                 </form>
                                             @endpermission
                                         </div>
                                     </div>
                                 </article>
                             @empty
-                                <p class="ed-empty">No documents uploaded.</p>
+                                <p class="ed-empty">{{ __('No documents uploaded.') }}</p>
                             @endforelse
                         </div>
                     </div>
                 </section>
                 @endpermission
 
-                @permission('bank_accounts.view')
+                @if(($canViewAccount ?? false) || ($canManageBank ?? false) || auth()->user()->hasPermission('bank_accounts.view') || auth()->user()->hasPermission('employees.edit'))
                 <section class="card ef-sec" id="bank">
                     <header>
                         <div>
                             <h3>{{ __('Bank accounts') }}</h3>
-                            <p>Used when a salary payment file is prepared</p>
+                            <p>{{ __('Used when a salary payment file is prepared') }}</p>
                         </div>
                         @if($canManageBank ?? false)
                             @if($activeBank)
-                                <button class="ib" type="button" title="Edit" aria-label="Edit" data-bs-toggle="modal" data-bs-target="#bankModal"><x-i name="pen" :size="15" /></button>
+                                <button class="ib" type="button" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}" data-bs-toggle="modal" data-bs-target="#bankModal"><x-i name="pen" :size="15" /></button>
                             @else
-                                <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#bankModal"><x-i name="plus" :size="14" />Add</button>
+                                <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#bankModal"><x-i name="plus" :size="14" />{{ __('Add') }}</button>
                             @endif
                         @endif
                     </header>
                     <div class="cb">
                         <div class="ed-stack">
                             @forelse($employee->bankAccounts as $account)
+                                @php
+                                    $accountNumber = ($canViewAccount || ($canManageBank ?? false))
+                                        ? (string) $account->account_number
+                                        : $account->masked_account;
+                                    $copyText = implode("\n", array_filter([
+                                        __('Beneficiary').': '.($account->beneficiary_name ?: '—'),
+                                        __('Bank').': '.$account->bank_name,
+                                        __('Account').': '.$accountNumber,
+                                        __('IFSC').': '.$account->ifsc,
+                                        $account->branch_name ? __('Branch').': '.$account->branch_name : null,
+                                        __('Effective from').': '.$account->effective_from->format('d M Y'),
+                                        __('Status').': '.($account->is_active ? __('Active') : __('Historical')),
+                                    ]));
+                                @endphp
                                 <div class="ed-bank {{ $account->is_active ? 'on' : '' }}">
                                     <div class="ed-bank-top">
                                         <b>{{ $account->bank_name }}</b>
-                                        <span class="b {{ $account->is_active ? 'ok' : '' }}">{{ $account->is_active ? 'Active' : 'Historical' }}</span>
+                                        <span class="b {{ $account->is_active ? 'ok' : '' }}">{{ $account->is_active ? __('Active') : __('Historical') }}</span>
                                     </div>
                                     <span>{{ $account->masked_account }}</span>
-                                    @if($canViewAccount)
-                                        <small>Full number: {{ $account->account_number }}</small>
-                                    @endif
                                     <small>{{ $account->ifsc }} · from {{ $account->effective_from->format('d M Y') }}</small>
                                     @if($account->beneficiary_name)
-                                        <small>Beneficiary: {{ $account->beneficiary_name }}</small>
+                                        <small>{{ __('Beneficiary') }}: {{ $account->beneficiary_name }}</small>
                                     @endif
+                                    <div class="el-ops ed-bank-ops">
+                                        @include('partials.copy-btn', [
+                                            'value' => $copyText,
+                                            'aria' => __('Copy bank details'),
+                                            'class' => 'ib',
+                                        ])
+                                        <button
+                                            class="ib"
+                                            type="button"
+                                            title="{{ __('View') }}"
+                                            aria-label="{{ __('View') }}"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#bankViewModal"
+                                            data-bank="{{ $account->bank_name }}"
+                                            data-beneficiary="{{ $account->beneficiary_name }}"
+                                            data-account="{{ $accountNumber }}"
+                                            data-masked="{{ $account->masked_account }}"
+                                            data-ifsc="{{ $account->ifsc }}"
+                                            data-branch="{{ $account->branch_name }}"
+                                            data-from="{{ $account->effective_from->format('d M Y') }}"
+                                            data-status="{{ $account->is_active ? __('Active') : __('Historical') }}"
+                                            data-copy="{{ $copyText }}"
+                                        ><x-i name="eye" :size="15" /></button>
+                                    </div>
                                 </div>
                             @empty
-                                <p class="ed-empty">No bank account recorded.</p>
+                                <p class="ed-empty">{{ __('No bank account recorded.') }}</p>
                             @endforelse
                         </div>
                     </div>
                 </section>
-                @endpermission
+                @endif
 
                 @permission('employees.edit')
                 <section class="card ef-sec">
                     <header>
                         <div>
                             <h3>{{ __('Exit') }}</h3>
-                            <p>Resignation and final working dates</p>
+                            <p>{{ __('Resignation and final working dates') }}</p>
                         </div>
                         @if($employee->latestExit)
-                            <button class="ib" type="button" title="Edit" aria-label="Edit" data-bs-toggle="modal" data-bs-target="#exitModal"><x-i name="pen" :size="15" /></button>
+                            <button class="ib" type="button" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}" data-bs-toggle="modal" data-bs-target="#exitModal"><x-i name="pen" :size="15" /></button>
                         @else
-                            <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#exitModal"><x-i name="plus" :size="14" />Add</button>
+                            <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#exitModal"><x-i name="plus" :size="14" />{{ __('Add') }}</button>
                         @endif
                     </header>
                     <div class="cb">
                         @if($employee->latestExit)
                             <div class="ed-kv ed-kv-1">
-                                <div><span>Resignation</span><b>{{ $employee->latestExit->resignation_date?->format('d M Y') ?? '—' }}</b></div>
-                                <div><span>Last working day</span><b>{{ $employee->latestExit->last_working_date?->format('d M Y') ?? '—' }}</b></div>
-                                <div><span>Reason</span><b>{{ $employee->latestExit->reason ?: '—' }}</b></div>
-                                <div><span>Status</span><b>{{ $employee->latestExit->employmentStatus?->name ?? '—' }}</b></div>
-                                <div><span>FnF</span><b>{{ str_replace('_', ' ', ucfirst($employee->latestExit->fnf_status ?? '—')) }}</b></div>
+                                <div><span>{{ __('Resignation') }}</span><b>{{ $employee->latestExit->resignation_date?->format('d M Y') ?? '—' }}</b></div>
+                                <div><span>{{ __('Last working day') }}</span><b>{{ $employee->latestExit->last_working_date?->format('d M Y') ?? '—' }}</b></div>
+                                <div><span>{{ __('Reason') }}</span><b>{{ $employee->latestExit->reason ?: '—' }}</b></div>
+                                <div><span>{{ __('Status') }}</span><b>{{ $employee->latestExit->employmentStatus?->name ?? '—' }}</b></div>
+                                <div><span>{{ __('FnF') }}</span><b>{{ str_replace('_', ' ', ucfirst($employee->latestExit->fnf_status ?? '—')) }}</b></div>
                                 @if($employee->latestExit->notes)
-                                    <div><span>Notes</span><b>{{ $employee->latestExit->notes }}</b></div>
+                                    <div><span>{{ __('Notes') }}</span><b>{{ $employee->latestExit->notes }}</b></div>
                                 @endif
                             </div>
                         @else
-                            <p class="ed-empty">No exit recorded. Use Add to capture resignation details.</p>
+                            <p class="ed-empty">{{ __('No exit recorded. Use Add to capture resignation details.') }}</p>
                         @endif
                     </div>
                 </section>
@@ -420,16 +455,16 @@
             <form class="modal-content" method="post" action="{{ route('employees.documents.store', $employee) }}" enctype="multipart/form-data">
                 @csrf
                 <div class="modal-header">
-                    <h5 class="modal-title">Upload document</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <h5 class="modal-title">{{ __('Upload document') }}</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                 </div>
                 <div class="modal-body">
-                    <x-text-field name="title" label="Title" required />
-                    <x-text-field name="document" label="File" type="file" required />
+                    <x-text-field name="title" :label="__('Title')" required />
+                    <x-text-field name="document" :label="__('File')" type="file" required />
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
-                    <button class="btn pr" type="submit">Upload</button>
+                    <button class="btn pr" type="submit">{{ __('Upload') }}</button>
                 </div>
             </form>
         </div>
@@ -442,18 +477,18 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <div>
-                        <h5 class="modal-title" id="docViewTitle">Document</h5>
+                        <h5 class="modal-title" id="docViewTitle">{{ __('Document') }}</h5>
                         <small class="ed-muted" id="docViewName"></small>
                     </div>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                 </div>
                 <div class="modal-body ed-viewer">
                     <img id="docViewImage" alt="" hidden>
-                    <iframe id="docViewFrame" title="Document preview" hidden></iframe>
+                    <iframe id="docViewFrame" title="{{ __('Document preview') }}" hidden></iframe>
                     <div id="docViewFile" class="ed-viewer-file" hidden>
                         <x-i name="file" :size="28" />
-                        <p>Preview is not available for this file type.</p>
-                        <a class="btn pr" id="docViewDownload" href="#">Download file</a>
+                        <p>{{ __('Preview is not available for this file type.') }}</p>
+                        <a class="btn pr" id="docViewDownload" href="#">{{ __('Download file') }}</a>
                     </div>
                 </div>
             </div>
@@ -461,28 +496,61 @@
     </div>
     @endpermission
 
+    <div class="modal fade" id="bankViewModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title" id="bankViewTitle">{{ __('Bank account') }}</h5>
+                        <small class="ed-muted" id="bankViewStatus"></small>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="ed-kv ed-kv-1" id="bankViewFacts">
+                        <div><span>{{ __('Beneficiary') }}</span><b id="bankViewBeneficiary">—</b></div>
+                        <div><span>{{ __('Bank') }}</span><b id="bankViewBank">—</b></div>
+                        <div><span>{{ __('Account number') }}</span><b id="bankViewAccount">—</b></div>
+                        <div><span>{{ __('IFSC') }}</span><b id="bankViewIfsc">—</b></div>
+                        <div><span>{{ __('Branch') }}</span><b id="bankViewBranch">—</b></div>
+                        <div><span>{{ __('Effective from') }}</span><b id="bankViewFrom">—</b></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    @include('partials.copy-btn', [
+                        'value' => '',
+                        'text' => __('Copy details'),
+                        'aria' => __('Copy bank details'),
+                        'class' => 'btn',
+                    ])
+                    <button type="button" class="btn pr" data-bs-dismiss="modal">{{ __('Close') }}</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     @if($canManageBank ?? false)
     <div class="modal fade" id="bankModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
             <form class="modal-content" method="post" action="{{ route('employees.bank-accounts.store', $employee) }}">
                 @csrf
                 <div class="modal-header">
-                    <h5 class="modal-title">{{ $activeBank ? 'Edit bank account' : 'Add bank account' }}</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <h5 class="modal-title">{{ $activeBank ? __('Edit bank account') : __('Add bank account') }}</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                 </div>
                 <div class="modal-body">
                     @if($activeBank)
-                        <p class="ef-hint">Saving creates the new active account and keeps the previous one in history.</p>
+                        <p class="ef-hint">{{ __('Saving creates the new active account and keeps the previous one in history.') }}</p>
                     @endif
-                    <x-text-field name="beneficiary_name" label="Beneficiary" :value="$activeBank?->beneficiary_name" required />
-                    <x-text-field name="bank_name" label="Bank" :value="$activeBank?->bank_name" required />
-                    <x-text-field name="account_number" label="Account number" :value="$activeBank?->account_number" required />
-                    <x-text-field name="ifsc" label="IFSC" :value="$activeBank?->ifsc" required />
-                    <x-text-field name="effective_from" label="Effective from" type="date" :value="optional($activeBank?->effective_from)->toDateString() ?: now()->toDateString()" required />
+                    <x-text-field name="beneficiary_name" :label="__('Beneficiary')" :value="$activeBank?->beneficiary_name" required />
+                    <x-text-field name="bank_name" :label="__('Bank')" :value="$activeBank?->bank_name" required />
+                    <x-text-field name="account_number" :label="__('Account number')" :value="$activeBank?->account_number" required />
+                    <x-text-field name="ifsc" :label="__('IFSC')" :value="$activeBank?->ifsc" required />
+                    <x-text-field name="effective_from" :label="__('Effective from')" type="date" :value="optional($activeBank?->effective_from)->toDateString() ?: now()->toDateString()" required />
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
-                    <button class="btn pr" type="submit">{{ $activeBank ? 'Save changes' : 'Save account' }}</button>
+                    <button class="btn pr" type="submit">{{ $activeBank ? __('Save changes') : __('Save account') }}</button>
                 </div>
             </form>
         </div>
@@ -495,30 +563,30 @@
             <form class="modal-content" method="post" action="{{ route('employees.exit.store', $employee) }}">
                 @csrf
                 <div class="modal-header">
-                    <h5 class="modal-title">{{ $employee->latestExit ? 'Edit exit' : 'Record exit' }}</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <h5 class="modal-title">{{ $employee->latestExit ? __('Edit exit') : __('Record exit') }}</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                 </div>
                 <div class="modal-body">
-                    <p class="ef-hint">Salary settlement is calculated in payroll, not on this screen.</p>
-                    <x-text-field name="resignation_date" label="Resignation date" type="date" :value="optional($employee->latestExit?->resignation_date)->toDateString()" required />
-                    <x-text-field name="last_working_date" label="Last working date" type="date" :value="optional($employee->latestExit?->last_working_date)->toDateString()" required />
-                    <x-text-field name="reason" label="Reason" :value="$employee->latestExit?->reason" required />
-                    <x-select-field name="employment_status_id" label="Exit status" required>
-                        <option value="">Select</option>
+                    <p class="ef-hint">{{ __('Salary settlement is calculated in payroll, not on this screen.') }}</p>
+                    <x-text-field name="resignation_date" :label="__('Resignation date')" type="date" :value="optional($employee->latestExit?->resignation_date)->toDateString()" required />
+                    <x-text-field name="last_working_date" :label="__('Last working date')" type="date" :value="optional($employee->latestExit?->last_working_date)->toDateString()" required />
+                    <x-text-field name="reason" :label="__('Reason')" :value="$employee->latestExit?->reason" required />
+                    <x-select-field name="employment_status_id" :label="__('Exit status')" required>
+                        <option value="">{{ __('Select') }}</option>
                         @foreach($exitStatuses as $exitStatus)
                             <option value="{{ $exitStatus->id }}" @selected(old('employment_status_id', $employee->latestExit?->employment_status_id) == $exitStatus->id)>{{ $exitStatus->name }}</option>
                         @endforeach
                     </x-select-field>
-                    <x-select-field name="fnf_status" label="Full and final status" required>
-                        @foreach(['not_started' => 'Not started', 'pending' => 'Pending', 'completed' => 'Completed'] as $value => $label)
+                    <x-select-field name="fnf_status" :label="__('Full and final status')" required>
+                        @foreach(['not_started' => __('Not started'), 'pending' => __('Pending'), 'completed' => __('Completed')] as $value => $label)
                             <option value="{{ $value }}" @selected(old('fnf_status', $employee->latestExit?->fnf_status ?? 'not_started') === $value)>{{ $label }}</option>
                         @endforeach
                     </x-select-field>
-                    <x-text-field name="notes" label="Notes" type="textarea" :value="$employee->latestExit?->notes" />
+                    <x-text-field name="notes" :label="__('Notes')" type="textarea" :value="$employee->latestExit?->notes" />
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
-                    <button class="btn pr" type="submit">Save exit</button>
+                    <button class="btn pr" type="submit">{{ __('Save exit') }}</button>
                 </div>
             </form>
         </div>
@@ -621,7 +689,7 @@
         if (!btn) return;
         const kind = btn.getAttribute('data-kind');
         const src = btn.getAttribute('data-src');
-        title.textContent = btn.getAttribute('data-title') || 'Document';
+        title.textContent = btn.getAttribute('data-title') || @json(__('Document'));
         name.textContent = btn.getAttribute('data-name') || '';
         download.href = btn.getAttribute('data-download') || '#';
 
@@ -646,6 +714,25 @@
     viewModal.addEventListener('hidden.bs.modal', function () {
         image.removeAttribute('src');
         frame.removeAttribute('src');
+    });
+})();
+
+(function () {
+    const modal = document.getElementById('bankViewModal');
+    if (!modal) return;
+    const copyBtn = modal.querySelector('[data-copy]');
+    modal.addEventListener('show.bs.modal', function (event) {
+        const btn = event.relatedTarget;
+        if (!btn) return;
+        document.getElementById('bankViewTitle').textContent = btn.getAttribute('data-bank') || @json(__('Bank account'));
+        document.getElementById('bankViewStatus').textContent = btn.getAttribute('data-status') || '';
+        document.getElementById('bankViewBeneficiary').textContent = btn.getAttribute('data-beneficiary') || '—';
+        document.getElementById('bankViewBank').textContent = btn.getAttribute('data-bank') || '—';
+        document.getElementById('bankViewAccount').textContent = btn.getAttribute('data-account') || btn.getAttribute('data-masked') || '—';
+        document.getElementById('bankViewIfsc').textContent = btn.getAttribute('data-ifsc') || '—';
+        document.getElementById('bankViewBranch').textContent = btn.getAttribute('data-branch') || '—';
+        document.getElementById('bankViewFrom').textContent = btn.getAttribute('data-from') || '—';
+        if (copyBtn) copyBtn.setAttribute('data-copy', btn.getAttribute('data-copy') || '');
     });
 })();
 </script>

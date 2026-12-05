@@ -1,17 +1,17 @@
 @extends('layouts.app')
-@section('title', 'Audit logs')
+@section('title', __('Audit logs'))
 @section('content')
     <div class="ph">
         <div>
             <h1>{{ __('Audit logs') }}</h1>
-            <p>Changes recorded for records you can see.</p>
+            <p>{{ __('Changes recorded for records you can see.') }}</p>
         </div>
     </div>
     <section class="card">
         <form class="tbar plain-bar" method="get">
-            <input class="in" name="event" value="{{ request('event') }}" placeholder="Event">
-            <input class="in" type="date" name="from" value="{{ request('from') }}" aria-label="From">
-            <input class="in" type="date" name="to" value="{{ request('to') }}" aria-label="To">
+            <input class="in" name="event" value="{{ request('event') }}" placeholder="{{ __('Event') }}">
+            <input class="in" type="date" name="from" value="{{ request('from') }}" aria-label="{{ __('From') }}">
+            <input class="in" type="date" name="to" value="{{ request('to') }}" aria-label="{{ __('To') }}">
             <button class="btn" type="submit">{{ __('Filter') }}</button>
         </form>
         <div data-live-list="audit" data-page="{{ $logs->currentPage() }}" data-last="{{ $logs->lastPage() }}">
@@ -28,7 +28,7 @@
                         <td>{{ \Illuminate\Support\Str::limit(json_encode($log->new_values), 120) }}</td>
                     </tr>
                 @empty
-                    <tr data-list-empty><td colspan="5" style="text-align:center;color:var(--mu);padding:32px">No audit records for this filter.</td></tr>
+                    <tr data-list-empty><td colspan="5" style="text-align:center;color:var(--mu);padding:32px">{{ __('No audit records for this filter.') }}</td></tr>
                 @endforelse
                 </tbody>
             </table>

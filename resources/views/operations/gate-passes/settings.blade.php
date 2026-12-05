@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Gate Pass rules')
+@section('title', __('Gate Pass rules'))
 @section('content')
     <div class="ph">
         <div>

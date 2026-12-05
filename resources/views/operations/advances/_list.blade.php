@@ -53,7 +53,7 @@
                             <button
                                 class="ib ad-edit"
                                 type="button"
-                                title="Edit"
+                                title="{{ __('Edit') }}"
                                 data-url="{{ route('advances.update', $advance) }}"
                                 data-title="{{ $advance->title }}"
                                 data-amount="{{ number_format((float) $advance->amount, 2, '.', '') }}"
@@ -61,7 +61,7 @@
                             <button
                                 class="ib ad-delete"
                                 type="button"
-                                title="Delete"
+                                title="{{ __('Delete') }}"
                                 data-url="{{ route('advances.destroy', $advance) }}"
                             ><x-i name="trash" :size="14" /></button>
                         @elseif($canEdit && $advance->status === 'active')
@@ -70,7 +70,7 @@
                             <button
                                 class="ib ad-delete"
                                 type="button"
-                                title="Delete"
+                                title="{{ __('Delete') }}"
                                 data-url="{{ route('advances.destroy', $advance) }}"
                             ><x-i name="trash" :size="14" /></button>
                         @endif
@@ -129,7 +129,7 @@
                             <button
                                 class="ib ad-edit"
                                 type="button"
-                                title="Edit"
+                                title="{{ __('Edit') }}"
                                 data-url="{{ route('advances.update', $advance) }}"
                                 data-title="{{ $advance->title }}"
                                 data-amount="{{ number_format((float) $advance->amount, 2, '.', '') }}"
@@ -137,7 +137,7 @@
                             <button
                                 class="ib ad-delete"
                                 type="button"
-                                title="Delete"
+                                title="{{ __('Delete') }}"
                                 data-url="{{ route('advances.destroy', $advance) }}"
                             ><x-i name="trash" :size="14" /></button>
                         @elseif($canEdit && $advance->status === 'active')
@@ -146,7 +146,7 @@
                             <button
                                 class="ib ad-delete"
                                 type="button"
-                                title="Delete"
+                                title="{{ __('Delete') }}"
                                 data-url="{{ route('advances.destroy', $advance) }}"
                             ><x-i name="trash" :size="14" /></button>
                         @elseif(! ($canDecide && $advance->status === 'pending'))

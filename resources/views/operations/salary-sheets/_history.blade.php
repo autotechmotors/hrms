@@ -48,8 +48,8 @@
                                 <button class="btn sm sg-reject" type="button" data-url="{{ route('salary-sheets.reject', $row) }}">Reject</button>
                             @endif
                             <a class="ib" href="{{ route('salary-sheets.show', $row) }}" title="{{ __('View') }}" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
-                            <a class="ib" href="{{ route('salary-sheets.excel', $row) }}" title="Excel" aria-label="Excel"><x-i name="dl" :size="15" /></a>
-                            <a class="ib" href="{{ route('salary-sheets.pdf', $row) }}" title="PDF" aria-label="PDF"><x-i name="dl" :size="15" /></a>
+                            <a class="ib" href="{{ route('salary-sheets.excel', $row) }}" title="Excel" aria-label="{{ __('Excel') }}"><x-i name="dl" :size="15" /></a>
+                            <a class="ib" href="{{ route('salary-sheets.pdf', $row) }}" title="PDF" aria-label="{{ __('PDF') }}"><x-i name="dl" :size="15" /></a>
                             @if($canDelete)
                                 <form class="sg-del" method="post" action="{{ route('salary-sheets.destroy', $row) }}" data-confirm="{{ __('Delete “:title”? This cannot be undone.', ['title' => $row->title]) }}">
                                     @csrf

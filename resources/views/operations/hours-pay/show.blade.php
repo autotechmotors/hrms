@@ -3,7 +3,7 @@
 @section('content')
     <div class="ph">
         <div>
-            <x-back :href="route('hours-pay.index')" label="Hours & pay" />
+            <x-back :href="route('hours-pay.index')" :label="__('Hours & pay')" />
             <h1>{{ $employee->full_name }}</h1>
             <p>{{ $employee->employee_code }} · {{ $employee->department?->name ?? 'No department' }}</p>
         </div>

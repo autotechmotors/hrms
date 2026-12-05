@@ -8,7 +8,7 @@
 
     <div class="ph">
         <div>
-            <x-back :href="route('devices.index')" label="Devices" />
+            <x-back :href="route('devices.index')" :label="__('Devices')" />
             <h1>{{ $device->name }}</h1>
             <p>{{ $device->place ?: 'No place' }} · {{ $device->model ?: 'No model' }}</p>
         </div>
@@ -98,14 +98,14 @@
                                     @if ($canEdit)
                                         <td class="el-act">
                                             <div class="el-ops">
-                                                <button class="ib" type="button" title="View" data-bs-toggle="modal" data-bs-target="#personView"
+                                                <button class="ib" type="button" title="{{ __('View') }}" data-bs-toggle="modal" data-bs-target="#personView"
                                                     data-user="{{ $person->user_id }}"
                                                     data-name="{{ $person->name }}"
                                                     data-employee="{{ $person->employee ? $person->employee->employee_code.' — '.$person->employee->full_name : 'Not in HRMS' }}"
                                                     data-state="{{ $person->synced_at ? 'On the device' : 'Waiting for the device' }}">
                                                     <x-i name="eye" :size="15" />
                                                 </button>
-                                                <button class="ib" type="button" title="Edit" data-bs-toggle="modal" data-bs-target="#personEdit"
+                                                <button class="ib" type="button" title="{{ __('Edit') }}" data-bs-toggle="modal" data-bs-target="#personEdit"
                                                     data-action="{{ route('devices.terminal.update', $person) }}"
                                                     data-name="{{ $person->name }}">
                                                     <x-i name="pen" :size="15" />
@@ -113,7 +113,7 @@
                                                 <form method="post" action="{{ route('devices.terminal.destroy', $person) }}" data-confirm="{{ __('Remove :name from this device?', ['name' => $person->user_id]) }}">
                                                     @csrf
                                                     @method('delete')
-                                                    <button class="ib er" type="submit" title="Delete"><x-i name="trash" :size="15" /></button>
+                                                    <button class="ib er" type="submit" title="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
                                                 </form>
                                             </div>
                                         </td>
@@ -170,7 +170,7 @@
                             @csrf
                             <label>Employee
                                 <select class="in" name="employee_id" required>
-                                    <option value="">Select</option>
+                                    <option value="">{{ __('Select') }}</option>
                                     @foreach ($employees as $employee)
                                         <option value="{{ $employee->id }}">{{ $employee->employee_code }} — {{ $employee->full_name }}</option>
                                     @endforeach
@@ -215,7 +215,7 @@
                     @method('put')
                     <div class="modal-header">
                         <h5 class="modal-title">Edit device</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
                         @include('operations.devices._fields', ['device' => $device, 'bindOld' => $errors->any()])
@@ -232,7 +232,7 @@
                 <div class="modal-content">
                     <div class="modal-header">
                         <h5 class="modal-title">Person on device</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
                         <div class="ed-kv ed-kv-1">
@@ -252,7 +252,7 @@
                     @method('put')
                     <div class="modal-header">
                         <h5 class="modal-title">Edit name</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
                         <label>Name on the device

@@ -1,20 +1,20 @@
 @extends('layouts.app')
-@section('title', 'Employees')
+@section('title', __('Employees'))
 @section('content')
     <div class="ph">
         <div>
             <h1>{{ __('Employees') }}</h1>
-            <p id="elMeta">{{ $employees->total() }} people in your scope</p>
+            <p id="elMeta">{{ __(':count people in your scope', ['count' => $employees->total()]) }}</p>
         </div>
         <div class="ac">
             @permission('employees.create')
-                <a class="btn" href="{{ route('employees.import') }}"><x-i name="dl" :size="14" />Import</a>
+                <a class="btn" href="{{ route('employees.import') }}"><x-i name="dl" :size="14" />{{ __('Import') }}</a>
             @endpermission
             @permission('employees.view')
-                <a class="btn" href="{{ route('employees.export') }}"><x-i name="dl" :size="14" />Export</a>
+                <a class="btn" href="{{ route('employees.export') }}"><x-i name="dl" :size="14" />{{ __('Export') }}</a>
             @endpermission
             @permission('employees.create')
-                <a class="btn pr" href="{{ route('employees.create') }}"><x-i name="plus" :size="14" />Add employee</a>
+                <a class="btn pr" href="{{ route('employees.create') }}"><x-i name="plus" :size="14" />{{ __('Add employee') }}</a>
             @endpermission
         </div>
     </div>
@@ -24,39 +24,39 @@
             <div class="el-find">
                 <div class="sr el-search">
                     <span><x-i name="search" /></span>
-                    <input type="search" name="q" value="{{ request('q') }}" placeholder="Search name, code, email…" autocomplete="off">
+                    <input type="search" name="q" value="{{ request('q') }}" placeholder="{{ __('Search name, code, email…') }}" autocomplete="off">
                 </div>
-                <button class="btn el-filter-open" id="elFilterOpen" type="button" aria-controls="elFilterSheet" aria-expanded="false" aria-label="Filter">
+                <button class="btn el-filter-open" id="elFilterOpen" type="button" aria-controls="elFilterSheet" aria-expanded="false" aria-label="{{ __('Filter') }}">
                     <x-i name="set" :size="18" />
                 </button>
             </div>
             <div class="el-sheet" id="elFilterSheet">
                 <div class="el-sheet-bar">
-                    <b>Filters</b>
-                    <button class="ib" id="elFilterClose" type="button" aria-label="Close filters">×</button>
+                    <b>{{ __('Filters') }}</b>
+                    <button class="ib" id="elFilterClose" type="button" aria-label="{{ __('Close filters') }}">×</button>
                 </div>
                 <select class="in" name="department_id" data-filter form="employeeFilters">
-                    <option value="">All departments</option>
+                    <option value="">{{ __('All departments') }}</option>
                     @foreach($departments as $department)
                         <option value="{{ $department->id }}" @selected(request('department_id') == $department->id)>{{ $department->name }}</option>
                     @endforeach
                 </select>
                 <select class="in" name="employment_status_id" data-filter form="employeeFilters">
-                    <option value="">All statuses</option>
+                    <option value="">{{ __('All statuses') }}</option>
                     @foreach($statuses as $status)
                         <option value="{{ $status->id }}" @selected(request('employment_status_id') == $status->id)>{{ $status->name }}</option>
                     @endforeach
                 </select>
                 <div class="el-sheet-actions">
                     <button class="btn el-reset" type="button" id="employeeReset" title="Reset filters">
-                        <x-i name="reset" :size="14" />Reset
+                        <x-i name="reset" :size="14" />{{ __('Reset') }}
                     </button>
-                    <button class="btn pr" id="elFilterApply" type="button">Apply</button>
+                    <button class="btn pr" id="elFilterApply" type="button">{{ __('Apply') }}</button>
                 </div>
             </div>
             <div class="el-sheet-bg" id="elFilterBg"></div>
             <div class="sp"></div>
-            <div class="el-toggle" role="group" aria-label="View mode">
+            <div class="el-toggle" role="group" aria-label="{{ __('View mode') }}">
                 <button class="ib on" type="button" data-view="list" title="List view" aria-pressed="true"><x-i name="list" :size="16" /></button>
                 <button class="ib" type="button" data-view="block" title="Block view" aria-pressed="false"><x-i name="grid" :size="16" /></button>
             </div>
@@ -112,6 +112,7 @@
     const form = $('#employeeFilters');
     const results = $('#employeeResults');
     const meta = $('#elMeta');
+    const peopleInScope = @json(__(':count people in your scope', ['count' => ':count']));
     const url = root.data('url');
     const csrf = $('meta[name="csrf-token"]').attr('content') || '{{ csrf_token() }}';
     let timer = null;
@@ -171,7 +172,7 @@
             const shown = results.find('.el-body');
             const total = shown.attr('data-total');
             if (typeof total !== 'undefined') {
-                meta.text(total + ' people in your scope');
+                meta.text(peopleInScope.replace(':count', total));
             }
             if (!append && window.history && window.history.replaceState) {
                 window.history.replaceState({}, '', nextUrl);

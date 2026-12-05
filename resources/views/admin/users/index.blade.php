@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Users')
+@section('title', __('Users'))
 @section('content')
     <div class="ph">
         <div>
@@ -14,7 +14,7 @@
     </div>
     <section class="card">
         <form class="tbar plain-bar" method="get">
-            <input class="in" name="q" value="{{ request('q') }}" placeholder="Name or email" autocomplete="off">
+            <input class="in" name="q" value="{{ request('q') }}" placeholder="{{ __('Name or email') }}" autocomplete="off">
         </form>
         <div data-live-list="users" data-page="{{ $users->currentPage() }}" data-last="{{ $users->lastPage() }}">
         <div class="tw">

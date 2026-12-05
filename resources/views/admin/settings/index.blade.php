@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Settings')
+@section('title', __('Settings'))
 @section('content')
     <div class="st-page">
         <div class="ph">
@@ -8,7 +8,7 @@
                 <p>Company rules for the IN device suspend, and for when OUT closes. Super Admin and HR Admin are never auto-suspended.</p>
             </div>
             <div class="ac">
-                <button class="btn pr" type="submit" form="settingsForm">Save settings</button>
+                <button class="btn pr" type="submit" form="settingsForm">{{ __('Save settings') }}</button>
             </div>
         </div>
 
@@ -27,14 +27,14 @@
                 <div class="cb">
                     <x-flag-switch
                         name="block_inactive_enabled"
-                        label="Turn this rule on"
+                        :label="__('Turn this rule on')"
                         hint="Off means nobody is auto-suspended on the IN device."
                         :checked="$setting->block_inactive_enabled"
                     />
                     <div class="st-days">
                         <x-text-field
                             name="block_inactive_days"
-                            label="Days without in / out"
+                            :label="__('Days without in / out')"
                             type="number"
                             :value="old('block_inactive_days', $setting->block_inactive_days)"
                             required
@@ -49,7 +49,7 @@
                     <div class="st-days">
                         <x-text-field
                             name="out_inactive_minutes"
-                            label="Minutes before out"
+                            :label="__('Minutes before out')"
                             type="number"
                             :value="old('out_inactive_minutes', $setting->out_inactive_minutes)"
                             required
@@ -60,7 +60,7 @@
                     </div>
                     <x-flag-switch
                         name="out_lock_paused"
-                        label="Pause OUT lock"
+                        :label="__('Pause OUT lock')"
                         hint="On for a game or a test: an IN does not close the OUT door, so people can go in and out. Off puts the rule back. OUT stays closed until the minutes above, and it opens only for an approved gate pass or that time. A person closed by hand stays closed."
                         :checked="$setting->out_lock_paused"
                     />
@@ -111,7 +111,7 @@
                 @endif
                 <form id="stFind" class="st-find" method="get" action="{{ route('settings.edit') }}">
                     <label for="stOverdue">Search overdue</label>
-                    <input id="stOverdue" class="form-control" type="search" name="overdue" value="{{ $overdueTerm }}" placeholder="Name or employee code" autocomplete="off">
+                    <input id="stOverdue" class="form-control" type="search" name="overdue" value="{{ $overdueTerm }}" placeholder="{{ __('Name or employee code') }}" autocomplete="off">
                 </form>
                 @include('admin.settings._idle')
             </div>

@@ -11,7 +11,7 @@
     @endphp
     <div class="ph">
         <div>
-            <x-back :href="route('employees.index')" label="Employees" />
+            <x-back :href="route('employees.index')" :label="__('Employees')" />
             <h1>{{ $employee ? __('Edit employee') : __('New employee') }}</h1>
             <p>{{ $employee ? $employee->full_name.' · '.$employee->employee_code : 'Add someone to your company roster' }}</p>
         </div>
@@ -45,16 +45,16 @@
                             <p class="ef-code-note">Employee code is assigned automatically from the company name (6 characters, e.g. AT0001 for Autotech).</p>
                         @endif
                         <div class="g c3">
-                            <x-text-field name="first_name" label="First name" :value="$employee->first_name ?? ''" required />
-                            <x-text-field name="middle_name" label="Middle name" :value="$employee->middle_name ?? ''" />
-                            <x-text-field name="last_name" label="Last name" :value="$employee->last_name ?? ''" required />
-                            <x-select-field name="gender" label="Gender">
-                                <option value="">Select</option>
+                            <x-text-field name="first_name" :label="__('First name')" :value="$employee->first_name ?? ''" required />
+                            <x-text-field name="middle_name" :label="__('Middle name')" :value="$employee->middle_name ?? ''" />
+                            <x-text-field name="last_name" :label="__('Last name')" :value="$employee->last_name ?? ''" required />
+                            <x-select-field name="gender" :label="__('Gender')">
+                                <option value="">{{ __('Select') }}</option>
                                 @foreach(['female' => 'Female', 'male' => 'Male', 'other' => 'Other'] as $value => $label)
                                     <option value="{{ $value }}" @selected(old('gender', $employee->gender ?? '') === $value)>{{ $label }}</option>
                                 @endforeach
                             </x-select-field>
-                            <x-text-field name="date_of_birth" label="Date of birth" type="date" :value="optional($employee?->date_of_birth)->toDateString()" />
+                            <x-text-field name="date_of_birth" :label="__('Date of birth')" type="date" :value="optional($employee?->date_of_birth)->toDateString()" />
                         </div>
                     </div>
                 </section>
@@ -68,9 +68,9 @@
                     </header>
                     <div class="cb">
                         <div class="g c2">
-                            <x-text-field name="email" label="Email" type="email" :value="$employee->email ?? ''" />
-                            <x-text-field name="phone" label="Phone" :value="$employee->phone ?? ''" />
-                            <x-text-field name="alternate_phone" label="Alternate phone" :value="$employee->alternate_phone ?? ''" />
+                            <x-text-field name="email" :label="__('Email')" type="email" :value="$employee->email ?? ''" />
+                            <x-text-field name="phone" :label="__('Phone')" :value="$employee->phone ?? ''" />
+                            <x-text-field name="alternate_phone" :label="__('Alternate phone')" :value="$employee->alternate_phone ?? ''" />
                         </div>
                     </div>
                 </section>
@@ -84,10 +84,10 @@
                     </header>
                     <div class="cb">
                         <div class="g c2">
-                            <x-text-field name="address" label="Address" :value="$employee->address ?? ''" />
-                            <x-text-field name="city" label="City" :value="$employee->city ?? ''" />
-                            <x-text-field name="state" label="State" :value="$employee->state ?? ''" />
-                            <x-text-field name="postal_code" label="Postal code" :value="$employee->postal_code ?? ''" />
+                            <x-text-field name="address" :label="__('Address')" :value="$employee->address ?? ''" />
+                            <x-text-field name="city" :label="__('City')" :value="$employee->city ?? ''" />
+                            <x-text-field name="state" :label="__('State')" :value="$employee->state ?? ''" />
+                            <x-text-field name="postal_code" :label="__('Postal code')" :value="$employee->postal_code ?? ''" />
                         </div>
                     </div>
                 </section>
@@ -101,27 +101,27 @@
                     </header>
                     <div class="cb">
                         <div class="g c3">
-                            <x-select-field name="department_id" label="Department" required data-search>
-                                <option value="">Select</option>
+                            <x-select-field name="department_id" :label="__('Department')" required data-search>
+                                <option value="">{{ __('Select') }}</option>
                                 @foreach($departments as $department)
                                     <option value="{{ $department->id }}" @selected(old('department_id', $employee->department_id ?? '') == $department->id)>{{ $department->name }}</option>
                                 @endforeach
                             </x-select-field>
-                            <x-select-field name="employee_type_id" label="Category" required data-search>
-                                <option value="">Select</option>
+                            <x-select-field name="employee_type_id" :label="__('Category')" required data-search>
+                                <option value="">{{ __('Select') }}</option>
                                 @foreach($types as $type)
                                     <option value="{{ $type->id }}" @selected(old('employee_type_id', $employee->employee_type_id ?? '') == $type->id)>{{ $type->name }}</option>
                                 @endforeach
                             </x-select-field>
-                            <x-select-field name="employment_status_id" label="Status" required data-search>
-                                <option value="">Select</option>
+                            <x-select-field name="employment_status_id" :label="__('Status')" required data-search>
+                                <option value="">{{ __('Select') }}</option>
                                 @foreach($statuses as $status)
                                     <option value="{{ $status->id }}" @selected(old('employment_status_id', $employee->employment_status_id ?? '') == $status->id)>{{ $status->name }}</option>
                                 @endforeach
                             </x-select-field>
                         </div>
                         <div class="ef-role">
-                            <x-select-field name="role_id" label="Role" data-role-list data-search>
+                            <x-select-field name="role_id" :label="__('Role')" data-role-list data-search>
                                 <option value="" data-has-parent="0" data-has-child="0">No role</option>
                                 @foreach($roles as $role)
                                     @php
@@ -143,7 +143,7 @@
                             <p class="form-text">Role is assigned here on the employee. Employee ID and password are generated automatically (first name + last digits of the ID, same as Gate Pass). Copy them from the employees list after saving.</p>
                         </div>
                         <div class="ef-parent" data-parent-wrap{!! $showParent ? '' : ' hidden' !!}>
-                            <x-select-field name="reporting_manager_id" label="Parent" :required="$showParent" data-parent-list data-search>
+                            <x-select-field name="reporting_manager_id" :label="__('Parent')" :required="$showParent" data-parent-list data-search>
                                 <option value="">{{ $showParent ? 'Select parent' : 'No parent' }}</option>
                                 @foreach($managers as $manager)
                                     @php
@@ -183,13 +183,13 @@
                     </header>
                     <div class="cb">
                         <div class="g c3">
-                            <x-text-field name="joining_date" label="Joining date" type="date" :value="optional($employee?->joining_date)->toDateString()" required />
-                            <x-text-field name="confirmation_date" label="Confirmation date" type="date" :value="optional($employee?->confirmation_date)->toDateString()" />
-                            <x-text-field name="probation_days" label="Probation days" type="number" :value="$employee->probation_days ?? ''" />
-                            <x-text-field name="notice_period_days" label="Notice period days" type="number" :value="$employee->notice_period_days ?? ''" />
-                            <x-text-field name="block_inactive_days" label="Days without in / out" type="number" min="1" max="365" :value="old('block_inactive_days', $employee?->block_inactive_days ?? '')" />
-                            <x-select-field name="salary_type" label="Salary type" required>
-                                <option value="">Select</option>
+                            <x-text-field name="joining_date" :label="__('Joining date')" type="date" :value="optional($employee?->joining_date)->toDateString()" required />
+                            <x-text-field name="confirmation_date" :label="__('Confirmation date')" type="date" :value="optional($employee?->confirmation_date)->toDateString()" />
+                            <x-text-field name="probation_days" :label="__('Probation days')" type="number" :value="$employee->probation_days ?? ''" />
+                            <x-text-field name="notice_period_days" :label="__('Notice period days')" type="number" :value="$employee->notice_period_days ?? ''" />
+                            <x-text-field name="block_inactive_days" :label="__('Days without in / out')" type="number" min="1" max="365" :value="old('block_inactive_days', $employee?->block_inactive_days ?? '')" />
+                            <x-select-field name="salary_type" :label="__('Salary type')" required>
+                                <option value="">{{ __('Select') }}</option>
                                 <option value="hours" @selected(old('salary_type', $employee->salary_type ?? '') === 'hours')>Hours based</option>
                                 <option value="piece" @selected(old('salary_type', $employee->salary_type ?? '') === 'piece')>Piece based</option>
                             </x-select-field>
@@ -198,13 +198,41 @@
                         @if($employee)
                             <div class="ef-note">
                                 <div class="g c2">
-                                    <x-text-field name="movement_reason" label="Reason if placement or status changes" />
-                                    <x-text-field name="movement_effective_date" label="Movement effective date" type="date" :value="now()->toDateString()" />
+                                    <x-text-field name="movement_reason" :label="__('Reason if placement or status changes')" />
+                                    <x-text-field name="movement_effective_date" :label="__('Movement effective date')" type="date" :value="now()->toDateString()" />
                                 </div>
                             </div>
                         @endif
                     </div>
                 </section>
+
+                @php
+                    $canBank = auth()->user()->hasPermission('bank_accounts.manage')
+                        || auth()->user()->hasPermission('employees.edit')
+                        || auth()->user()->hasPermission('employees.create');
+                    $activeBank = $employee?->activeBankAccount;
+                @endphp
+                @if($canBank)
+                    <section class="card ef-sec" id="bank">
+                        <header>
+                            <div>
+                                <h3>{{ __('Bank account') }}</h3>
+                                <p>Salary payout account for this person</p>
+                            </div>
+                        </header>
+                        <div class="cb">
+                            <div class="g c2">
+                                <x-text-field name="beneficiary_name" :label="__('Beneficiary')" :value="old('beneficiary_name', $activeBank?->beneficiary_name ?? ($employee?->full_name ?? ''))" />
+                                <x-text-field name="bank_name" :label="__('Bank')" :value="old('bank_name', $activeBank?->bank_name)" />
+                                <x-text-field name="account_number" :label="__('Account number')" :value="old('account_number', $activeBank?->account_number)" />
+                                <x-text-field name="ifsc" :label="__('IFSC')" :value="old('ifsc', $activeBank?->ifsc)" />
+                                <x-text-field name="branch_name" :label="__('Branch')" :value="old('branch_name', $activeBank?->branch_name)" />
+                                <x-text-field name="effective_from" :label="__('Effective from')" type="date" :value="old('effective_from', optional($activeBank?->effective_from)->toDateString() ?: now()->toDateString())" />
+                            </div>
+                            <p class="form-text mb-0">Leave blank to skip. Saving a new account keeps the previous one as history.</p>
+                        </div>
+                    </section>
+                @endif
 
                 @if($customFields->isNotEmpty())
                     <section class="card ef-sec">
@@ -221,7 +249,7 @@
                                     <div>
                                         @if($field->field_type === 'select')
                                             <x-select-field name="field_values[{{ $field->id }}]" :label="$field->name" :required="$field->is_required">
-                                                <option value="">Select</option>
+                                                <option value="">{{ __('Select') }}</option>
                                                 @foreach($field->options ?? [] as $option)
                                                     <option value="{{ $option }}" @selected(old('field_values.'.$field->id, $current) === $option)>{{ $option }}</option>
                                                 @endforeach
@@ -255,7 +283,7 @@
                                 <p class="ed-empty">No photo uploaded yet.</p>
                             @endif
                             <div class="ef-photo-up">
-                                <x-text-field name="photograph" label="Upload photo" type="file" accept="image/jpeg,image/png,image/webp" />
+                                <x-text-field name="photograph" :label="__('Upload photo')" type="file" accept="image/jpeg,image/png,image/webp" />
                             </div>
                         </div>
                         @if($employee && $terminals->isNotEmpty())

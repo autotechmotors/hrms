@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Leave Management')
+@section('title', __('Leave Management'))
 @section('content')
     <div class="ph">
         <div>
@@ -50,11 +50,11 @@
                         <div class="lv-modal-grid">
                             <div>
                                 <label class="form-label">{{ __('Name') }} *</label>
-                                <input class="in w-100" name="name" id="leaveTypeName" required maxlength="120" placeholder="Casual">
+                                <input class="in w-100" name="name" id="leaveTypeName" required maxlength="120" placeholder="{{ __('Casual') }}">
                             </div>
                             <div>
                                 <label class="form-label">{{ __('Code') }} *</label>
-                                <input class="in w-100" name="code" id="leaveTypeCode" required maxlength="40" placeholder="CL">
+                                <input class="in w-100" name="code" id="leaveTypeCode" required maxlength="40" placeholder="{{ __('CL') }}">
                             </div>
                         </div>
                         <label class="form-label">{{ __('Salary cutoff') }} *</label>

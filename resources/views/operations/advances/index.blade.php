@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Advances & Deductions')
+@section('title', __('Advances & Deductions'))
 @section('content')
     <div class="ph">
         <div>
@@ -56,7 +56,7 @@
                 </div>
                 <label class="ad-title-field">
                     <span>Title</span>
-                    <input class="in" name="title" required maxlength="120" placeholder="Salary advance">
+                    <input class="in" name="title" required maxlength="120" placeholder="{{ __('Salary advance') }}">
                 </label>
                 <label>
                     <span>Amount</span>
@@ -75,7 +75,7 @@
                 <form class="modal-content" id="adEditForm">
                     <div class="modal-header">
                         <h5 class="modal-title">Edit advance</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
                         <label class="d-block mb-3">
@@ -102,12 +102,12 @@
                 <form class="modal-content" id="adRejectForm">
                     <div class="modal-header">
                         <h5 class="modal-title">Reject advance</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
                         <label class="d-block">
                             <span>Reason</span>
-                            <textarea class="in form-control" name="reason" required minlength="3" maxlength="500" placeholder="Why is this advance rejected?" rows="3"></textarea>
+                            <textarea class="in form-control" name="reason" required minlength="3" maxlength="500" placeholder="{{ __('Why is this advance rejected?') }}" rows="3"></textarea>
                         </label>
                         <p class="ad-reject-hint mt-2 mb-0">A reason is required. The person who created the advance will see it.</p>
                     </div>
@@ -124,10 +124,10 @@
         <form class="tbar ad-bar" id="advanceFilters" method="get" action="{{ route('advances.index') }}">
             <div class="sr ad-search">
                 <span><x-i name="search" /></span>
-                <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="Search employee or title" autocomplete="off">
+                <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="{{ __('Search employee or title') }}" autocomplete="off">
             </div>
             <select class="in" name="status" data-native>
-                <option value="">All statuses</option>
+                <option value="">{{ __('All statuses') }}</option>
                 <option value="pending" @selected($filters['status'] === 'pending')>Pending</option>
                 <option value="active" @selected($filters['status'] === 'active')>Approved</option>
                 <option value="rejected" @selected($filters['status'] === 'rejected')>Rejected</option>

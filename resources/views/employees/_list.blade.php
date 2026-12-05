@@ -64,7 +64,7 @@
                             <x-employee-avatar :employee="$employee" :size="32" />
                             <div>
                                 <span class="el-name"><b title="{{ $employee->full_name }}">{{ $employee->full_name }}</b></span>
-                                <small>{{ $employee->department?->name ?? '—' }} · {{ $night ? 'Night' : 'Day' }}</small>
+                                <small>{{ $employee->department?->name ?? '—' }} · {{ $night ? __('Night') : __('Day') }}</small>
                             </div>
                         </a>
                     </td>
@@ -89,10 +89,10 @@
                             <label class="el-block-switch" title="{{ $blocked ? 'Blocked — click to unblock' : 'Active — click to block' }}">
                                 <input type="checkbox" class="el-block-toggle" data-url="{{ route('employees.blocked', $employee) }}" @checked($blocked)>
                                 <span class="el-switch-ui" aria-hidden="true"></span>
-                            <span class="el-block-label">{{ $blocked ? 'Blocked' : 'Active' }}</span>
+                            <span class="el-block-label">{{ $blocked ? __('Blocked') : __('Active') }}</span>
                         </label>
                         @else
-                            <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? 'Blocked' : 'Active' }}</span>
+                            <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? __('Blocked') : __('Active') }}</span>
                         @endif
                     </td>
                     <td class="el-door">
@@ -100,8 +100,8 @@
                             'checked' => $suspended,
                             'field' => 'in_suspended',
                             'url' => route('employees.suspended', $employee),
-                            'on' => 'Suspended',
-                            'off' => 'Open',
+                            'on' => __('Suspended'),
+                            'off' => __('Open'),
                             'title' => $suspended ? 'Suspended on the IN device — click to open' : 'Open on the IN device — click to suspend',
                         ])
                     </td>
@@ -110,24 +110,24 @@
                             'checked' => $outClosed,
                             'field' => 'out_door_closed',
                             'url' => route('employees.out-door', $employee),
-                            'on' => 'Closed',
-                            'off' => 'Open',
+                            'on' => __('Closed'),
+                            'off' => __('Open'),
                             'title' => $outClosed ? 'OUT door closed — click to follow the shift again' : 'OUT door follows the shift — click to close it',
                         ])
                     </td>
                     <td class="el-act">
                         <div class="el-ops">
-                            <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="View"><x-i name="eye" :size="15" /></a>
+                            <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                             @if($canEdit)
-                                <a class="ib" href="{{ route('employees.edit', $employee) }}" title="Edit" aria-label="Edit"><x-i name="pen" :size="15" /></a>
+                                <a class="ib" href="{{ route('employees.edit', $employee) }}" title="Edit" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                             @endif
                             @if($canSalary)
-                                <a class="ib" href="{{ route('hours-pay.show', $employee) }}" title="Salary" aria-label="Salary"><x-i name="wallet" :size="15" /></a>
+                                <a class="ib" href="{{ route('hours-pay.show', $employee) }}" title="Salary" aria-label="{{ __('Salary') }}"><x-i name="wallet" :size="15" /></a>
                             @endif
                             @if($canDelete)
                                 <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">
                                     @csrf @method('delete')
-                                    <button class="ib er" type="submit" title="Delete" aria-label="Delete"><x-i name="trash" :size="15" /></button>
+                                    <button class="ib er" type="submit" title="Delete" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
                                 </form>
                             @endif
                         </div>
@@ -135,7 +135,7 @@
                 </tr>
             @empty
                 <tr data-list-empty>
-                    <td colspan="{{ $canBlock ? 11 : 10 }}" class="el-empty">No employees match your filters</td>
+                    <td colspan="{{ $canBlock ? 11 : 10 }}" class="el-empty">{{ __('No employees match your filters') }}</td>
                 </tr>
             @endforelse
             </tbody>
@@ -169,7 +169,7 @@
                     <div class="el-card-copy">
                         <div class="el-card-title">
                             <b>{{ $employee->full_name }}</b>
-                            <span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? 'Night' : 'Day' }}</span>
+                            <span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? __('Night') : __('Day') }}</span>
                             <span class="b {{ $badge }}">{{ $status }}</span>
                         </div>
                         <small>{{ $employee->department?->name ?? '—' }}</small>
@@ -196,7 +196,7 @@
                         </a>
                     </div>
                     <div class="el-card-access">
-                        <span>Access</span>
+                        <span>{{ __('Access') }}</span>
                         @include('employees._credentials', ['employee' => $employee, 'counts' => $credentialCounts[$employee->id] ?? [], 'slots' => ($credentialSlots[$employee->id] ?? []), 'canAdd' => $canBlock])
                     </div>
                 </div>
@@ -205,46 +205,46 @@
                         <label class="el-block-switch" title="{{ $blocked ? 'Blocked — click to unblock' : 'Active — click to block' }}">
                             <input type="checkbox" class="el-block-toggle" data-url="{{ route('employees.blocked', $employee) }}" @checked($blocked)>
                             <span class="el-switch-ui" aria-hidden="true"></span>
-                            <span class="el-block-label">{{ $blocked ? 'Blocked' : 'Active' }}</span>
+                            <span class="el-block-label">{{ $blocked ? __('Blocked') : __('Active') }}</span>
                         </label>
                         @include('employees._door-switch', [
                             'checked' => $suspended,
                             'field' => 'in_suspended',
                             'url' => route('employees.suspended', $employee),
-                            'on' => 'Suspended',
-                            'off' => 'Open',
+                            'on' => __('Suspended'),
+                            'off' => __('Open'),
                             'title' => $suspended ? 'Suspended on the IN device — click to open' : 'Open on the IN device — click to suspend',
                         ])
                         @include('employees._door-switch', [
                             'checked' => $outClosed,
                             'field' => 'out_door_closed',
                             'url' => route('employees.out-door', $employee),
-                            'on' => 'Closed',
-                            'off' => 'Open',
+                            'on' => __('Closed'),
+                            'off' => __('Open'),
                             'title' => $outClosed ? 'OUT door closed — click to follow the shift again' : 'OUT door follows the shift — click to close it',
                         ])
                     @else
-                        <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? 'Blocked' : 'Active' }}</span>
+                        <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? __('Blocked') : __('Active') }}</span>
                     @endif
                     <div class="el-ops">
-                        <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="View"><x-i name="eye" :size="15" /></a>
+                        <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                         @if($canEdit)
-                            <a class="ib" href="{{ route('employees.edit', $employee) }}" title="Edit" aria-label="Edit"><x-i name="pen" :size="15" /></a>
+                            <a class="ib" href="{{ route('employees.edit', $employee) }}" title="Edit" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                         @endif
                         @if($canSalary)
-                            <a class="ib" href="{{ route('hours-pay.show', $employee) }}" title="Salary" aria-label="Salary"><x-i name="wallet" :size="15" /></a>
+                            <a class="ib" href="{{ route('hours-pay.show', $employee) }}" title="Salary" aria-label="{{ __('Salary') }}"><x-i name="wallet" :size="15" /></a>
                         @endif
                         @if($canDelete)
                             <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">
                                 @csrf @method('delete')
-                                <button class="ib er" type="submit" title="Delete" aria-label="Delete"><x-i name="trash" :size="15" /></button>
+                                <button class="ib er" type="submit" title="Delete" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
                             </form>
                         @endif
                     </div>
                 </footer>
             </article>
         @empty
-            <div class="el-empty" data-list-empty>No employees match your filters</div>
+            <div class="el-empty" data-list-empty>{{ __('No employees match your filters') }}</div>
         @endforelse
     </div>
 

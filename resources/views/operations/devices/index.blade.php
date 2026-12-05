@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Devices')
+@section('title', __('Devices'))
 @section('content')
     @php
         $pc = $localPc ?? ['available' => false];
@@ -158,13 +158,13 @@
                                         @csrf
                                         <button class="ib" type="submit" title="Sync people"><x-i name="reset" :size="15" /></button>
                                     </form>
-                                    <button class="ib" type="button" title="Edit" data-bs-toggle="modal" data-bs-target="#editDevice{{ $device->id }}">
+                                    <button class="ib" type="button" title="{{ __('Edit') }}" data-bs-toggle="modal" data-bs-target="#editDevice{{ $device->id }}">
                                         <x-i name="pen" :size="15" />
                                     </button>
                                     <form method="post" action="{{ route('devices.destroy', $device) }}" data-confirm="{{ __('Remove :name? People enrolled on it are removed from this list.', ['name' => $device->name]) }}">
                                         @csrf
                                         @method('delete')
-                                        <button class="ib er" type="submit" title="Delete"><x-i name="trash" :size="15" /></button>
+                                        <button class="ib er" type="submit" title="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
                                     </form>
                                 @endif
                             </div>
@@ -182,7 +182,7 @@
                     @csrf
                     <div class="modal-header">
                         <h5 class="modal-title">Add device</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
                         @include('operations.devices._fields', ['device' => null, 'bindOld' => $errors->any() && ! old('_method')])
@@ -203,7 +203,7 @@
                         @method('put')
                         <div class="modal-header">
                             <h5 class="modal-title">Edit {{ $device->name }}</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                         </div>
                         <div class="modal-body">
                             @include('operations.devices._fields', ['device' => $device, 'bindOld' => false])

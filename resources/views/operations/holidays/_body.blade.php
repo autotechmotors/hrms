@@ -15,12 +15,12 @@
 @endphp
 
 <div class="hc-month-bar" data-hc-year="{{ $year }}" data-hc-month="{{ $month }}">
-    <a class="btn hc-month-nav" href="{{ route('holidays.index', ['year' => $prev->year, 'month' => $prev->month]) }}" aria-label="Previous month"><x-i name="back" :size="14" />{{ $prev->format('M') }}</a>
+    <a class="btn hc-month-nav" href="{{ route('holidays.index', ['year' => $prev->year, 'month' => $prev->month]) }}" aria-label="{{ __('Previous month') }}"><x-i name="back" :size="14" />{{ $prev->format('M') }}</a>
     <div class="hc-month-title">
         <b>{{ $start->format('F Y') }}</b>
         <small>{{ $daysInMonth }} days</small>
     </div>
-    <a class="btn hc-month-nav" href="{{ route('holidays.index', ['year' => $next->year, 'month' => $next->month]) }}" aria-label="Next month">{{ $next->format('M') }} →</a>
+    <a class="btn hc-month-nav" href="{{ route('holidays.index', ['year' => $next->year, 'month' => $next->month]) }}" aria-label="{{ __('Next month') }}">{{ $next->format('M') }} →</a>
     @unless($start->isSameMonth($todayMonth))
         <a class="btn hc-month-nav" href="{{ route('holidays.index', ['year' => $todayMonth->year, 'month' => $todayMonth->month]) }}">Today</a>
     @endunless

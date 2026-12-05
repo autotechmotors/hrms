@@ -56,6 +56,44 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertDatabaseHas('employees', ['employee_code' => 'E100', 'company_id' => $org['company']->id]);
     }
 
+    public function test_employee_form_shows_and_saves_bank_details(): void
+    {
+        $org = $this->makeCompany('BFM');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.create'))
+            ->assertOk()
+            ->assertSee('Bank account')
+            ->assertSee('name="account_number"', false)
+            ->assertSee('name="ifsc"', false);
+
+        $employee = $this->makeEmployee($org, 'BFM1');
+        $this->actingAsScoped($hr)
+            ->put(route('employees.update', $employee), [
+                'department_id' => $org['department']->id,
+                'employee_type_id' => $org['type']->id,
+                'employment_status_id' => $org['status']->id,
+                'first_name' => 'Bank',
+                'last_name' => 'Form',
+                'joining_date' => '2026-04-01',
+                'salary_type' => 'hours',
+                'beneficiary_name' => 'Bank Form',
+                'bank_name' => 'Demo Bank',
+                'account_number' => '112233445566',
+                'ifsc' => 'DEMO0001122',
+                'effective_from' => '2026-04-01',
+            ])
+            ->assertRedirect(route('employees.show', $employee));
+
+        $this->assertDatabaseHas('employee_bank_accounts', [
+            'employee_id' => $employee->id,
+            'bank_name' => 'Demo Bank',
+            'account_last4' => '5566',
+            'is_active' => 1,
+        ]);
+    }
+
     public function test_bank_account_is_masked_and_replaced_without_losing_history(): void
     {
         $org = $this->makeCompany('BNK');

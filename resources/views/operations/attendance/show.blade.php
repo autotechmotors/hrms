@@ -10,7 +10,7 @@
 
     <div class="ph">
         <div>
-            <x-back :href="route('attendance.index', ['date' => $selected])" label="Attendance" />
+            <x-back :href="route('attendance.index', ['date' => $selected])" :label="__('Attendance')" />
             <h1>{{ $employee->full_name }}</h1>
             <p>{{ $employee->employee_code }} · {{ $employee->department?->name ?? 'No department' }} · {{ $month->format('F Y') }}</p>
         </div>
@@ -103,14 +103,14 @@
                                     </td>
                                     @if($canEdit)
                                         <td class="att-act">
-                                            <button type="button" class="ib" title="Edit" data-edit-day data-date="{{ $day['date'] }}" data-label="{{ $day['label'] }}" data-in="{{ $day['in_input'] }}" data-out="{{ $day['out_input'] }}">
+                                            <button type="button" class="ib" title="{{ __('Edit') }}" data-edit-day data-date="{{ $day['date'] }}" data-label="{{ $day['label'] }}" data-in="{{ $day['in_input'] }}" data-out="{{ $day['out_input'] }}">
                                                 <x-i name="pen" :size="14" />
                                             </button>
                                             <form method="post" action="{{ route('attendance.day.destroy', $employee) }}" data-confirm="{{ __('Delete attendance for :day?', ['day' => $day['label']]) }}">
                                                 @csrf
                                                 @method('DELETE')
                                                 <input type="hidden" name="work_date" value="{{ $day['date'] }}">
-                                                <button class="ib" type="submit" title="Delete"><x-i name="trash" :size="14" /></button>
+                                                <button class="ib" type="submit" title="{{ __('Delete') }}"><x-i name="trash" :size="14" /></button>
                                             </form>
                                         </td>
                                     @endif
@@ -178,7 +178,7 @@
                     <input type="hidden" name="work_date" id="attDayDate">
                     <div class="modal-header">
                         <h5 class="modal-title" id="attDayTitle">Edit attendance</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body att-modal-body">
                         <p class="att-modal-date" id="attDayLabel"></p>
@@ -203,7 +203,7 @@
     @endif
 
     <div id="attView" class="att-view" hidden>
-        <button type="button" class="att-view-x" data-close aria-label="Close">{{ __('Close') }}</button>
+        <button type="button" class="att-view-x" data-close aria-label="{{ __('Close') }}">{{ __('Close') }}</button>
         <img id="attViewImg" alt="Attendance photo">
     </div>
     @include('operations.attendance._gate_pop')
@@ -256,7 +256,7 @@
             + '<input type="hidden" name="_token" value="' + root.getAttribute('data-csrf') + '">'
             + '<input type="hidden" name="_method" value="DELETE">'
             + '<input type="hidden" name="work_date" value="' + day.date + '">'
-            + '<button class="ib" type="submit" title="Delete"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button></form>';
+            + '<button class="ib" type="submit" title="{{ __('Delete') }}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button></form>';
     }
 
     function entry(day) {

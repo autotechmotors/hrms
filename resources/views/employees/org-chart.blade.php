@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Org Chart')
+@section('title', __('Org Chart'))
 @section('content')
     <div class="ph">
         <div>
@@ -126,7 +126,7 @@
             }
         }).fail(function (xhr) {
             if (xhr.statusText === 'abort') return;
-            if (window.toast) window.toast('Could not refresh the chart', 'error');
+            if (window.toast) window.toast(@json(__('Could not refresh the chart.')), 'error');
         }).always(function () {
             body.classList.remove('is-loading');
         });

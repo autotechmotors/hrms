@@ -142,7 +142,7 @@
                 </form>
                 <form method="post" action="{{ route('gate-passes.reject', $gatePass) }}" data-confirm="{{ __('Reject this Gate Pass? The employee is notified and the OUT machine stays closed.') }}">
                     @csrf
-                    <input type="text" name="decision_note" class="pass-reject-note" required minlength="3" maxlength="500" placeholder="Reject reason" value="{{ old('decision_note') }}">
+                    <input type="text" name="decision_note" class="pass-reject-note" required minlength="3" maxlength="500" placeholder="{{ __('Reject reason') }}" value="{{ old('decision_note') }}">
                     <button class="act-btn act-btn-light act-btn-danger-text" type="submit">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
                         Reject
@@ -153,7 +153,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
                     Download PDF
                 </button>
-                <button type="button" class="act-btn act-btn-light act-btn-icon" onclick="window.print()" aria-label="Print" title="Print">
+                <button type="button" class="act-btn act-btn-light act-btn-icon" onclick="window.print()" aria-label="{{ __('Print') }}" title="Print">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V4h10v5M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/></svg>
                 </button>
             @endif

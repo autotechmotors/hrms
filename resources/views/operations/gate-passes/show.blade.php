@@ -5,7 +5,7 @@
 
     <div class="ph">
         <div>
-            <x-back :href="route('gate-passes.index')" label="Gate Pass" />
+            <x-back :href="route('gate-passes.index')" :label="__('Gate Pass')" />
             <h1>{{ $gatePass->number }}</h1>
             <p>Digital Gate Pass · {{ $gatePass->formatted_date }} · {{ $gatePass->employee?->full_name }}</p>
         </div>

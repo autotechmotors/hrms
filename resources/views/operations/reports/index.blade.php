@@ -1,10 +1,10 @@
 @extends('layouts.app')
-@section('title', 'Reports')
+@section('title', __('Reports'))
 @section('content')
     <div class="ph">
         <div>
             <h1>{{ __('Reports') }}</h1>
-            <p>Month counts for the people you can see. Present, absent, holidays, and salary cutoff use the same clocks as pay.</p>
+            <p>{{ __('Month counts for the people you can see. Present, absent, holidays, and salary cutoff use the same clocks as pay.') }}</p>
         </div>
     </div>
     <div id="rpBody" class="rp-page">
@@ -34,7 +34,7 @@
             if (window.history && window.history.replaceState) window.history.replaceState({}, '', next);
         }).fail(function (xhr) {
             if (xhr.statusText === 'abort') return;
-            window.toast('Could not load this month', 'er');
+            window.toast(@json(__('Could not load this month.')), 'er');
         }).always(function () { req = null; });
     }
 

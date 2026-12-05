@@ -1,14 +1,14 @@
 @extends('layouts.app')
-@section('title', 'Custom fields')
+@section('title', __('Custom fields'))
 @section('content')
     <div class="ph">
         <div>
             <h1>{{ __('Custom fields') }}</h1>
-            <p>Extra fields stored on an employee.</p>
+            <p>{{ __('Extra fields stored on an employee.') }}</p>
         </div>
         <div class="ac">
             @permission('custom_fields.create')
-                <a class="btn pr" href="{{ route('custom-fields.create') }}"><x-i name="plus" :size="14" />Add field</a>
+                <a class="btn pr" href="{{ route('custom-fields.create') }}"><x-i name="plus" :size="14" />{{ __('Add field') }}</a>
             @endpermission
         </div>
     </div>
@@ -31,7 +31,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr data-list-empty><td colspan="5" style="text-align:center;color:var(--mu);padding:32px">No custom fields yet.</td></tr>
+                    <tr data-list-empty><td colspan="5" style="text-align:center;color:var(--mu);padding:32px">{{ __('No custom fields yet.') }}</td></tr>
                 @endforelse
                 </tbody>
             </table>

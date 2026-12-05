@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Attendance')
+@section('title', __('Attendance'))
 @section('content')
     @php
         $prev = $date->copy()->subDay()->toDateString();
@@ -13,15 +13,15 @@
             'per_page' => request('per_page') ?: null,
         ]);
         $statusLabels = [
-            'present' => 'Present',
-            'late' => 'Late',
-            'half_day' => 'Half day',
-            'absent' => 'Absent',
-            'on_leave' => 'On leave',
-            'holiday' => 'Holiday',
-            'weekly_off' => 'Weekly off',
-            'unmarked' => 'Unmarked',
-            'pending' => 'Not calculated',
+            'present' => __('Present'),
+            'late' => __('Late'),
+            'half_day' => __('Half day'),
+            'absent' => __('Absent'),
+            'on_leave' => __('On leave'),
+            'holiday' => __('Holiday'),
+            'weekly_off' => __('Weekly off'),
+            'unmarked' => __('Unmarked'),
+            'pending' => __('Not calculated'),
         ];
         $statusClass = [
             'present' => 'ok',
@@ -51,32 +51,32 @@
     <div class="ph">
         <div>
             <h1>{{ __('Attendance') }}</h1>
-            <p>A is a machine punch. M is a time saved by HR Admin or Super Admin. A manual day stays if the terminal was off.</p>
+            <p>{{ __('A is a machine punch. M is a time saved by HR Admin or Super Admin. A manual day stays if the terminal was off.') }}</p>
         </div>
         <div class="ac">
             <div class="att-nav">
-                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $prev]) }}" title="Previous day">
+                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $prev]) }}" title="{{ __('Previous day') }}">
                     <x-i name="back" :size="14" />
                 </a>
                 <span class="att-date-label">{{ $date->format('D, d M Y') }}</span>
-                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $next]) }}" title="Next day">→</a>
+                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $next]) }}" title="{{ __('Next day') }}">→</a>
                 @unless($isToday)
-                    <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $today]) }}">Today</a>
+                    <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $today]) }}">{{ __('Today') }}</a>
                 @endunless
             </div>
             @if($canEdit)
                 <form method="post" action="{{ route('attendance.recalculate') }}" class="att-inline">
                     @csrf
                     <input type="hidden" name="work_date" value="{{ $date->toDateString() }}">
-                    <button class="btn" type="submit" title="Recalculate this day">
-                        <x-i name="reset" :size="14" />Calculate
+                    <button class="btn" type="submit" title="{{ __('Recalculate this day') }}">
+                        <x-i name="reset" :size="14" />{{ __('Calculate') }}
                     </button>
                 </form>
                 <button class="btn" type="button" data-bs-toggle="modal" data-bs-target="#attRuleModal">
-                    <x-i name="set" :size="14" />Rules
+                    <x-i name="set" :size="14" />{{ __('Rules') }}
                 </button>
                 <button class="btn pr" type="button" data-bs-toggle="modal" data-bs-target="#attPunchModal" data-mode="create">
-                    <x-i name="plus" :size="14" />Add punch
+                    <x-i name="plus" :size="14" />{{ __('Add punch') }}
                 </button>
             @endif
         </div>
@@ -86,24 +86,24 @@
 
     <div class="att-stats g c4">
         <div class="card kp">
-            <small><span class="att-dot present"></span>Present</small>
+            <small><span class="att-dot present"></span>{{ __('Present') }}</small>
             <b id="attStatWorking">{{ $stats['working'] }}</b>
-            <span id="attStatWorkingNote">{{ $stats['late'] }} late · {{ $stats['half_day'] }} half day</span>
+            <span id="attStatWorkingNote">{{ $stats['late'] }} {{ __('late') }} · {{ $stats['half_day'] }} {{ __('half day') }}</span>
         </div>
         <div class="card kp">
-            <small><span class="att-dot absent"></span>Absent</small>
+            <small><span class="att-dot absent"></span>{{ __('Absent') }}</small>
             <b id="attStatAbsent">{{ $stats['absent'] }}</b>
-            <span>Marked absent for the day</span>
+            <span>{{ __('Marked absent for the day') }}</span>
         </div>
         <div class="card kp">
-            <small><span class="att-dot leave"></span>Leave / off</small>
+            <small><span class="att-dot leave"></span>{{ __('Leave / off') }}</small>
             <b id="attStatOff">{{ $stats['on_leave'] + $stats['holiday'] + $stats['weekly_off'] }}</b>
-            <span id="attStatOffNote">{{ $stats['on_leave'] }} leave · {{ $stats['holiday'] }} holiday · {{ $stats['weekly_off'] }} off</span>
+            <span id="attStatOffNote">{{ $stats['on_leave'] }} {{ __('leave') }} · {{ $stats['holiday'] }} {{ __('holiday') }} · {{ $stats['weekly_off'] }} {{ __('off') }}</span>
         </div>
         <div class="card kp">
-            <small><span class="att-dot pending"></span>Pending</small>
+            <small><span class="att-dot pending"></span>{{ __('Pending') }}</small>
             <b id="attStatPending">{{ $stats['pending'] + $stats['unmarked'] }}</b>
-            <span id="attStatPendingNote">{{ $stats['pending'] }} not calculated · {{ $stats['unmarked'] }} unmarked</span>
+            <span id="attStatPendingNote">{{ $stats['pending'] }} {{ __('not calculated') }} · {{ $stats['unmarked'] }} {{ __('unmarked') }}</span>
         </div>
     </div>
 
@@ -113,34 +113,34 @@
             <div class="att-find">
                 <div class="sr att-search">
                     <span><x-i name="search" /></span>
-                    <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="Search name, code…" autocomplete="off">
+                    <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="{{ __('Search name, code…') }}" autocomplete="off">
                 </div>
-                <button class="btn att-filter-open" id="attFilterOpen" type="button" aria-controls="attFilterSheet" aria-expanded="false" aria-label="Filter">
+                <button class="btn att-filter-open" id="attFilterOpen" type="button" aria-controls="attFilterSheet" aria-expanded="false" aria-label="{{ __('Filter') }}">
                     <x-i name="set" :size="18" />
                 </button>
             </div>
             <div class="att-sheet" id="attFilterSheet">
                 <div class="att-sheet-bar">
-                    <b>Filters</b>
-                    <button class="ib" id="attFilterClose" type="button" aria-label="Close filters">×</button>
+                    <b>{{ __('Filters') }}</b>
+                    <button class="ib" id="attFilterClose" type="button" aria-label="{{ __('Close filters') }}">×</button>
                 </div>
                 <select class="in" name="department_id" data-filter form="attendanceFilters">
-                    <option value="">All departments</option>
+                    <option value="">{{ __('All departments') }}</option>
                     @foreach($departments as $department)
                         <option value="{{ $department->id }}" @selected((string) $filters['department_id'] === (string) $department->id)>{{ $department->name }}</option>
                     @endforeach
                 </select>
                 <select class="in" name="status" data-filter form="attendanceFilters">
-                    <option value="">All statuses</option>
+                    <option value="">{{ __('All statuses') }}</option>
                     @foreach($statusLabels as $value => $label)
                         <option value="{{ $value }}" @selected($filters['status'] === $value)>{{ $label }}</option>
                     @endforeach
                 </select>
                 <div class="att-sheet-actions">
                     <a class="btn att-reset" href="{{ route('attendance.index', ['date' => $date->toDateString()]) }}" title="Reset filters">
-                        <x-i name="reset" :size="14" />Reset
+                        <x-i name="reset" :size="14" />{{ __('Reset') }}
                     </a>
-                    <button class="btn pr" id="attFilterApply" type="button">Apply</button>
+                    <button class="btn pr" id="attFilterApply" type="button">{{ __('Apply') }}</button>
                 </div>
             </div>
             <div class="att-sheet-bg" id="attFilterBg"></div>
@@ -165,7 +165,7 @@
                     @if($filters['status'])<input type="hidden" name="status" value="{{ $filters['status'] }}">@endif
                     <div class="modal-header">
                         <h5 class="modal-title" id="attPunchTitle">Add punch</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body att-modal-body">
                         <p class="att-modal-date">{{ $date->format('l, d M Y') }}</p>
@@ -189,7 +189,7 @@
                             </div>
                         </div>
                         <label class="form-label">Remarks</label>
-                        <input class="in w-100" name="remarks" id="attRemarks" maxlength="255" placeholder="Optional note">
+                        <input class="in w-100" name="remarks" id="attRemarks" maxlength="255" placeholder="{{ __('Optional note') }}">
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
@@ -205,7 +205,7 @@
                     @csrf
                     <div class="modal-header">
                         <h5 class="modal-title" id="attRuleTitle">Attendance rules</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body att-modal-body">
                         <p class="att-modal-help">Rules apply when you calculate the day. Grace covers late arrival; half/full day thresholds use worked minutes.</p>
@@ -216,11 +216,11 @@
                             </div>
                             <div>
                                 <label class="form-label">Half day below (min)</label>
-                                <input class="in w-100" type="number" name="half_day_minutes" min="1" max="1440" value="{{ old('half_day_minutes', $rule->half_day_minutes) }}" placeholder="Optional">
+                                <input class="in w-100" type="number" name="half_day_minutes" min="1" max="1440" value="{{ old('half_day_minutes', $rule->half_day_minutes) }}" placeholder="{{ __('Optional') }}">
                             </div>
                             <div>
                                 <label class="form-label">Full day minutes</label>
-                                <input class="in w-100" type="number" name="full_day_minutes" min="1" max="1440" value="{{ old('full_day_minutes', $rule->full_day_minutes) }}" placeholder="Optional">
+                                <input class="in w-100" type="number" name="full_day_minutes" min="1" max="1440" value="{{ old('full_day_minutes', $rule->full_day_minutes) }}" placeholder="{{ __('Optional') }}">
                             </div>
                         </div>
                         <label class="att-check">

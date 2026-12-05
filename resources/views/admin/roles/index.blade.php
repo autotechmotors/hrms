@@ -1,39 +1,39 @@
 @extends('layouts.app')
-@section('title', 'Roles')
+@section('title', __('Roles'))
 @section('content')
     <div class="rl-board">
         <div class="ph">
             <div>
                 <h1>{{ __('Roles') }}</h1>
-                <p>{{ $stats['total'] }} roles · parent / child flags drive employee reporting and Gate Pass</p>
+                <p>{{ __(':count roles · parent / child flags drive employee reporting and Gate Pass', ['count' => $stats['total']]) }}</p>
             </div>
             <div class="ac">
                 @permission('roles.create')
-                    <a class="btn pr" href="{{ route('roles.create') }}"><x-i name="plus" :size="14" />Add role</a>
+                    <a class="btn pr" href="{{ route('roles.create') }}"><x-i name="plus" :size="14" />{{ __('Add role') }}</a>
                 @endpermission
             </div>
         </div>
 
         <div class="lv-stats g c4">
             <div class="card kp">
-                <small>Roles</small>
+                <small>{{ __('Roles') }}</small>
                 <b>{{ $stats['total'] }}</b>
-                <span>In this company</span>
+                <span>{{ __('In this company') }}</span>
             </div>
             <div class="card kp">
-                <small>Active</small>
+                <small>{{ __('Active') }}</small>
                 <b>{{ $stats['active'] }}</b>
-                <span>Shown on employee form</span>
+                <span>{{ __('Shown on employee form') }}</span>
             </div>
             <div class="card kp">
-                <small>Has parent</small>
+                <small>{{ __('Has parent') }}</small>
                 <b>{{ $stats['parent'] }}</b>
-                <span>Parent select required</span>
+                <span>{{ __('Parent select required') }}</span>
             </div>
             <div class="card kp">
-                <small>Has child</small>
+                <small>{{ __('Has child') }}</small>
                 <b>{{ $stats['child'] }}</b>
-                <span>Appear in parent list</span>
+                <span>{{ __('Appear in parent list') }}</span>
             </div>
         </div>
 
@@ -42,7 +42,7 @@
             @if($roles->isEmpty())
                 <div class="card cb empty-state rl-empty" data-list-empty>
                     <h3>{{ __('No roles yet') }}</h3>
-                    <p>Add a role to set parent / child rules and permissions.</p>
+                    <p>{{ __('Add a role to set parent / child rules and permissions.') }}</p>
                 </div>
             @endif
             @foreach ($roles as $role)
@@ -52,10 +52,10 @@
                         <span class="rl-copy">
                             <span class="rl-title">
                                 <b>{{ $role->name }}</b>
-                                <span class="b {{ $role->is_active ? 'ok' : '' }}">{{ $role->is_active ? 'Active' : 'Inactive' }}</span>
+                                <span class="b {{ $role->is_active ? 'ok' : '' }}">{{ $role->is_active ? __('Active') : __('Inactive') }}</span>
                             </span>
                             @if($role->is_system)
-                                <small>System</small>
+                                <small>{{ __('System') }}</small>
                             @endif
                             @if($role->description)
                                 <span>{{ $role->description }}</span>
@@ -64,24 +64,24 @@
                     </a>
                     <div class="rl-facts">
                         <div>
-                            <dt>Parent</dt>
-                            <dd class="{{ $role->has_parent ? 'is-on' : '' }}">{{ $role->has_parent ? 'On' : 'Off' }}</dd>
+                            <dt>{{ __('Parent') }}</dt>
+                            <dd class="{{ $role->has_parent ? 'is-on' : '' }}">{{ $role->has_parent ? __('On') : __('Off') }}</dd>
                         </div>
                         <div>
-                            <dt>Child</dt>
-                            <dd class="{{ $role->has_child ? 'is-on' : '' }}">{{ $role->has_child ? 'On' : 'Off' }}</dd>
+                            <dt>{{ __('Child') }}</dt>
+                            <dd class="{{ $role->has_child ? 'is-on' : '' }}">{{ $role->has_child ? __('On') : __('Off') }}</dd>
                         </div>
                         <div>
-                            <dt>MFA</dt>
-                            <dd class="{{ $role->requires_mfa ? 'is-on' : '' }}">{{ $role->requires_mfa ? 'On' : 'Off' }}</dd>
+                            <dt>{{ __('MFA') }}</dt>
+                            <dd class="{{ $role->requires_mfa ? 'is-on' : '' }}">{{ $role->requires_mfa ? __('On') : __('Off') }}</dd>
                         </div>
                         <div>
-                            <dt>People</dt>
+                            <dt>{{ __('People') }}</dt>
                             <dd>{{ $role->employees_count }}</dd>
                         </div>
                     </div>
                     <footer class="rl-foot">
-                        <span>{{ $role->permissions_count }} permissions</span>
+                        <span>{{ __(':count permissions', ['count' => $role->permissions_count]) }}</span>
                         <div class="rl-foot-actions el-ops">
                             @if($canEdit)
                                 <a class="ib" href="{{ route('roles.edit', $role) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
