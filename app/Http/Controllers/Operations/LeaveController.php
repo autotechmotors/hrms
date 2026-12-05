@@ -123,10 +123,10 @@ class LeaveController extends Controller
         $this->authorizeAny('leave.view', 'leave.decide');
         [$employee, $type, $start, $end, $days, $reason] = $this->requestData($request, $calendar);
 
-        if (! $user->hasPermission('leave.decide')) {
-            $ownId = (int) ($user->employee?->id ?? 0);
-            abort_unless($ownId === (int) $employee->id, 403);
-        }
+        abort_unless(
+            app(AccessScope::class)->canAssignEmployee($user, $employee, $user->hasPermission('leave.decide')),
+            403
+        );
 
         $leave = LeaveRequest::query()->create([
             'employee_id' => $employee->id,
@@ -271,13 +271,16 @@ class LeaveController extends Controller
 
         $own = $user->employee;
         $own?->loadMissing('department:id,name');
+        $assignable = $this->assignableEmployees($user->hasPermission('leave.decide'))
+            ->with('department:id,name')
+            ->get(['id', 'employee_code', 'first_name', 'middle_name', 'last_name', 'department_id']);
 
         return [
             'types' => $types,
             'typeChoices' => LeaveType::query()->visibleTo($user)->where('company_id', $companyId)->where('is_active', true)->with('department:id,name')->orderBy('name')->get(),
             'requests' => $requests,
             'stats' => $stats,
-            'employees' => $this->activeEmployees()->with('department:id,name')->get(['id', 'employee_code', 'first_name', 'middle_name', 'last_name', 'department_id']),
+            'employees' => $assignable,
             'departments' => Department::query()->visibleTo($user)->where('company_id', $companyId)->where('is_active', true)->orderBy('name')->get(),
             'filters' => [
                 'q' => $q,
@@ -287,7 +290,7 @@ class LeaveController extends Controller
             ],
             'canEdit' => $user->hasPermission('leave.decide'),
             'teamIds' => $user->employee?->managedEmployeeIds() ?? collect(),
-            'canApply' => $own && (int) $own->company_id === $companyId && ! $own->is_blocked,
+            'canApply' => $assignable->isNotEmpty(),
             'ownEmployee' => $own,
             'actorId' => (int) $user->id,
         ];
@@ -369,7 +372,8 @@ class LeaveController extends Controller
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
             'reason' => ['required', 'string', 'max:500'],
         ]);
-        $employee = $this->activeEmployees()->findOrFail($data['employee_id']);
+        $employee = $this->assignableEmployees($request->user()->hasPermission('leave.decide'))
+            ->findOrFail($data['employee_id']);
         $type = LeaveType::query()
             ->visibleTo($request->user())
             ->where('company_id', $this->companyId())

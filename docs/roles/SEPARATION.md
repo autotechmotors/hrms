@@ -3,7 +3,7 @@
 Access has two layers. Both must pass.
 
 1. **Permission** — the role’s slugs. Menu and routes use `hasPermission` / `hasAnyPermission`. Super Admin bypasses the permission table. HR Admin is granted every slug by the seeder.
-2. **Scope** — `AccessScope` and `Employee::visibleTo`. Super Admin sees every company. HR Admin sees the company on their scope. Payroll Admin, Accounts, and Device Administrator use company or department scope. Every other role linked to a person sees that person and the reporting tree under them.
+2. **Scope** — `AccessScope` and `Employee::visibleTo`. Super Admin sees every company. HR Admin sees the company on their scope. Payroll Admin, Accounts, and Device Administrator use company or department scope. Every other role linked to a person sees that person and the reporting tree under them. Create forms that pick an employee use `assignableEmployeeIds` (self plus people under them, unless elevated): `docs/employees/ASSIGNABLE.md`.
 
 ## Approve without decide slugs
 

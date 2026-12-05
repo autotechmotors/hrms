@@ -73,7 +73,7 @@ class AttendanceController extends Controller
         return view($partial ? 'operations.attendance._list' : 'operations.attendance.index', [
             'date' => $date,
             'employees' => $employees,
-            'picker' => $partial ? collect() : $this->activeEmployees()->get(['id', 'employee_code', 'first_name', 'middle_name', 'last_name']),
+            'picker' => $partial ? collect() : $this->assignableEmployees($canEdit)->get(['id', 'employee_code', 'first_name', 'middle_name', 'last_name']),
             'days' => $days,
             'punches' => $punches,
             'gates' => $gates,
@@ -129,7 +129,7 @@ class AttendanceController extends Controller
             'punch_out' => ['nullable', 'date_format:H:i'],
             'remarks' => ['nullable', 'string', 'max:255'],
         ]);
-        $employee = $this->activeEmployees()->findOrFail($data['employee_id']);
+        $employee = $this->assignableEmployees(true)->findOrFail($data['employee_id']);
         $day = AttendanceDay::query()
             ->where('employee_id', $employee->id)
             ->whereDate('work_date', $data['work_date'])

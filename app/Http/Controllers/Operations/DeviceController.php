@@ -167,7 +167,7 @@ class DeviceController extends Controller
             'employee_id' => ['required', 'integer'],
             'expires_on' => ['nullable', 'date'],
         ]);
-        $employee = $this->activeEmployees()->findOrFail($data['employee_id']);
+        $employee = $this->assignableEmployees(true)->findOrFail($data['employee_id']);
         DeviceUser::query()->updateOrCreate(
             ['device_id' => $device->id, 'employee_id' => $employee->id],
             ['expires_on' => $data['expires_on'] ?? null, 'is_blocked' => false],

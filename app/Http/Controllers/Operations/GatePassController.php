@@ -76,20 +76,24 @@ class GatePassController extends Controller
         $settings = GatePassSetting::forCompany($this->companyId());
         $minutes = max(15, (int) $settings->default_duration_minutes);
 
+        $user = $request->user();
+
         return view('operations.gate-passes.create', [
-            'employees' => $this->activeEmployees()->get(['id', 'employee_code', 'first_name', 'middle_name', 'last_name']),
+            'employees' => $this->assignableEmployees($user->isGatePassAdmin())
+                ->get(['id', 'employee_code', 'first_name', 'middle_name', 'last_name']),
             'settings' => $settings,
-            'selfEmployee' => $request->user()->employee,
+            'selfEmployee' => $user->employee,
             'defaultDuration' => sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60),
         ]);
     }
 
     public function store(StoreGatePassRequest $request): RedirectResponse
     {
+        $user = $request->user();
         $pass = $this->gatePasses->create(
-            $request->user(),
+            $user,
             $request->validated(),
-            $this->activeEmployees()->findOrFail($request->integer('employee_id'))
+            $this->assignableEmployees($user->isGatePassAdmin())->findOrFail($request->integer('employee_id'))
         );
 
         return redirect()->route('gate-passes.show', $pass)

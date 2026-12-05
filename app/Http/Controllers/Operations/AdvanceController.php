@@ -44,7 +44,9 @@ class AdvanceController extends Controller
 
         return view($partial ? 'operations.advances._list' : 'operations.advances.index', [
             'advances' => $query->latest()->paginate(\App\Support\PageSize::resolve($request, 20))->withQueryString(),
-            'employees' => $partial ? collect() : $this->activeEmployees()->get(),
+            'employees' => $partial ? collect() : $this->assignableEmployees(
+                $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage')
+            )->get(),
             'canEdit' => $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage'),
             'canDecide' => $user->hasPermission('advances.decide'),
             'stats' => $stats,
@@ -63,7 +65,9 @@ class AdvanceController extends Controller
             'title' => ['required', 'string', 'max:120'],
             'amount' => ['required', 'numeric', 'min:1'],
         ]);
-        $employee = $this->activeEmployees()->findOrFail($data['employee_id']);
+        $employee = $this->assignableEmployees(
+            $request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage')
+        )->findOrFail($data['employee_id']);
         $given = now();
         $advance = Advance::query()->create([
             'employee_id' => $employee->id,

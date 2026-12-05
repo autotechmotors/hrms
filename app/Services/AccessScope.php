@@ -175,6 +175,44 @@ class AccessScope
     }
 
     /**
+     * People a login may pick when creating leave, gate pass, or other
+     * “on behalf of” actions. View lists stay on visibleTo.
+     *
+     * Super Admin, HR Admin, or a company-wide module flag → same as visible.
+     * A linked person otherwise → themself plus everyone under them.
+     * No reports → only their own id.
+     *
+     * @return list<int>
+     */
+    public function assignableEmployeeIds(User $user, bool $companyWide = false): array
+    {
+        $user->loadMissing('employee', 'roles');
+
+        if ($user->isSuperAdmin() || $user->hasRole('hr-admin') || $companyWide) {
+            return Employee::query()
+                ->visibleTo($user)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+        }
+
+        if ($user->employee) {
+            return $user->employee->familyMemberIds()
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+        }
+
+        return [];
+    }
+
+    public function canAssignEmployee(User $user, Employee $employee, bool $companyWide = false): bool
+    {
+        return in_array((int) $employee->id, $this->assignableEmployeeIds($user, $companyWide), true);
+    }
+
+    /**
      * Director, Head, Manager, Employee, Helper, and any other role follow the
      * reporting tree once that login is linked to a person. People under a
      * manager are also visible to every parent above that manager.

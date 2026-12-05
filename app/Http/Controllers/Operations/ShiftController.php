@@ -111,7 +111,7 @@ class ShiftController extends Controller
             'shift_id' => ['nullable', 'integer'],
             'is_off' => ['nullable', 'boolean'],
         ]);
-        $employee = $this->activeEmployees()->findOrFail($data['employee_id']);
+        $employee = $this->assignableEmployees(true)->findOrFail($data['employee_id']);
         $off = $request->boolean('is_off');
         $shiftId = $off ? null : ($data['shift_id'] ?? null);
         if ($shiftId) {

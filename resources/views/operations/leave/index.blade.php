@@ -86,17 +86,19 @@
                     <div class="modal-body lv-modal-body">
                         <p class="lv-modal-help" id="leaveEditNote" hidden>{{ __('Editing resets the request to pending for approval again.') }}</p>
                         <label class="form-label">{{ __('Employee') }} *</label>
-                        @if($canEdit)
-                            <select class="in w-100" name="employee_id" id="leaveEmployee" required>
+                        <select class="in w-100" name="employee_id" id="leaveEmployee" required @disabled($employees->isEmpty())>
+                            @if($employees->count() !== 1)
                                 <option value="">{{ __('Select employee') }}</option>
-                                @foreach($employees as $employee)
-                                    <option value="{{ $employee->id }}" data-department="{{ $employee->department_id }}" data-department-name="{{ $employee->department?->name }}">{{ $employee->employee_code }} — {{ $employee->full_name }}</option>
-                                @endforeach
-                            </select>
-                        @else
-                            <input type="hidden" name="employee_id" id="leaveEmployee" value="{{ $ownEmployee?->id }}">
-                            <input class="in w-100" value="{{ $ownEmployee?->employee_code }} — {{ $ownEmployee?->full_name }}" readonly>
-                        @endif
+                            @endif
+                            @foreach($employees as $employee)
+                                <option
+                                    value="{{ $employee->id }}"
+                                    data-department="{{ $employee->department_id }}"
+                                    data-department-name="{{ $employee->department?->name }}"
+                                    @selected((string) ($ownEmployee?->id) === (string) $employee->id)
+                                >{{ $employee->employee_code }} — {{ $employee->full_name }}</option>
+                            @endforeach
+                        </select>
                         <label class="form-label">{{ __('Leave type') }} *</label>
                         <select class="in w-100" name="leave_type_id" id="leaveTypeId" required>
                             <option value="">{{ __('Select type') }}</option>
@@ -377,12 +379,12 @@
                 document.getElementById('leaveReason').value = btn.getAttribute('data-reason') || '';
                 return;
             }
-            title.textContent = @json($canEdit ? 'Record leave' : 'Request leave');
+            title.textContent = @json($canEdit ? __('Record leave') : __('Request leave'));
             note.hidden = true;
             submitBtn.textContent = @json(__('Send request'));
             recordForm.action = storeUrl;
             methodInput.value = 'POST';
-            setSelectValue(document.getElementById('leaveEmployee'), '');
+            setSelectValue(document.getElementById('leaveEmployee'), @json($ownEmployee?->id ? (string) $ownEmployee->id : ''));
             paintLeaveTypes('');
             setDateValue(document.getElementById('leaveStartsOn'), '');
             setDateValue(document.getElementById('leaveEndsOn'), '');

@@ -4,7 +4,7 @@ People → Gate Pass. A pass is personal work or office work. Office work is fac
 
 ## Workflow
 
-1. Someone with `gate_passes.create` requests a pass for a person they can see. An employee can request their own when self apply is on.
+1. Someone with `gate_passes.create` requests a pass for themself or someone under them. The employee select is that assignable set only (`docs/employees/ASSIGNABLE.md`). Gate-pass admins see the full view scope. The list still shows every pass in the view scope. An employee can request their own when self apply is on.
 2. A child requesting their own pass stays pending when parent approval is required. The OUT machine stays closed. A parent, or a gate-pass admin, creating a pass for someone else is approved at once and the OUT machine opens. A supervisor cannot auto-approve their own pass.
 3. One pending pass per person. When the setting blocks a second active pass, an approved pass that has not expired blocks a new one. Duration cannot pass the company maximum, from 15 minutes to 24 hours. Early leave is its own flag.
 4. Super Admin, HR Admin, or a person above them in the reporting tree can approve or reject a pending pass. The person cannot decide their own pass. Reject needs a reason of at least 3 characters. Edit is only a pending pass: the person can edit their own, and a gate-pass admin can edit a pending pass they may see. A parent cannot edit or delete someone else’s pass. The owner can delete their own pending pass. A gate-pass admin can delete a pass they may see; an approved pass closes the OUT machine first.
