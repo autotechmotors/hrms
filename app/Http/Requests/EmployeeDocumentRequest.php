@@ -8,7 +8,7 @@ class EmployeeDocumentRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('employee_documents.create') ?? false;
+        return $this->user()?->hasPermission('employees.edit') ?? false;
     }
 
     public function rules(): array

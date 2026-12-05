@@ -4,10 +4,14 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\RoleRequest;
+use App\Models\Employee;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Support\PermissionCatalog;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -17,11 +21,12 @@ class RoleController extends Controller
     {
         $this->authorize('viewAny', Role::class);
 
-        $roles = Role::query()->withCount('employees', 'permissions')->orderBy('name')->paginate(\App\Support\PageSize::resolve(request(), 20));
+        $roles = Role::query()->withCount('employees', 'users', 'permissions')->orderBy('name')->paginate(\App\Support\PageSize::resolve(request(), 20));
 
         return view('admin.roles.index', [
             'roles' => $roles,
             'canEdit' => request()->user()?->hasPermission('roles.edit') ?? false,
+            'canDelete' => request()->user()?->hasPermission('roles.delete') ?? false,
             'stats' => [
                 'total' => Role::query()->count(),
                 'active' => Role::query()->where('is_active', true)->count(),
@@ -37,7 +42,7 @@ class RoleController extends Controller
 
         return view('admin.roles.form', [
             'role' => null,
-            'groups' => Permission::query()->orderBy('group')->orderBy('name')->get()->groupBy('group'),
+            'modules' => $this->permissionModules(),
         ]);
     }
 
@@ -64,8 +69,40 @@ class RoleController extends Controller
 
         return view('admin.roles.form', [
             'role' => $role->load('permissions'),
-            'groups' => Permission::query()->orderBy('group')->orderBy('name')->get()->groupBy('group'),
+            'modules' => $this->permissionModules(),
         ]);
+    }
+
+    /**
+     * @return Collection<int, array{key: string, label: string, permissions: Collection<int, Permission>}>
+     */
+    protected function permissionModules(): Collection
+    {
+        $bySlug = Permission::query()->get()->keyBy('slug');
+
+        return collect(PermissionCatalog::modules())
+            ->map(function (array $module) use ($bySlug): array {
+                $permissions = collect($module['actions'])
+                    ->map(function (array $action) use ($bySlug) {
+                        $permission = $bySlug->get($action['slug']);
+                        if (! $permission) {
+                            return null;
+                        }
+                        $permission->setAttribute('action_label', $action['name']);
+
+                        return $permission;
+                    })
+                    ->filter()
+                    ->values();
+
+                return [
+                    'key' => $module['key'],
+                    'label' => $module['label'],
+                    'permissions' => $permissions,
+                ];
+            })
+            ->filter(fn (array $module): bool => $module['permissions']->isNotEmpty())
+            ->values();
     }
 
     public function update(RoleRequest $request, Role $role): RedirectResponse
@@ -94,11 +131,47 @@ class RoleController extends Controller
     public function destroy(Request $request, Role $role): RedirectResponse
     {
         $this->authorize('delete', $role);
-        if ($role->users()->exists()) {
-            return back()->with('error', 'Remove this role from its users before deleting it.');
-        }
-        $role->delete();
 
-        return back()->with('success', 'Role deleted.');
+        if (in_array($role->slug, ['employee', 'super-admin'], true)) {
+            return back()->with('error', 'The Employee and Super Admin roles cannot be deleted.');
+        }
+
+        $fallback = Role::query()->where('slug', 'employee')->first();
+        if (! $fallback) {
+            return back()->with('error', 'Default Employee role is missing. Create it before deleting this role.');
+        }
+
+        $moved = 0;
+        DB::transaction(function () use ($role, $fallback, &$moved): void {
+            $employeeIds = Employee::query()->where('role_id', $role->id)->pluck('id');
+            Employee::query()->whereIn('id', $employeeIds)->update(['role_id' => $fallback->id]);
+
+            $userIds = $role->users()->pluck('users.id');
+            foreach ($userIds as $userId) {
+                $role->users()->detach($userId);
+                $already = DB::table('user_roles')
+                    ->where('user_id', $userId)
+                    ->where('role_id', $fallback->id)
+                    ->exists();
+                if (! $already) {
+                    DB::table('user_roles')->insert([
+                        'user_id' => $userId,
+                        'role_id' => $fallback->id,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
+
+            $moved = $employeeIds->merge($userIds)->unique()->count();
+            $role->permissions()->detach();
+            $role->delete();
+        });
+
+        $message = $moved > 0
+            ? 'Role deleted. '.$moved.' '.Str::plural('person', $moved).' moved to Employee.'
+            : 'Role deleted.';
+
+        return back()->with('success', $message);
     }
 }

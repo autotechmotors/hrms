@@ -33,17 +33,22 @@ trait UsesWorkspace
 
     protected function authorizePayroll(): void
     {
-        $this->authorizeAny('payroll.process');
+        $this->authorizeAny('salary.manage');
     }
 
     protected function authorizePayrollApprove(): void
     {
-        $this->authorizeAny('payroll.approve');
+        $this->authorizeAny('salary.decide');
     }
 
     protected function authorizeDevices(): void
     {
         $this->authorizeAny('devices.manage');
+    }
+
+    protected function authorizeDevicesView(): void
+    {
+        $this->authorizeAny('devices.view', 'devices.manage');
     }
 
     protected function authorizeBank(): void

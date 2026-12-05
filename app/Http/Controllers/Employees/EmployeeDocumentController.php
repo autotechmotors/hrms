@@ -36,7 +36,7 @@ class EmployeeDocumentController extends Controller
     {
         $this->authorize('view', $employee);
         abort_unless((int) $document->employee_id === (int) $employee->id, 404);
-        abort_unless(request()->user()->hasPermission('employee_documents.view'), 403);
+        abort_unless(request()->user()->hasPermission('employees.view'), 403);
         abort_unless(Storage::disk('local')->exists($document->file_path), 404);
 
         return Storage::disk('local')->response($document->file_path, $document->original_name, [
@@ -49,7 +49,7 @@ class EmployeeDocumentController extends Controller
     {
         $this->authorize('view', $employee);
         abort_unless((int) $document->employee_id === (int) $employee->id, 404);
-        abort_unless(request()->user()->hasPermission('employee_documents.view'), 403);
+        abort_unless(request()->user()->hasPermission('employees.view'), 403);
         abort_unless(Storage::disk('local')->exists($document->file_path), 404);
 
         return Storage::disk('local')->download($document->file_path, $document->original_name);
@@ -57,7 +57,7 @@ class EmployeeDocumentController extends Controller
 
     public function destroy(Employee $employee, EmployeeDocument $document): RedirectResponse
     {
-        abort_unless(request()->user()->hasPermission('employee_documents.delete'), 403);
+        abort_unless(request()->user()->hasPermission('employees.edit'), 403);
         $this->authorize('view', $employee);
         abort_unless((int) $document->employee_id === (int) $employee->id, 404);
         Storage::disk('local')->delete($document->file_path);

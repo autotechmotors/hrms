@@ -56,7 +56,7 @@ class OrgChartTest extends TestCase
         $this->assertStringNotContainsString('<aside', $html);
     }
 
-    public function test_user_without_employees_view_cannot_open_org_chart(): void
+    public function test_user_without_org_chart_view_cannot_open_org_chart(): void
     {
         $user = \App\Models\User::factory()->create(['is_active' => true]);
 

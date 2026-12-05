@@ -7,10 +7,10 @@
             <p id="elMeta">{{ $employees->total() }} people in your scope</p>
         </div>
         <div class="ac">
-            @permission('employees.import')
+            @permission('employees.create')
                 <a class="btn" href="{{ route('employees.import') }}"><x-i name="dl" :size="14" />Import</a>
             @endpermission
-            @permission('employees.export')
+            @permission('employees.view')
                 <a class="btn" href="{{ route('employees.export') }}"><x-i name="dl" :size="14" />Export</a>
             @endpermission
             @permission('employees.create')

@@ -21,7 +21,7 @@ class ShiftController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorizeAny('shifts.view');
+        $this->authorizeAny('attendance.view');
         $start = Carbon::parse($request->input('week', now()->startOfWeek()->toDateString()))->startOfWeek()->startOfDay();
         $dates = collect(range(0, 6))->map(fn (int $offset) => $start->copy()->addDays($offset));
         $end = $dates->last();
@@ -61,14 +61,14 @@ class ShiftController extends Controller
                 'q' => trim((string) $request->input('q', '')),
                 'department_id' => $request->input('department_id'),
             ],
-            'canEdit' => $request->user()->hasPermission('shifts.manage'),
+            'canEdit' => $request->user()->hasPermission('attendance.edit'),
             'isThisWeek' => $start->toDateString() === now()->startOfWeek()->toDateString(),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
-        $this->authorizeAny('shifts.manage');
+        $this->authorizeAny('attendance.edit');
         $companyId = $this->companyId();
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
@@ -95,7 +95,7 @@ class ShiftController extends Controller
 
     public function destroy(Request $request, Shift $shift): RedirectResponse
     {
-        $this->authorizeAny('shifts.manage');
+        $this->authorizeAny('attendance.edit');
         abort_unless((int) $shift->company_id === $this->companyId(), 404);
         $shift->delete();
 
@@ -104,7 +104,7 @@ class ShiftController extends Controller
 
     public function roster(Request $request): RedirectResponse|JsonResponse
     {
-        $this->authorizeAny('shifts.manage');
+        $this->authorizeAny('attendance.edit');
         $data = $request->validate([
             'employee_id' => ['required', 'integer'],
             'work_date' => ['required', 'date'],
@@ -140,7 +140,7 @@ class ShiftController extends Controller
 
     public function rosterBulk(Request $request): RedirectResponse|JsonResponse
     {
-        $this->authorizeAny('shifts.manage');
+        $this->authorizeAny('attendance.edit');
         $data = $request->validate([
             'week' => ['required', 'date'],
             'employee_id' => ['nullable', 'integer'],

@@ -23,7 +23,7 @@ class DeviceController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorizeDevices();
+        $this->authorizeDevicesView();
 
         $devices = Device::query()->visibleTo($request->user())->where('company_id', $this->companyId())->withCount('users')->orderBy('name')->get();
 
@@ -111,7 +111,7 @@ class DeviceController extends Controller
 
     public function show(Request $request, Device $device): View
     {
-        $this->authorizeDevices();
+        $this->authorizeDevicesView();
         abort_unless((int) $device->company_id === $this->companyId(), 404);
 
         return view('operations.devices.show', [

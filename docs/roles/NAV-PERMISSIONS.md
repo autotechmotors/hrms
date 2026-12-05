@@ -10,23 +10,29 @@ A screen shows only when both are true:
 | Group | Modules | Note |
 |---|---|---|
 | Overview | Dashboard | `dashboard.view` |
-| People | Employees, Org Chart, Attendance, Leave, Gate Pass, Holidays | `docs/employees/PROFILE.md`, `docs/employees/ORG-CHART.md`, `docs/attendance/REGISTER.md`, `docs/attendance/GATE-PASS.md`, `docs/leave/REQUESTS.md`, `docs/holidays/CALENDAR.md`. Shifts stay out of the menu. Org Chart uses `employees.view`. |
+| People | Employees, Org Chart, Attendance, Leave, Gate Pass, Holidays | `docs/employees/PROFILE.md`, `docs/employees/ORG-CHART.md`, `docs/attendance/REGISTER.md`, `docs/attendance/GATE-PASS.md`, `docs/leave/REQUESTS.md`, `docs/holidays/CALENDAR.md`. Shifts stay out of the menu. Org Chart uses `org_chart.view`. |
 | Payroll | Hours & pay, Salary sheets, Advances | `docs/salary/HOURS-AND-PAY.md`, `docs/salary/SHEETS.md`, `docs/advances/DEDUCTIONS.md`. The Payroll run screen and Salary Structures screen are gone. |
 | Operations | Devices, Reports, Bank | `docs/devices/TERMINALS.md`, `docs/reports/ANALYTICS.md`, `docs/bank/TRANSFERS.md` |
 | Administration | Settings, Roles, Departments, Categories, Statuses, Work calendars, Custom fields, Audit logs | Settings: `docs/employees/AUTO-BLOCK.md`. The rest: `docs/organization/`. Logins are on the employee, not a Users screen. `docs/users/ACCOUNTS.md`. Financial years and Branding screens are removed. |
 
-`app/Support/Navigation.php` shows each item only when that person has one of its permissions. A group is hidden when every item in it is hidden. The slugs below are already in `app/Support/PermissionCatalog.php`. Do not add them again.
+`app/Support/Navigation.php` shows each item only when that person has one of its permissions. A group is hidden when every item in it is hidden. Roles → Create/Edit lists only the modules below from `app/Support/PermissionCatalog.php`. Extra slugs (Users, Employee Documents, Employee Exits, Export/Import, Payroll run, Shifts) are removed. Create/Edit/Delete icons stay hidden when that action is not ticked.
 
+- `dashboard.view`
+- `employees.view`, `employees.create`, `employees.edit`, `employees.delete`
+- `org_chart.view`
 - `attendance.view`, `attendance.edit`
-- `shifts.view`, `shifts.manage`
 - `leave.view`, `leave.decide`
 - `gate_passes.view`, `gate_passes.create`, `gate_passes.decide`, `gate_passes.manage`
 - `holidays.view`, `holidays.manage`
 - `salary.view`, `salary.manage`, `salary.decide`
 - `advances.view`, `advances.manage`, `advances.decide`
-- `payroll.view`, `payroll.process`, `payroll.approve`, `payroll.lock`, `payroll.reopen`
+- `devices.view`, `devices.manage`
 - `reports.view`
 - `bank.view`, `bank_accounts.view`, `bank_accounts.manage`, `payments.release`
+- `settings.manage`
+- `roles.view`, `roles.create`, `roles.edit`, `roles.delete`
+- `departments.*`, `employee_types.*` (Categories), `employment_statuses.*` (Statuses), `work_calendars.*`, `custom_fields.*`
+- `audit_logs.view`
 
 ## Role result
 

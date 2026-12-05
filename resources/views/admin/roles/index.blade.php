@@ -80,9 +80,21 @@
                     </div>
                     <footer class="rl-foot">
                         <span>{{ $role->permissions_count }} permissions</span>
-                        @if($canEdit)
-                            <a class="btn sm" href="{{ route('roles.edit', $role) }}">{{ __('Edit') }}</a>
-                        @endif
+                        <div class="rl-foot-actions el-ops">
+                            @if($canEdit)
+                                <a class="ib" href="{{ route('roles.edit', $role) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
+                            @endif
+                            @php
+                                $peopleOnRole = max((int) $role->employees_count, (int) ($role->users_count ?? 0));
+                                $deleteMsg = $peopleOnRole > 0
+                                    ? __('Delete :name? :count people will move to the Employee role.', ['name' => $role->name, 'count' => $peopleOnRole])
+                                    : __('Delete :name?', ['name' => $role->name]);
+                            @endphp
+                            <form method="post" action="{{ route('roles.destroy', $role) }}" data-confirm="{{ $deleteMsg }}">
+                                @csrf @method('delete')
+                                <button class="ib er" type="submit" title="{{ __('Delete') }}" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
+                            </form>
+                        </div>
                     </footer>
                 </article>
             @endforeach

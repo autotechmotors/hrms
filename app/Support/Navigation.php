@@ -26,7 +26,7 @@ class Navigation
                     'employees.import.*',
                     'employees.shifts.*',
                 ], 'users', ['employees.view'], 'employees'),
-                self::link('Org Chart', 'employees.org-chart', ['employees.org-chart'], 'building', ['employees.view'], 'org chart'),
+                self::link('Org Chart', 'employees.org-chart', ['employees.org-chart'], 'building', ['org_chart.view'], 'org chart'),
                 self::link('Attendance', 'attendance.index', ['attendance.*'], 'clock', ['attendance.view'], 'attendance'),
                 self::link('Leave Management', 'leave.index', ['leave.*'], 'minus', ['leave.view'], 'leave management'),
                 self::link('Gate Pass', 'gate-passes.index', ['gate-passes.*'], 'clock', ['gate_passes.view'], 'gate pass'),
@@ -34,11 +34,11 @@ class Navigation
             ],
             'Payroll' => [
                 self::link('Hours & pay', 'hours-pay.index', ['hours-pay.*'], 'clock', ['salary.view'], 'hours & pay'),
-                self::link('Salary sheets', 'salary-sheets.index', ['salary-sheets.*'], 'wallet', ['salary.view', 'salary.decide', 'payroll.process'], 'salary sheets'),
-                self::link('Advances & Deductions', 'advances.index', ['advances.*'], 'minus', ['advances.view', 'advances.manage', 'advances.decide', 'payroll.process'], 'advances & deductions'),
+                self::link('Salary sheets', 'salary-sheets.index', ['salary-sheets.*'], 'wallet', ['salary.view', 'salary.decide', 'salary.manage'], 'salary sheets'),
+                self::link('Advances & Deductions', 'advances.index', ['advances.*'], 'minus', ['advances.view', 'advances.manage', 'advances.decide'], 'advances & deductions'),
             ],
             'Operations' => [
-                self::link('Devices', 'devices.index', ['devices.*'], 'cpu', ['devices.manage'], 'devices'),
+                self::link('Devices', 'devices.index', ['devices.*'], 'cpu', ['devices.view', 'devices.manage'], 'devices'),
                 self::link('Reports & Analytics', 'reports.index', ['reports.*'], 'chart', ['reports.view'], 'reports & analytics'),
                 self::link('Bank Transfers', 'bank.index', ['bank.*'], 'bank', ['bank.view', 'bank_accounts.view', 'bank_accounts.manage', 'payments.release'], 'bank transfers'),
             ],

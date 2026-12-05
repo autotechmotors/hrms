@@ -277,14 +277,14 @@
             </div>
 
             <aside class="ed-side">
-                @permission('employee_documents.view')
+                @permission('employees.view')
                 <section class="card ef-sec" id="documents">
                     <header>
                         <div>
                             <h3>{{ __('Documents') }}</h3>
                             <p>Files linked to this person</p>
                         </div>
-                        @permission('employee_documents.create')
+                        @permission('employees.edit')
                             <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#docUploadModal"><x-i name="plus" :size="14" />Add</button>
                         @endpermission
                     </header>
@@ -322,7 +322,7 @@
                                                 <x-i name="eye" :size="14" />
                                             </button>
                                             <a class="ib" href="{{ route('employees.documents.download', [$employee, $document]) }}" title="Download" aria-label="Download"><x-i name="dl" :size="14" /></a>
-                                            @permission('employee_documents.delete')
+                                            @permission('employees.edit')
                                                 <form method="post" action="{{ route('employees.documents.destroy', [$employee, $document]) }}" data-confirm="{{ __('Delete this document?') }}">
                                                     @csrf @method('delete')
                                                     <button class="ib er" type="submit" title="Delete" aria-label="Delete"><x-i name="trash" :size="14" /></button>
@@ -379,7 +379,7 @@
                 </section>
                 @endpermission
 
-                @permission('employee_exits.create')
+                @permission('employees.edit')
                 <section class="card ef-sec">
                     <header>
                         <div>
@@ -414,7 +414,7 @@
         </div>
     </div>
 
-    @permission('employee_documents.create')
+    @permission('employees.edit')
     <div class="modal fade" id="docUploadModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
             <form class="modal-content" method="post" action="{{ route('employees.documents.store', $employee) }}" enctype="multipart/form-data">
@@ -436,7 +436,7 @@
     </div>
     @endpermission
 
-    @permission('employee_documents.view')
+    @permission('employees.view')
     <div class="modal fade" id="docViewModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered">
             <div class="modal-content">
@@ -489,7 +489,7 @@
     </div>
     @endif
 
-    @permission('employee_exits.create')
+    @permission('employees.edit')
     <div class="modal fade" id="exitModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
             <form class="modal-content" method="post" action="{{ route('employees.exit.store', $employee) }}">

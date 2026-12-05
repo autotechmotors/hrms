@@ -36,7 +36,7 @@ class SalarySheetController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'payroll.process');
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $user = $request->user();
         $departments = Department::query()->visibleTo($user)->where('is_active', true)->orderBy('name')->get(['id', 'name', 'code']);
         $selected = (int) $request->input('department_id', 0);
@@ -49,7 +49,7 @@ class SalarySheetController extends Controller
 
         $sheets = $this->history($request);
         $canDecide = $user->hasPermission('salary.decide');
-        $canDelete = $user->hasPermission('salary.manage') || $user->hasPermission('payroll.process');
+        $canDelete = $user->hasPermission('salary.manage') || $user->hasPermission('salary.manage');
         if ($request->ajax() || $request->boolean('partial')) {
             return view('operations.salary-sheets._history', [
                 'sheets' => $sheets,
@@ -77,7 +77,7 @@ class SalarySheetController extends Controller
 
     public function people(Request $request): View
     {
-        $this->authorizeAny('salary.view', 'salary.manage', 'payroll.process');
+        $this->authorizeAny('salary.view', 'salary.manage', 'salary.manage');
         $departmentId = (int) $request->input('department_id');
         abort_unless($departmentId > 0 && Department::query()->visibleTo($request->user())->whereKey($departmentId)->exists(), 404);
 
@@ -88,7 +88,7 @@ class SalarySheetController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $this->authorizeAny('salary.manage', 'payroll.process');
+        $this->authorizeAny('salary.manage', 'salary.manage');
         $data = $request->validate([
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
@@ -229,7 +229,7 @@ class SalarySheetController extends Controller
 
     public function destroy(Request $request, SalarySheet $salarySheet): JsonResponse|RedirectResponse
     {
-        $this->authorizeAny('salary.manage', 'payroll.process');
+        $this->authorizeAny('salary.manage', 'salary.manage');
         $this->guard($request, $salarySheet);
 
         $title = $salarySheet->title;
@@ -246,7 +246,7 @@ class SalarySheetController extends Controller
 
     public function show(Request $request, SalarySheet $salarySheet): View
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'payroll.process');
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $this->guard($request, $salarySheet);
 
         // Pending sheets re-count day-by-day from live joining/salary/attendance so BJ/NS stay correct.
@@ -262,15 +262,15 @@ class SalarySheetController extends Controller
             'sheet' => $salarySheet,
             'canDecide' => $user->hasPermission('salary.decide'),
             'canAdjustNet' => $user->hasPermission('salary.manage')
-                || $user->hasPermission('payroll.process'),
+                || $user->hasPermission('salary.manage'),
             'canDelete' => $user->hasPermission('salary.manage')
-                || $user->hasPermission('payroll.process'),
+                || $user->hasPermission('salary.manage'),
         ]);
     }
 
     public function excel(Request $request, SalarySheet $salarySheet)
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'payroll.process');
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $this->guard($request, $salarySheet);
 
         return $this->exporter->excel($salarySheet);
@@ -278,7 +278,7 @@ class SalarySheetController extends Controller
 
     public function pdf(Request $request, SalarySheet $salarySheet)
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'payroll.process');
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $this->guard($request, $salarySheet);
 
         return $this->exporter->pdf($salarySheet);
@@ -286,7 +286,7 @@ class SalarySheetController extends Controller
 
     public function lineExcel(Request $request, SalarySheet $salarySheet, SalarySheetLine $line)
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'payroll.process');
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $this->guard($request, $salarySheet);
         abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
 
@@ -295,7 +295,7 @@ class SalarySheetController extends Controller
 
     public function linePdf(Request $request, SalarySheet $salarySheet, SalarySheetLine $line)
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'payroll.process');
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $this->guard($request, $salarySheet);
         abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
 
@@ -304,7 +304,7 @@ class SalarySheetController extends Controller
 
     public function adjustNet(Request $request, SalarySheet $salarySheet, SalarySheetLine $line): JsonResponse
     {
-        $this->authorizeAny('salary.manage', 'payroll.process');
+        $this->authorizeAny('salary.manage', 'salary.manage');
         $this->guard($request, $salarySheet);
         abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
         if (! $salarySheet->isPending()) {
@@ -468,7 +468,7 @@ class SalarySheetController extends Controller
      */
     private function attendancePayload(Request $request): array|RedirectResponse
     {
-        $this->authorizeAny('salary.view', 'salary.manage', 'payroll.process', 'attendance.view');
+        $this->authorizeAny('salary.view', 'salary.manage', 'salary.manage', 'attendance.view');
         $data = $request->validate([
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],

@@ -20,7 +20,7 @@ class AdvanceController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorizeAny('advances.view', 'advances.decide', 'payroll.process');
+        $this->authorizeAny('advances.view', 'advances.decide', 'salary.manage');
         $partial = $request->ajax() || $request->boolean('partial');
         $employeeIds = $this->activeEmployees()->pluck('id');
 
@@ -45,7 +45,7 @@ class AdvanceController extends Controller
         return view($partial ? 'operations.advances._list' : 'operations.advances.index', [
             'advances' => $query->latest()->paginate(\App\Support\PageSize::resolve($request, 20))->withQueryString(),
             'employees' => $partial ? collect() : $this->activeEmployees()->get(),
-            'canEdit' => $user->hasPermission('advances.manage') || $user->hasPermission('payroll.process'),
+            'canEdit' => $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage'),
             'canDecide' => $user->hasPermission('advances.decide'),
             'stats' => $stats,
             'filters' => [
@@ -57,7 +57,7 @@ class AdvanceController extends Controller
 
     public function store(Request $request): RedirectResponse|JsonResponse
     {
-        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('payroll.process'), 403);
+        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage'), 403);
         $data = $request->validate([
             'employee_id' => ['required', 'integer'],
             'title' => ['required', 'string', 'max:120'],
@@ -87,7 +87,7 @@ class AdvanceController extends Controller
 
     public function update(Request $request, Advance $advance): RedirectResponse|JsonResponse
     {
-        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('payroll.process'), 403);
+        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage'), 403);
         $this->guard($advance);
         if (! $advance->isPending()) {
             $message = 'Only a pending advance can be edited.';
@@ -120,7 +120,7 @@ class AdvanceController extends Controller
 
     public function destroy(Request $request, Advance $advance): RedirectResponse|JsonResponse
     {
-        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('payroll.process'), 403);
+        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage'), 403);
         $this->guard($advance);
         if (! in_array($advance->status, ['pending', 'rejected', 'closed'], true)) {
             $message = 'Only a pending, rejected, or closed advance can be deleted.';
@@ -143,7 +143,7 @@ class AdvanceController extends Controller
 
     public function close(Request $request, Advance $advance): RedirectResponse|JsonResponse
     {
-        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('payroll.process'), 403);
+        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage'), 403);
         $this->guard($advance);
         if ($advance->status !== 'active') {
             $message = 'Only an approved advance can be closed.';

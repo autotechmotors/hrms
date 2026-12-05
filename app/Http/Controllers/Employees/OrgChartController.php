@@ -17,7 +17,7 @@ class OrgChartController extends Controller
 
     public function index(Request $request): View|Response
     {
-        $this->authorize('viewAny', Employee::class);
+        abort_unless($request->user()->hasPermission('org_chart.view'), 403);
         $user = $request->user();
         $companyId = app(Workspace::class)->company($user)?->id;
         $departmentId = $request->filled('department_id') ? (int) $request->input('department_id') : null;

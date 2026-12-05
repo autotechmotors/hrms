@@ -33,6 +33,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `auth` | `SIGN-IN.md` | Login, logout, authenticator |
 | `auth` | `PASSWORD-RESET.md` | Forgot password email and new password |
 | `roles` | `NAV-PERMISSIONS.md` | Which role sees which module |
+| `roles` | `PERMISSION-MODULES.md` | Role form modules: view / create / edit / delete |
 | `employees` | `PROFILE.md` | Employee profile fields and the attendance card |
 | `employees` | `PARENT-ROLE.md` | Role on the employee form, and who appears as Parent |
 | `employees` | `ORG-CHART.md` | Reporting tree under People, with photo, role, and department |

@@ -6,16 +6,27 @@ use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
 use App\Models\AttendancePunchSkip;
 use App\Models\AttendanceRule;
+use App\Models\DepartmentWorkHour;
 use App\Models\Device;
 use App\Models\DeviceTerminalUser;
 use App\Models\DeviceUser;
 use App\Models\Employee;
+use App\Models\EmployeeHoliday;
+use App\Models\EmployeeShiftSpan;
+use App\Models\EmployeeWorkHour;
+use App\Models\GatePass;
+use App\Models\Holiday;
+use App\Models\LeaveRequest;
+use App\Models\ShiftRoster;
+use App\Models\WorkCalendar;
 use App\Services\Operations\AttendanceCalculator;
 use App\Services\Operations\GatePassAccess;
 use App\Services\Operations\WorkHourResolver;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class DeviceSync
 {
@@ -52,7 +63,25 @@ class DeviceSync
             // A cache miss must not block a punch import.
         }
 
+        $since = now()->subDays(2)->startOfDay();
+        $stamp = $this->recentWorkStamp($since);
+        if ($stamp !== '' && Cache::get('devices.reapply-stamp') === $stamp) {
+            return 0;
+        }
+
+        try {
+            Cache::put('devices.pull-punches', 1, now()->addSeconds(45));
+        } catch (\Throwable) {
+            // The lock is only a guard. The repair still runs.
+        }
+
         $this->reapplyRecent();
+
+        try {
+            Cache::put('devices.reapply-stamp', $this->recentWorkStamp($since), now()->addHours(12));
+        } catch (\Throwable) {
+            // The next page load repeats the repair if the stamp cannot be stored.
+        }
 
         return 0;
     }
@@ -295,12 +324,12 @@ class DeviceSync
 
     private function reapplyRecent(): void
     {
-        $groups = AttendancePunch::query()
-            ->select(['id', 'employee_id', 'punched_at', 'direction'])
+        $punches = AttendancePunch::query()
+            ->select(['id', 'employee_id', 'punched_at', 'updated_at', 'direction'])
             ->where('punched_at', '>=', now()->subDays(2)->startOfDay())
             ->orderBy('punched_at')
-            ->get()
-            ->groupBy(fn (AttendancePunch $punch) => $punch->employee_id.'|'.$punch->punched_at->timezone('Asia/Kolkata')->toDateString());
+            ->get();
+        $groups = $punches->groupBy(fn (AttendancePunch $punch) => $punch->employee_id.'|'.$punch->punched_at->timezone('Asia/Kolkata')->toDateString());
 
         $keys = [];
         foreach ($groups as $key => $unused) {
@@ -314,14 +343,192 @@ class DeviceSync
         usort($ordered, function (string $left, string $right): int {
             return strcmp(substr($left, strpos($left, '|') + 1), substr($right, strpos($right, '|') + 1));
         });
+        if ($ordered === []) {
+            return;
+        }
 
+        $employeeIds = collect($ordered)
+            ->map(fn (string $key) => (int) explode('|', $key, 2)[0])
+            ->unique()
+            ->values();
+        $employees = Employee::query()->whereIn('id', $employeeIds)->get()->keyBy('id');
+        $dates = collect($ordered)->map(fn (string $key) => explode('|', $key, 2)[1])->unique()->sort()->values();
+        $days = AttendanceDay::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->where('work_date', '>=', $dates->first())
+            ->where('work_date', '<', Carbon::parse((string) $dates->last(), 'Asia/Kolkata')->addDay()->toDateString())
+            ->get()
+            ->keyBy(fn (AttendanceDay $day) => $day->employee_id.'|'.$day->work_date->toDateString());
+        $fresh = $this->freshness($employees, $punches, (string) $dates->first(), (string) $dates->last());
+
+        $applied = [];
         foreach ($ordered as $key) {
             [$employeeId, $date] = explode('|', (string) $key, 2);
-            $employee = Employee::query()->find($employeeId);
-            if ($employee) {
-                $this->applyDay($employee, Carbon::parse($date, 'Asia/Kolkata'));
+            $employee = $employees->get((int) $employeeId);
+            if (! $employee) {
+                continue;
+            }
+            $previous = Carbon::parse($date, 'Asia/Kolkata')->subDay()->toDateString();
+            $forced = isset($applied[$employeeId.'|'.$previous]);
+            if (! $forced && $this->dayIsCurrent($employee, $date, $days->get($key), $fresh)) {
+                continue;
+            }
+            $this->applyDay($employee, Carbon::parse($date, 'Asia/Kolkata'));
+            $applied[$key] = true;
+        }
+    }
+
+    private function recentWorkStamp(CarbonInterface $since): string
+    {
+        $from = $since->toDateString();
+        $punch = AttendancePunch::query()
+            ->where('punched_at', '>=', $since)
+            ->selectRaw('COUNT(*) as c, MAX(id) as i, MAX(updated_at) as m')
+            ->first();
+        $calendarDays = DB::table('work_calendar_days')->selectRaw('COUNT(*) as c, COALESCE(SUM(is_working), 0) as s')->first();
+
+        return md5(implode('|', [
+            $punch->c ?? 0,
+            $punch->i ?? 0,
+            $punch->m ?? '',
+            GatePass::query()->where('date', '>=', $from)->max('updated_at'),
+            LeaveRequest::query()->where('ends_on', '>=', $from)->max('updated_at'),
+            Holiday::query()->where('holiday_date', '>=', $from)->max('updated_at'),
+            EmployeeHoliday::query()->where('holiday_date', '>=', $from)->max('updated_at'),
+            ShiftRoster::query()->where('work_date', '>=', $from)->max('updated_at'),
+            AttendanceRule::query()->max('updated_at'),
+            EmployeeWorkHour::query()->max('updated_at'),
+            DepartmentWorkHour::query()->max('updated_at'),
+            EmployeeShiftSpan::query()->max('updated_at'),
+            WorkCalendar::query()->max('updated_at'),
+            $calendarDays->c ?? 0,
+            $calendarDays->s ?? 0,
+        ]));
+    }
+
+    /**
+     * @param  Collection<int, Employee>  $employees
+     * @param  Collection<int, AttendancePunch>  $punches
+     * @return array<string, mixed>
+     */
+    private function freshness(Collection $employees, Collection $punches, string $min, string $max): array
+    {
+        $ids = $employees->keys()->map(fn ($id) => (int) $id)->all();
+        $companyIds = $employees->pluck('company_id')->filter()->unique()->values()->all();
+        $departmentIds = $employees->pluck('department_id')->filter()->unique()->values()->all();
+        $end = Carbon::parse($max, 'Asia/Kolkata')->addDay()->toDateString();
+        $afterEnd = Carbon::parse($end, 'Asia/Kolkata')->addDay()->toDateString();
+
+        $punchAt = [];
+        foreach ($punches as $punch) {
+            $key = $punch->employee_id.'|'.$punch->punched_at->timezone('Asia/Kolkata')->toDateString();
+            $at = $punch->updated_at;
+            if (! isset($punchAt[$key]) || ($at && $at->greaterThan($punchAt[$key]))) {
+                $punchAt[$key] = $at;
             }
         }
+
+        $byKey = function (Collection $rows, string $employeeColumn, string $dateColumn): array {
+            $map = [];
+            foreach ($rows as $row) {
+                $when = $row->{$dateColumn};
+                $date = $when instanceof CarbonInterface ? $when->toDateString() : (string) $when;
+                $key = $row->{$employeeColumn}.'|'.$date;
+                $at = $row->updated_at;
+                if (! isset($map[$key]) || ($at && $at->greaterThan($map[$key]))) {
+                    $map[$key] = $at;
+                }
+            }
+
+            return $map;
+        };
+
+        return [
+            'punch' => $punchAt,
+            'pass' => $byKey(
+                GatePass::query()->whereIn('employee_id', $ids)->where('date', '>=', $min)->where('date', '<', $afterEnd)->get(['employee_id', 'date', 'updated_at']),
+                'employee_id',
+                'date',
+            ),
+            'holiday' => $byKey(
+                Holiday::query()->whereIn('company_id', $companyIds ?: [0])->where('holiday_date', '>=', $min)->where('holiday_date', '<', $end)->get(['company_id', 'holiday_date', 'updated_at']),
+                'company_id',
+                'holiday_date',
+            ),
+            'ownHoliday' => $byKey(
+                EmployeeHoliday::query()->whereIn('employee_id', $ids)->where('holiday_date', '>=', $min)->where('holiday_date', '<', $end)->get(['employee_id', 'holiday_date', 'updated_at']),
+                'employee_id',
+                'holiday_date',
+            ),
+            'roster' => $byKey(
+                ShiftRoster::query()->whereIn('employee_id', $ids)->where('work_date', '>=', $min)->where('work_date', '<', $end)->get(['employee_id', 'work_date', 'updated_at']),
+                'employee_id',
+                'work_date',
+            ),
+            'leave' => LeaveRequest::query()
+                ->whereIn('employee_id', $ids)
+                ->where('ends_on', '>=', $min)
+                ->where('starts_on', '<=', $end)
+                ->get(['employee_id', 'starts_on', 'ends_on', 'updated_at'])
+                ->groupBy('employee_id'),
+            'rule' => AttendanceRule::query()->whereIn('company_id', $companyIds ?: [0])->pluck('updated_at', 'company_id'),
+            'hours' => EmployeeWorkHour::query()->whereIn('employee_id', $ids)->pluck('updated_at', 'employee_id'),
+            'departmentHours' => DepartmentWorkHour::query()->whereIn('department_id', $departmentIds ?: [0])->pluck('updated_at', 'department_id'),
+            'span' => EmployeeShiftSpan::query()->whereIn('employee_id', $ids)->selectRaw('employee_id, MAX(updated_at) as updated_at')->groupBy('employee_id')->pluck('updated_at', 'employee_id'),
+            'calendar' => WorkCalendar::query()->whereIn('company_id', $companyIds ?: [0])->selectRaw('company_id, MAX(updated_at) as updated_at')->groupBy('company_id')->pluck('updated_at', 'company_id'),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $fresh
+     */
+    private function dayIsCurrent(Employee $employee, string $date, ?AttendanceDay $day, array $fresh): bool
+    {
+        if (! $day?->updated_at) {
+            return false;
+        }
+
+        $at = $day->updated_at;
+        $next = Carbon::parse($date, 'Asia/Kolkata')->addDay()->toDateString();
+        $checks = [
+            $fresh['punch'][$employee->id.'|'.$date] ?? null,
+            $fresh['punch'][$employee->id.'|'.$next] ?? null,
+            $fresh['pass'][$employee->id.'|'.$date] ?? null,
+            $fresh['pass'][$employee->id.'|'.$next] ?? null,
+            $fresh['holiday'][$employee->company_id.'|'.$date] ?? null,
+            $fresh['ownHoliday'][$employee->id.'|'.$date] ?? null,
+            $fresh['roster'][$employee->id.'|'.$date] ?? null,
+            $fresh['rule'][$employee->company_id] ?? null,
+            $fresh['hours'][$employee->id] ?? null,
+            $fresh['departmentHours'][$employee->department_id] ?? null,
+            $fresh['span'][$employee->id] ?? null,
+            $fresh['calendar'][$employee->company_id] ?? null,
+        ];
+        foreach ($checks as $candidate) {
+            if ($this->newerThan($at, $candidate)) {
+                return false;
+            }
+        }
+
+        foreach ($fresh['leave']->get($employee->id, collect()) as $leave) {
+            $start = $leave->starts_on instanceof CarbonInterface ? $leave->starts_on->toDateString() : (string) $leave->starts_on;
+            $end = $leave->ends_on instanceof CarbonInterface ? $leave->ends_on->toDateString() : (string) $leave->ends_on;
+            if ($date >= $start && $date <= $end && $this->newerThan($at, $leave->updated_at)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function newerThan(CarbonInterface $dayAt, mixed $candidate): bool
+    {
+        if ($candidate === null || $candidate === '') {
+            return false;
+        }
+        $at = $candidate instanceof CarbonInterface ? $candidate : Carbon::parse($candidate);
+
+        return $at->greaterThan($dayAt);
     }
 
     public function rebuild(Employee $employee, Carbon $date): void

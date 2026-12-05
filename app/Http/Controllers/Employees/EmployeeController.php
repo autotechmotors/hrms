@@ -492,21 +492,21 @@ class EmployeeController extends Controller
 
     public function export(Request $request): StreamedResponse
     {
-        abort_unless($request->user()->hasPermission('employees.export'), 403);
+        abort_unless($request->user()->hasPermission('employees.view'), 403);
 
         return $this->exporter->download(Employee::query()->visibleTo($request->user()));
     }
 
     public function importForm(): View
     {
-        abort_unless(request()->user()->hasPermission('employees.import'), 403);
+        abort_unless(request()->user()->hasPermission('employees.create'), 403);
 
         return view('employees.import', ['companies' => $this->visibleCompanies()]);
     }
 
     public function import(Request $request): RedirectResponse
     {
-        abort_unless($request->user()->hasPermission('employees.import'), 403);
+        abort_unless($request->user()->hasPermission('employees.create'), 403);
         $data = $request->validate([
             'company_id' => ['required', 'integer', 'exists:companies,id'],
             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:5120'],
@@ -523,7 +523,7 @@ class EmployeeController extends Controller
 
     public function template()
     {
-        abort_unless(request()->user()->hasPermission('employees.import'), 403);
+        abort_unless(request()->user()->hasPermission('employees.create'), 403);
 
         return response()->download($this->importer->template(), 'employee-import-template.xlsx');
     }

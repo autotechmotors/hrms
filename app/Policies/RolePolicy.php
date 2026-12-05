@@ -29,6 +29,6 @@ class RolePolicy
 
     public function delete(User $user, Role $role): bool
     {
-        return $user->hasPermission('roles.delete') && ! $role->is_system;
+        return $user->hasPermission('roles.delete');
     }
 }

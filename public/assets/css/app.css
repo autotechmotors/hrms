@@ -1622,11 +1622,16 @@ html[data-theme="dark"] .pg .hp .form-control,html[data-theme="dark"] .pg .hp .f
 .rl-switch.is-locked{opacity:.7;cursor:default}
 .rl-help{margin:0;padding-left:18px;display:grid;gap:10px;color:var(--mu);font-size:13px;line-height:1.45}
 .rl-help b{color:var(--tx)}
-.rl-perms{display:grid;gap:18px}
-.rl-perms article h4{margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mu)}
-.rl-perms article > div{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
+.rl-perms{display:grid;gap:14px}
+.rl-module{padding:12px;border:1px solid var(--bd);border-radius:14px;background:rgba(255,255,255,.55)}
+.rl-module-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.rl-module-head h4{margin:0;font-size:13px;font-weight:700;letter-spacing:-.1px;color:var(--tx)}
+.rl-all{display:inline-flex;align-items:center;gap:6px;margin:0;color:var(--mu);font-size:12px;font-weight:650}
+.rl-all input{margin:0}
+.rl-module-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
 .rl-perm{display:flex;align-items:center;gap:8px;margin:0;padding:8px 10px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);font-weight:550}
 .rl-perm input{margin:0}
+html[data-theme="dark"] .rl-module{background:rgba(28,20,24,.72);border-color:rgba(255,255,255,.08)}
 .rl-list table b{display:block}
 .rl-pill{display:inline-flex;align-items:center;min-width:52px;justify-content:center;padding:3px 8px;border-radius:99px;background:#ececf3;color:var(--mu);font-size:11px;font-weight:700}
 .rl-pill.is-on,.rl-meta b.on{background:var(--oks);color:var(--ok)}
@@ -1655,6 +1660,9 @@ html[data-theme="dark"] .pg .hp .form-control,html[data-theme="dark"] .pg .hp .f
 .rl-facts dd.is-on{color:var(--ok)}
 .rl-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding:10px 14px;border-top:1px solid var(--bd);background:#fafafc;color:var(--mu);font-size:12px;font-weight:650}
 .rl-foot .btn{min-width:72px;justify-content:center}
+.rl-foot-actions{display:inline-flex;align-items:center;gap:2px}
+.rl-foot-actions .ib{width:32px;height:32px;border-radius:8px}
+.rl-foot-actions form{margin:0}
 .rl-empty{grid-column:1 / -1}
 .rl-pgn{margin-top:16px}
 html[data-theme="dark"] .rl-card{background:rgba(28,22,26,.92);border-color:rgba(255,255,255,.12)}

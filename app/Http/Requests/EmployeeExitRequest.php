@@ -9,9 +9,7 @@ class EmployeeExitRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('employee_exits.create')
-            || $this->user()?->hasPermission('employee_exits.edit')
-            || false;
+        return $this->user()?->hasPermission('employees.edit') ?? false;
     }
 
     public function rules(): array

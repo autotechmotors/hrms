@@ -28,7 +28,7 @@
                     <header>
                         <div>
                             <h3>{{ __('Role') }}</h3>
-                            <p>How this role is named in Users and Employees</p>
+                            <p>How this role is named on Employees</p>
                         </div>
                     </header>
                     <div class="cb">
@@ -89,14 +89,20 @@
                             <p class="form-text mb-0">Permissions added later are included automatically.</p>
                         @else
                             <div class="rl-perms">
-                                @foreach($groups as $group => $permissions)
-                                    <article>
-                                        <h4>{{ ucwords(str_replace('_', ' ', $group)) }}</h4>
-                                        <div>
-                                            @foreach($permissions as $permission)
+                                @foreach($modules as $module)
+                                    <article class="rl-module" data-rl-module>
+                                        <div class="rl-module-head">
+                                            <h4>{{ $module['label'] }}</h4>
+                                            <label class="rl-all">
+                                                <input type="checkbox" data-rl-all>
+                                                <span>All</span>
+                                            </label>
+                                        </div>
+                                        <div class="rl-module-actions">
+                                            @foreach($module['permissions'] as $permission)
                                                 <label class="rl-perm">
-                                                    <input type="checkbox" name="permissions[]" value="{{ $permission->id }}" @checked(in_array($permission->id, $selected))>
-                                                    <span>{{ $permission->name }}</span>
+                                                    <input type="checkbox" name="permissions[]" value="{{ $permission->id }}" data-rl-perm @checked(in_array($permission->id, $selected))>
+                                                    <span>{{ $permission->action_label ?? $permission->name }}</span>
                                                 </label>
                                             @endforeach
                                         </div>
@@ -119,8 +125,9 @@
                         <ul class="rl-help">
                             <li><b>Has parent</b> — employee with this role must pick a reporting manager.</li>
                             <li><b>Has child</b> — this role’s people appear in the Parent list.</li>
-                            <li><b>Status</b> — inactive roles cannot be assigned to new users.</li>
-                            <li>Manager and Director start with both flags on.</li>
+                            <li><b>Status</b> — inactive roles cannot be assigned to new people.</li>
+                            <li><b>View / Create / Edit / Delete</b> — menu and action icons follow these ticks. No edit or delete means those buttons stay hidden.</li>
+                            <li>People and attendance rows stay limited by reporting tree and department scope.</li>
                         </ul>
                     </div>
                 </section>
@@ -156,6 +163,22 @@
         });
         slug.addEventListener('input', function () { slug.dataset.locked = '1'; });
     }
+
+    document.querySelectorAll('[data-rl-module]').forEach(function (module) {
+        var all = module.querySelector('[data-rl-all]');
+        var boxes = Array.prototype.slice.call(module.querySelectorAll('[data-rl-perm]'));
+        if (!all || !boxes.length) return;
+        var syncAll = function () {
+            all.checked = boxes.every(function (box) { return box.checked; });
+            all.indeterminate = !all.checked && boxes.some(function (box) { return box.checked; });
+        };
+        all.addEventListener('change', function () {
+            boxes.forEach(function (box) { box.checked = all.checked; });
+            all.indeterminate = false;
+        });
+        boxes.forEach(function (box) { box.addEventListener('change', syncAll); });
+        syncAll();
+    });
 })();
 </script>
 @endpush

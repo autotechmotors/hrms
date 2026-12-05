@@ -42,13 +42,14 @@ class AttendanceController extends Controller
         $canEdit = $request->user()->hasPermission('attendance.edit');
         $status = trim((string) $request->input('status', ''));
 
-        $filtered = $this->activeEmployees()->with(['department', 'employeeType']);
+        $filtered = $this->activeEmployees()->with(['department']);
         $this->applyEmployeeFilters($filtered, $request);
         $scopedIds = (clone $filtered)->pluck('id');
+        $workDate = $date->toDateString();
 
         $statusRows = AttendanceDay::query()
             ->whereIn('employee_id', $scopedIds)
-            ->whereDate('work_date', $date)
+            ->where('work_date', $workDate)
             ->get(['employee_id', 'status']);
 
         if ($status === 'pending') {
@@ -61,7 +62,7 @@ class AttendanceController extends Controller
         $employees = $filtered->paginate(\App\Support\PageSize::resolve($request, 30))->withQueryString();
         $days = AttendanceDay::query()
             ->whereIn('employee_id', $employees->pluck('id'))
-            ->whereDate('work_date', $date)
+            ->where('work_date', $workDate)
             ->get()
             ->keyBy('employee_id');
         $punches = $this->dayPunches($employees->pluck('id'), $date);
@@ -258,7 +259,7 @@ class AttendanceController extends Controller
         $this->authorizeAny('attendance.view');
         $this->pull();
         $date = Carbon::parse($request->input('date', now()->toDateString()))->startOfDay();
-        $filtered = $this->activeEmployees()->with(['department', 'employeeType']);
+        $filtered = $this->activeEmployees();
         $this->applyEmployeeFilters($filtered, $request);
         $ids = (clone $filtered)->pluck('id');
         $stamp = $this->attendanceStamp($date, $ids);
@@ -273,7 +274,7 @@ class AttendanceController extends Controller
         $employees = $filtered->get();
         $days = AttendanceDay::query()
             ->whereIn('employee_id', $employees->pluck('id'))
-            ->whereDate('work_date', $date)
+            ->where('work_date', $date->toDateString())
             ->get()
             ->keyBy('employee_id');
         $punches = $this->dayPunches($employees->pluck('id'), $date);
@@ -679,7 +680,7 @@ class AttendanceController extends Controller
 
         $day = AttendanceDay::query()
             ->whereIn('employee_id', $employeeIds)
-            ->whereDate('work_date', $date)
+            ->where('work_date', $date->toDateString())
             ->max('updated_at');
         $punch = AttendancePunch::query()
             ->whereIn('employee_id', $employeeIds)
@@ -763,7 +764,7 @@ class AttendanceController extends Controller
 
         $passes = GatePass::query()
             ->whereIn('employee_id', $employeeIds)
-            ->whereDate('date', $date->toDateString())
+            ->where('date', $date->toDateString())
             ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
             ->orderBy('out_at')
             ->get();
