@@ -58,7 +58,24 @@
                 <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $prev]) }}" title="{{ __('Previous day') }}">
                     <x-i name="back" :size="14" />
                 </a>
-                <span class="att-date-label">{{ $date->format('D, d M Y') }}</span>
+                <button
+                    class="att-date-label"
+                    type="button"
+                    id="attDateBtn"
+                    title="{{ __('Pick a date') }}"
+                    aria-haspopup="dialog"
+                    aria-controls="attDatePick"
+                >{{ $date->format('D, d M Y') }}</button>
+                <input
+                    type="text"
+                    id="attDatePick"
+                    class="att-date-input"
+                    value="{{ $date->toDateString() }}"
+                    data-native
+                    tabindex="-1"
+                    aria-hidden="true"
+                    autocomplete="off"
+                >
                 <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $next]) }}" title="{{ __('Next day') }}">→</a>
                 @unless($isToday)
                     <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $today]) }}">{{ __('Today') }}</a>
@@ -164,28 +181,31 @@
                     @if($filters['department_id'])<input type="hidden" name="department_id" value="{{ $filters['department_id'] }}">@endif
                     @if($filters['status'])<input type="hidden" name="status" value="{{ $filters['status'] }}">@endif
                     <div class="modal-header">
-                        <h5 class="modal-title" id="attPunchTitle">Add punch</h5>
+                        <h5 class="modal-title" id="attPunchTitle">{{ __('Add punch') }}</h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body att-modal-body">
                         <p class="att-modal-date">{{ $date->format('l, d M Y') }}</p>
                         <p class="form-text">This save is marked M. Use it when the terminal was off. Delete the day later if the machine record should be used instead.</p>
                         <input type="hidden" name="employee_id" id="attEmployeeHidden" value="">
-                        <label class="form-label">Employee *</label>
-                        <select class="in w-100" id="attEmployee" required>
-                            <option value="">Select employee</option>
-                            @foreach($picker as $employee)
-                                <option value="{{ $employee->id }}">{{ $employee->employee_code }} — {{ $employee->full_name }}</option>
-                            @endforeach
-                        </select>
+                        <label class="form-label">{{ __('Employee') }} *</label>
+                        <div id="attEmployeePick">
+                            <select class="in w-100" id="attEmployee" required>
+                                <option value="">{{ __('Select employee') }}</option>
+                                @foreach($picker as $employee)
+                                    <option value="{{ $employee->id }}">{{ $employee->employee_code }} — {{ $employee->full_name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <input class="in w-100" type="text" id="attEmployeeLock" readonly hidden aria-hidden="true">
                         <div class="att-time-grid">
                             <div>
-                                <label class="form-label">Punch in</label>
-                                <input class="in w-100" type="time" name="punch_in" id="attPunchIn">
+                                <label class="form-label" for="attPunchIn">{{ __('Punch in') }}</label>
+                                <input class="in w-100" type="time" name="punch_in" id="attPunchIn" data-native step="60" autocomplete="off">
                             </div>
                             <div>
-                                <label class="form-label">Punch out</label>
-                                <input class="in w-100" type="time" name="punch_out" id="attPunchOut">
+                                <label class="form-label" for="attPunchOut">{{ __('Punch out') }}</label>
+                                <input class="in w-100" type="time" name="punch_out" id="attPunchOut" data-native step="60" autocomplete="off">
                             </div>
                         </div>
                         <label class="form-label">Remarks</label>
@@ -250,6 +270,34 @@
 @push('scripts')
 <script>
 (function ($) {
+    const dateBtn = document.getElementById('attDateBtn');
+    const datePick = document.getElementById('attDatePick');
+    if (dateBtn && datePick && typeof flatpickr === 'function') {
+        const datePicker = flatpickr(datePick, {
+            dateFormat: 'Y-m-d',
+            defaultDate: datePick.value || undefined,
+            allowInput: false,
+            clickOpens: false,
+            disableMobile: true,
+            monthSelectorType: 'static',
+            positionElement: dateBtn,
+            onChange: function (selectedDates, dateStr) {
+                if (!dateStr || dateStr === @json($date->toDateString())) return;
+                const url = new URL(@json(route('attendance.index')), window.location.origin);
+                const current = new URLSearchParams(window.location.search);
+                ['q', 'department_id', 'status', 'per_page'].forEach(function (key) {
+                    const value = current.get(key);
+                    if (value) url.searchParams.set(key, value);
+                });
+                url.searchParams.set('date', dateStr);
+                window.location.assign(url.toString());
+            },
+        });
+        dateBtn.addEventListener('click', function () {
+            datePicker.open();
+        });
+    }
+
     $(document).on('click', '#attendanceList [data-photo], #gpPop [data-photo], #attView', function (event) {
         const view = document.getElementById('attView');
         if (!view) return;
@@ -517,12 +565,38 @@
     if (punchModal) {
         const employee = document.getElementById('attEmployee');
         const employeeHidden = document.getElementById('attEmployeeHidden');
+        const employeePick = document.getElementById('attEmployeePick');
+        const employeeLock = document.getElementById('attEmployeeLock');
 
         function syncEmployee() {
-            employeeHidden.value = employee.value || '';
+            if (employeePick && !employeePick.hidden) {
+                employeeHidden.value = employee.value || '';
+            }
         }
 
         employee.addEventListener('change', syncEmployee);
+
+        function setPunchTime(input, value) {
+            if (!input) return;
+            if (input._flatpickr) {
+                input._flatpickr.destroy();
+            }
+            const wrap = input.parentElement;
+            if (wrap) {
+                wrap.querySelectorAll('input.flatpickr-alt-input').forEach(function (alt) {
+                    alt.remove();
+                });
+            }
+            input.classList.remove('flatpickr-input', 'form-control', 'input');
+            input.classList.add('in', 'w-100');
+            input.type = 'time';
+            input.removeAttribute('readonly');
+            input.removeAttribute('disabled');
+            input.removeAttribute('hidden');
+            input.style.cssText = '';
+            input.tabIndex = 0;
+            input.value = (value || '').trim();
+        }
 
         punchModal.addEventListener('show.bs.modal', function (event) {
             const btn = event.relatedTarget;
@@ -533,18 +607,37 @@
             const mode = btn && btn.getAttribute('data-mode');
 
             if (mode === 'edit' && btn) {
-                title.textContent = 'Edit punch';
-                employee.value = btn.getAttribute('data-employee-id') || '';
-                punchIn.value = btn.getAttribute('data-punch-in') || '';
-                punchOut.value = btn.getAttribute('data-punch-out') || '';
-                remarks.value = btn.getAttribute('data-remarks') || '';
+                const id = btn.getAttribute('data-employee-id') || '';
+                const name = btn.getAttribute('data-employee-name') || '';
+                title.textContent = @json(__('Edit punch'));
+                employeeHidden.value = id;
+                employee.value = id;
+                employee.required = false;
                 employee.disabled = true;
+                if (employeePick) employeePick.hidden = true;
+                if (employeeLock) {
+                    employeeLock.hidden = false;
+                    employeeLock.setAttribute('aria-hidden', 'false');
+                    employeeLock.value = name;
+                }
+                setPunchTime(punchIn, btn.getAttribute('data-punch-in'));
+                setPunchTime(punchOut, btn.getAttribute('data-punch-out'));
+                remarks.value = btn.getAttribute('data-remarks') || '';
             } else {
-                title.textContent = 'Add punch';
+                title.textContent = @json(__('Add punch'));
                 employee.disabled = false;
+                employee.required = true;
                 employee.value = '';
-                punchIn.value = '';
-                punchOut.value = '';
+                if (window.jQuery) jQuery(employee).val('').trigger('change');
+                employeeHidden.value = '';
+                if (employeePick) employeePick.hidden = false;
+                if (employeeLock) {
+                    employeeLock.hidden = true;
+                    employeeLock.setAttribute('aria-hidden', 'true');
+                    employeeLock.value = '';
+                }
+                setPunchTime(punchIn, '');
+                setPunchTime(punchOut, '');
                 remarks.value = '';
             }
             syncEmployee();

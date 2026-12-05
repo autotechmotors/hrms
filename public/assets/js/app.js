@@ -432,10 +432,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.querySelectorAll('input[type="time"]').forEach((input) => {
-        if (input.dataset.picked || typeof flatpickr !== 'function') {
+        if (input.dataset.picked || input.hasAttribute('data-native') || typeof flatpickr !== 'function') {
             return;
         }
         input.dataset.picked = '1';
+        const modal = input.closest('.modal');
         flatpickr(input, {
             enableTime: true,
             noCalendar: true,
@@ -444,8 +445,11 @@ document.addEventListener('DOMContentLoaded', () => {
             altFormat: 'h:i K',
             altInputClass: 'in form-control',
             time_24hr: false,
-            minuteIncrement: 5,
+            minuteIncrement: 1,
+            allowInput: true,
+            ignoreReadonly: true,
             disableMobile: true,
+            appendTo: modal || undefined,
         });
     });
 

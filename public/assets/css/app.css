@@ -392,7 +392,7 @@ tr.el-blocked{background:#fff7f8}
 .hc-view{display:grid;gap:8px;justify-items:start}
 .hc-view b{font-size:18px;letter-spacing:-.3px;font-weight:650}
 .hc-view small{color:var(--mu)}
-#holidayModal .flatpickr-calendar{z-index:1080}
+#holidayModal .flatpickr-calendar,#attPunchModal .flatpickr-calendar,#attDayModal .flatpickr-calendar{z-index:1080}
 #holidayModal .flatpickr-day.selected,#holidayModal .flatpickr-day.startRange,#holidayModal .flatpickr-day.endRange{background:var(--ac);border-color:var(--ac);color:#fff}
 #holidayModal .flatpickr-day.prevMonthDay,#holidayModal .flatpickr-day.nextMonthDay{opacity:.45;cursor:pointer;pointer-events:auto}
 @media(max-width:1200px){.hc-year{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -560,7 +560,9 @@ img.ed-av{border-radius:18px;font-size:0}
 html[data-theme="dark"] .ef-bar{background:rgba(28,22,26,.92);border-color:rgba(255,255,255,.12)}
 
 /* Attendance */
-.att-date-label{display:inline-flex;align-items:center;height:38px;padding:0 14px;border-radius:10px;background:var(--as);color:var(--ac);font-weight:650;font-size:14px;letter-spacing:-.2px}
+.att-date-label{display:inline-flex;align-items:center;justify-content:center;height:38px;padding:0 14px;border:1px solid transparent;border-radius:10px;background:var(--as);color:var(--ac);font-weight:650;font-size:14px;letter-spacing:-.2px;cursor:pointer}
+.att-date-label:hover,.att-date-label:focus-visible{border-color:var(--ac);outline:0}
+.att-date-input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .att-inline{display:inline;margin:0}
 .att-stats{margin-bottom:16px}
 .att-dot{display:inline-block;width:8px;height:8px;border-radius:99px;margin-right:6px;vertical-align:middle;background:#c9c9d8}
@@ -591,6 +593,8 @@ html[data-theme="dark"] .ef-bar{background:rgba(28,22,26,.92);border-color:rgba(
 .att-modal-date{margin:0;font-weight:650;font-size:14px;letter-spacing:-.2px}
 .att-modal-help{margin:0;color:var(--mu);font-size:12.5px;line-height:1.45}
 .att-time-grid,.att-rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#attPunchModal .att-time-grid input[type="time"]{display:block!important;width:100%;cursor:pointer;pointer-events:auto;position:relative;z-index:2;-webkit-appearance:auto;appearance:auto}
+#attPunchModal .att-time-grid input.flatpickr-alt-input{display:none!important}
 .att-rule-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .att-check{display:flex;align-items:center;gap:8px;margin:4px 0 0;font-weight:550;font-size:13px;cursor:pointer}
 .att-check input{width:16px;height:16px;accent-color:var(--ac)}
