@@ -56,6 +56,8 @@ OUT Anti-Spoofing stays General. Advanced showed “adjust face position” whil
 
 An FR8 model must not be written onto the FR7 terminal. `HikvisionCredentials::shareMatchingFace` reads the IN face first and skips a target whose engine differs. It never sends fingerprints. Do not run `hikvision:mirror-faces`.
 
+Sync face & finger on the employee detail and the employee list fills only what is missing. It sends the face picture with no model, so the other terminal learns its own model. It sends that same person's fingerprints to a terminal that does not already have those finger numbers. It uses SetUp, not Modify.
+
 Block and unblock change only the person type, `blackList` or `normal`, with `PUT /ISAPI/AccessControl/UserInfo/SetUp`. That is `HikvisionEnroll::setUserType`. `UserInfo/Modify` on the OUT firmware deletes the face and the fingerprint. Do not call Modify, `setEnabled`, `ensureUser` with a refresh, or `restoreFace` to block or unblock. `EmployeePush::faceAccess` changes the type only. It does not upload the face again.
 
 Do not copy a fingerprint onto a second person. The terminal rejects it as a duplicate of the first person. Do not run `hikvision:keep-out --apply`. Do not start a live face capture.

@@ -1659,6 +1659,135 @@ class HikvisionAttendanceTest extends TestCase
         \Carbon\Carbon::setTestNow();
     }
 
+    public function test_sync_fills_a_missing_out_face_and_finger_without_the_in_model(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        $org = $this->makeCompany('HIK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'AT7D007');
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+        $jpeg = "\xFF\xD8\xFF\xD9";
+        $model = base64_encode('FR800006'.str_repeat('A', 16));
+        $faces = [];
+        $fingers = [];
+        $urls = [];
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url, array|string|null $body = null) use (&$faces, &$fingers, &$urls, $jpeg, $model) {
+            $urls[] = $method.' '.$url;
+            if (str_contains($url, 'UserInfo/Search')) {
+                if (! str_contains($url, '192.168.1.156')) {
+                    return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => []]])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => [[
+                    'employeeNo' => 'AT7D007',
+                    'name' => 'Test AT7D007',
+                    'numOfFace' => 1,
+                    'numOfFP' => 1,
+                    'userType' => 'normal',
+                ]]]])];
+            }
+            if (str_contains($url, 'UserInfo/SetUp')) {
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 6, 'subStatusCode' => 'employeeNoNotExist'])];
+            }
+            if (str_contains($url, 'UserInfo/Record')) {
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+            if (str_contains($url, 'FDSearch')) {
+                return ['status' => 200, 'body' => json_encode(['MatchList' => [[
+                    'faceURL' => 'http://192.168.1.156/face.jpg',
+                    'modelData' => $model,
+                ]]])];
+            }
+            if (str_contains($url, 'FingerPrintUpload')) {
+                return ['status' => 200, 'body' => json_encode(['FingerPrintInfo' => ['FingerPrintList' => [[
+                    'fingerPrintID' => 1,
+                    'fingerData' => 'QUJD',
+                ]]]])];
+            }
+            if ($method === 'GET' && ! str_contains($url, 'manualModeling')) {
+                return ['status' => 200, 'body' => $jpeg];
+            }
+            if (str_contains($url, 'FaceDataRecord') || str_contains($url, 'FDSetUp')) {
+                $faces[] = ['url' => $url, 'body' => is_string($body) ? $body : json_encode($body)];
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+            if (str_contains($url, 'FingerPrint/SetUp')) {
+                $fingers[] = ['url' => $url, 'body' => $body];
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.show', $employee))
+            ->assertOk()
+            ->assertSee('Sync face & finger');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.edit', $employee))
+            ->assertOk()
+            ->assertDontSee('Sync face & finger');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('Sync face & finger');
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.biometrics.bulk'), [
+                'preview' => 1,
+                'q' => 'AT7D007',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ids', [$employee->id]);
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.biometrics.sync', $employee))
+            ->assertOk()
+            ->assertJsonPath('message', 'IN already had them. OUT received the face and 1 fingerprint. This record saved the face and 1 fingerprint.');
+
+        $this->assertCount(1, $faces);
+        $this->assertStringContainsString('192.168.1.160', $faces[0]['url']);
+        $this->assertStringNotContainsString('modelData', $faces[0]['body']);
+        $this->assertStringNotContainsString('FR800006', $faces[0]['body']);
+        $this->assertTrue(collect($urls)->contains(fn (string $url) => str_contains($url, '192.168.1.160') && str_contains($url, 'manualModeling')));
+        $this->assertCount(1, $fingers);
+        $this->assertStringContainsString('192.168.1.160', $fingers[0]['url']);
+        $this->assertSame('QUJD', data_get($fingers[0]['body'], 'FingerPrintCfg.fingerData'));
+        $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, 'UserInfo/Modify')));
+        $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, '192.168.1.156') && str_contains($url, 'FaceDataRecord')));
+        $this->assertSame(1, \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->count());
+        $this->assertSame(1, \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'finger')->where('slot', '1')->count());
+    }
+
     private function postScan(string $ip, string $at, int $serial): \Illuminate\Testing\TestResponse
     {
         return $this->postJson('/hikvision-events/secrettoken', [

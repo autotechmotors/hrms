@@ -19,6 +19,7 @@ use App\Services\AccessScope;
 use App\Support\PageSize;
 use App\Services\Devices\EmployeePush;
 use App\Services\Devices\FaceAccess;
+use App\Services\Devices\HikvisionCredentials;
 use App\Services\Employees\EmployeeExporter;
 use App\Services\Employees\EmployeeImporter;
 use App\Services\Employees\EmployeeRemover;
@@ -263,6 +264,23 @@ class EmployeeController extends Controller
         ]);
     }
 
+    public function syncBiometrics(Employee $employee, HikvisionCredentials $credentials): JsonResponse
+    {
+        $this->authorize('update', $employee);
+        set_time_limit(120);
+        try {
+            $result = $credentials->syncEmployee($employee);
+        } catch (RuntimeException $exception) {
+            return response()->json([
+                'message' => $exception->getMessage() ?: 'The face and fingerprint could not be synced.',
+            ], 422);
+        } catch (\Throwable) {
+            return response()->json(['message' => 'The face and fingerprint could not be synced. Try again.'], 422);
+        }
+
+        return response()->json(['message' => $result['message']]);
+    }
+
     public function credentialState(Employee $employee): JsonResponse
     {
         $this->authorize('view', $employee);
@@ -316,6 +334,52 @@ class EmployeeController extends Controller
         }
 
         return back()->with('success', $employee->is_blocked ? 'Employee blocked.' : 'Employee unblocked.');
+    }
+
+    public function bulkBiometrics(Request $request, HikvisionCredentials $credentials): JsonResponse
+    {
+        $this->authorize('viewAny', Employee::class);
+        abort_unless($request->user()->hasPermission('employees.edit'), 403);
+
+        $request->validate([
+            'preview' => ['sometimes', 'boolean'],
+            'ids' => ['required_without:preview', 'array', 'max:1'],
+            'ids.*' => ['integer'],
+        ]);
+
+        if ($request->boolean('preview')) {
+            $ids = $this->employeeListQuery($request)
+                ->orderBy('employee_code')
+                ->limit(2000)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            return response()->json(['ids' => $ids]);
+        }
+
+        $employee = $this->employeeListQuery($request)
+            ->whereIn('id', $request->input('ids', []))
+            ->first();
+        if (! $employee || ! $request->user()->can('update', $employee)) {
+            return response()->json(['message' => 'That person could not be synced.'], 422);
+        }
+
+        set_time_limit(120);
+        try {
+            $result = $credentials->syncEmployee($employee);
+        } catch (RuntimeException $exception) {
+            return response()->json([
+                'message' => $exception->getMessage() ?: 'The face and fingerprint could not be synced.',
+            ], 422);
+        } catch (\Throwable) {
+            return response()->json(['message' => 'The face and fingerprint could not be synced. Try again.'], 422);
+        }
+
+        return response()->json([
+            'message' => $result['message'],
+            'id' => $employee->id,
+        ]);
     }
 
     public function bulkDoors(Request $request, FaceAccess $faces): JsonResponse

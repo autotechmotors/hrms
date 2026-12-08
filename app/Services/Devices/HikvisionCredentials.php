@@ -119,6 +119,143 @@ class HikvisionCredentials
     }
 
     /**
+     * Fill this person's missing face and fingerprints on the IN terminal, the OUT terminal, and this record.
+     * A face model from one engine is never written onto the other. The picture is sent so that terminal can learn it.
+     *
+     * @return array{message: string}
+     */
+    public function syncEmployee(Employee $employee): array
+    {
+        $code = trim((string) $employee->employee_code);
+        $name = trim((string) $employee->full_name);
+        if ($code === '') {
+            throw new RuntimeException('This employee has no code to sync.');
+        }
+        if ($name === '') {
+            $name = $code;
+        }
+
+        $devices = Device::query()
+            ->where('company_id', $employee->company_id)
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Device $device) => $device->isHikvision()
+                && in_array($device->punch_role, [Device::ROLE_IN, Device::ROLE_OUT], true))
+            ->sortBy(fn (Device $device) => $device->punch_role === Device::ROLE_IN ? 0 : 1)
+            ->values();
+        if ($devices->isEmpty()) {
+            throw new RuntimeException('Add the IN and OUT terminals before syncing a face or fingerprint.');
+        }
+
+        $jpeg = $this->storedFaceBytes($employee);
+        $prints = $this->storedFingers($employee);
+        $states = [];
+        foreach ($devices as $device) {
+            $password = $device->terminalPassword();
+            if ($password === '') {
+                throw new RuntimeException('Set the face terminal password in Devices before syncing.');
+            }
+            $person = $this->events->person($device->terminalHost(), $device->terminalUsername(), $password, $code);
+            $states[$device->id] = $person;
+            if ($person === null) {
+                continue;
+            }
+            if ($jpeg === null && $person['faces'] > 0) {
+                $template = $this->events->faceTemplate($device->terminalHost(), $device->terminalUsername(), $password, $code);
+                if (is_string($template['jpeg']) && str_starts_with($template['jpeg'], "\xFF\xD8\xFF")) {
+                    $jpeg = $template['jpeg'];
+                }
+            }
+            if ($person['fingers'] > 0) {
+                foreach ($this->events->fingerprints($device->terminalHost(), $device->terminalUsername(), $password, $code, $person['fingers']) as $print) {
+                    $id = (int) $print['id'];
+                    $data = trim((string) $print['data']);
+                    if ($id >= 1 && $id <= 10 && $data !== '' && ! array_key_exists($id, $prints)) {
+                        $prints[$id] = $data;
+                    }
+                }
+            }
+        }
+
+        if ($jpeg === null && $prints === []) {
+            throw new RuntimeException('This person has no face or fingerprint on the terminals or on this record.');
+        }
+
+        $savedFace = false;
+        $savedFingers = 0;
+        if ($jpeg !== null && $this->stored($employee, 'face') < 1) {
+            $this->people->storeItem($employee, ['PhotoData' => [base64_encode($jpeg)]]);
+            $savedFace = $this->stored($employee, 'face') > 0;
+        }
+        foreach ($prints as $id => $data) {
+            $exists = EmployeeCredential::query()
+                ->where('employee_id', $employee->id)
+                ->where('kind', 'finger')
+                ->where('slot', (string) $id)
+                ->exists();
+            if ($exists) {
+                continue;
+            }
+            $this->people->storeItem($employee, ['FingerPrints' => [[
+                'FingerprintID' => $id,
+                'FingerprintData' => $data,
+            ]]]);
+            $savedFingers++;
+        }
+
+        $enroll = app(HikvisionEnroll::class);
+        $notes = [];
+        foreach ($devices as $device) {
+            $person = $states[$device->id] ?? null;
+            $password = $device->terminalPassword();
+            if ($person === null) {
+                $enroll->setUserType($device, $code, $name, 'normal');
+                $person = ['faces' => 0, 'fingers' => 0];
+            }
+            $gave = [];
+            if ((int) $person['faces'] < 1 && $jpeg !== null) {
+                $enroll->replaceFace($device, $code, $jpeg, '');
+                $gave[] = 'the face';
+            }
+            $have = [];
+            if ((int) $person['fingers'] > 0) {
+                foreach ($this->events->fingerprints($device->terminalHost(), $device->terminalUsername(), $password, $code, (int) $person['fingers']) as $print) {
+                    $have[(int) $print['id']] = true;
+                }
+            }
+            $added = 0;
+            foreach ($prints as $id => $data) {
+                if (isset($have[$id])) {
+                    continue;
+                }
+                $enroll->putFinger($device, $code, (int) $id, $data);
+                $added++;
+            }
+            if ($added > 0) {
+                $gave[] = $added.' fingerprint'.($added === 1 ? '' : 's');
+            }
+            $label = $device->punch_role === Device::ROLE_IN ? 'IN' : 'OUT';
+            $notes[] = $gave === []
+                ? $label.' already had them'
+                : $label.' received '.implode(' and ', $gave);
+        }
+
+        $record = [];
+        if ($savedFace) {
+            $record[] = 'the face';
+        }
+        if ($savedFingers > 0) {
+            $record[] = $savedFingers.' fingerprint'.($savedFingers === 1 ? '' : 's');
+        }
+        $text = implode('. ', $notes);
+        if ($record !== []) {
+            $text .= '. This record saved '.implode(' and ', $record);
+        }
+
+        return ['message' => $text.'.'];
+    }
+
+    /**
      * Put the face model that already matches onto the other terminals.
      * The IN terminal is the source when it has a model. Fingerprints are not sent.
      *
@@ -269,6 +406,41 @@ class HikvisionCredentials
             ->where('user_id', $code)
             ->whereNotNull('dismissed_at')
             ->exists();
+    }
+
+    private function storedFaceBytes(Employee $employee): ?string
+    {
+        $stored = EmployeeCredential::query()
+            ->where('employee_id', $employee->id)
+            ->where('kind', 'face')
+            ->orderBy('slot')
+            ->value('content');
+        $bytes = is_string($stored) ? base64_decode($stored, true) : false;
+
+        return is_string($bytes) && str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function storedFingers(Employee $employee): array
+    {
+        $prints = [];
+        $rows = EmployeeCredential::query()
+            ->where('employee_id', $employee->id)
+            ->where('kind', 'finger')
+            ->orderBy('slot')
+            ->get(['slot', 'content']);
+        foreach ($rows as $row) {
+            $id = (int) $row->slot;
+            $data = trim((string) $row->content);
+            if ($id < 1 || $id > 10 || $data === '') {
+                continue;
+            }
+            $prints[$id] = $data;
+        }
+
+        return $prints;
     }
 
     private function stored(Employee $employee, string $kind): int

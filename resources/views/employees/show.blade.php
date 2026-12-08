@@ -16,6 +16,7 @@
         </div>
         <div class="ac">
             @if($canEdit)
+                <button class="btn" type="button" id="syncBiometrics" data-url="{{ route('employees.biometrics.sync', $employee) }}">{{ __('Sync face & finger') }}</button>
                 <a class="btn" href="{{ route('employees.edit', $employee) }}"><x-i name="pen" :size="14" />{{ __('Edit') }}</a>
             @endif
         </div>
@@ -735,5 +736,31 @@
         if (copyBtn) copyBtn.setAttribute('data-copy', btn.getAttribute('data-copy') || '');
     });
 })();
+
+(function ($) {
+    const syncButton = document.getElementById('syncBiometrics');
+    if (!syncButton) return;
+    syncButton.addEventListener('click', function () {
+        const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+        const label = syncButton.textContent;
+        syncButton.disabled = true;
+        syncButton.textContent = 'Syncing...';
+        $.ajax({
+            url: syncButton.getAttribute('data-url'),
+            method: 'POST',
+            timeout: 120000,
+            data: { _token: token },
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        }).done(function (res) {
+            if (window.toast) window.toast((res && res.message) || 'Face and fingerprint synced.', 'ok');
+        }).fail(function (xhr) {
+            const message = xhr.responseJSON && xhr.responseJSON.message;
+            if (window.toast) window.toast(message || 'The face and fingerprint could not be synced.', 'er');
+        }).always(function () {
+            syncButton.disabled = false;
+            syncButton.textContent = label;
+        });
+    });
+})(jQuery);
 </script>
 @endpush

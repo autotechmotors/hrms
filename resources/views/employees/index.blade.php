@@ -389,6 +389,88 @@
         });
     });
 
+    results.on('click', '[data-sync]', function () {
+        const button = $(this);
+        if (button.prop('disabled')) return;
+        button.prop('disabled', true);
+        $.ajax({
+            url: button.data('sync'),
+            method: 'POST',
+            timeout: 120000,
+            data: { _token: csrf },
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        }).done(function (res) {
+            if (window.toast) toast((res && res.message) || 'Face and fingerprint synced.', 'ok');
+        }).fail(function (xhr) {
+            if (window.toast) toast(doorError(xhr), 'er');
+        }).always(function () {
+            button.prop('disabled', false);
+        });
+    });
+
+    results.on('click', '[data-sync-bulk]', function () {
+        const everyone = results.find('.el-bulk-all').is(':checked');
+        const picked = selectedIds();
+        if (!everyone && !picked.length) {
+            if (window.toast) toast('Select people first.', 'er');
+            return;
+        }
+        const total = everyone ? parseInt(results.find('.el-body').attr('data-total') || '0', 10) : picked.length;
+        window.askConfirm('Sync face and fingerprint for ' + total + ' people?', {
+            label: 'Sync',
+        }).then(function (ok) {
+            if (!ok) return;
+            const buttons = results.find('.el-bulk button').prop('disabled', true);
+            const progress = results.find('.el-bulk-progress');
+            const applyOne = function (ids, doneCount, failed) {
+                if (!ids.length) {
+                    buttons.prop('disabled', false);
+                    progress.text('');
+                    const synced = doneCount - failed;
+                    const message = failed
+                        ? 'Synced ' + synced + ' people. ' + failed + ' could not be synced.'
+                        : 'Synced ' + synced + ' people.';
+                    if (window.toast) toast(message, failed ? 'er' : 'ok');
+                    load();
+                    return;
+                }
+                progress.text((doneCount + 1) + ' of ' + (doneCount + ids.length));
+                $.ajax({
+                    url: results.find('.el-body').data('biometrics'),
+                    method: 'POST',
+                    timeout: 120000,
+                    data: { _token: csrf, ids: [ids[0]] },
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                }).done(function () {
+                    applyOne(ids.slice(1), doneCount + 1, failed);
+                }).fail(function () {
+                    applyOne(ids.slice(1), doneCount + 1, failed + 1);
+                });
+            };
+            if (!everyone) {
+                applyOne(picked, 0, 0);
+                return;
+            }
+            const filters = {};
+            form.serializeArray().forEach(function (item) {
+                if (String(item.value || '').trim() !== '') filters[item.name] = item.value;
+            });
+            filters._token = csrf;
+            filters.preview = 1;
+            $.ajax({
+                url: results.find('.el-body').data('biometrics'),
+                method: 'POST',
+                data: filters,
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            }).done(function (res) {
+                applyOne((res && res.ids) || [], 0, 0);
+            }).fail(function (xhr) {
+                buttons.prop('disabled', false);
+                if (window.toast) toast(doorError(xhr), 'er');
+            });
+        });
+    });
+
     document.getElementById('confirmButton')?.addEventListener('click', function () {
         const pending = window.__elPendingDelete;
         if (!pending) return;

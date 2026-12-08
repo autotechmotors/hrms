@@ -210,6 +210,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::post('employees/{employee}/credentials', [EmployeeController::class, 'collectCredential'])->name('employees.credentials.collect');
     Route::delete('employees/{employee}/credentials/{credential}', [EmployeeController::class, 'destroyCredential'])->name('employees.credentials.destroy');
     Route::get('employees/{employee}/credentials', [EmployeeController::class, 'credentialState'])->name('employees.credentials.state');
+    Route::post('employees/{employee}/sync-biometrics', [EmployeeController::class, 'syncBiometrics'])->name('employees.biometrics.sync');
     Route::post('employees/{employee}/documents', [EmployeeDocumentController::class, 'store'])->name('employees.documents.store');
     Route::get('employees/{employee}/documents/{document}/view', [EmployeeDocumentController::class, 'view'])->name('employees.documents.view');
     Route::get('employees/{employee}/documents/{document}', [EmployeeDocumentController::class, 'download'])->name('employees.documents.download');
@@ -217,6 +218,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::post('employees/{employee}/exit', [EmployeeExitController::class, 'store'])->name('employees.exit.store');
     Route::post('employees/{employee}/bank-accounts', [EmployeeBankAccountController::class, 'store'])->name('employees.bank-accounts.store');
     Route::post('employees/doors', [EmployeeController::class, 'bulkDoors'])->name('employees.doors');
+    Route::post('employees/biometrics', [EmployeeController::class, 'bulkBiometrics'])->name('employees.biometrics.bulk');
     Route::patch('employees/{employee}/blocked', [EmployeeController::class, 'toggleBlocked'])->name('employees.blocked');
     Route::patch('employees/{employee}/suspended', [EmployeeController::class, 'toggleSuspended'])->name('employees.suspended');
     Route::patch('employees/{employee}/out-door', [EmployeeController::class, 'toggleOutDoor'])->name('employees.out-door');

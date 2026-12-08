@@ -567,6 +567,63 @@ class HikvisionEvents
     }
 
     /**
+     * One person on a terminal. Null when that code is not enrolled there.
+     *
+     * @return array{code: string, name: string, faces: int, fingers: int, type: string}|null
+     */
+    public function person(string $host, string $username, string $password, string $userId): ?array
+    {
+        $userId = trim($userId);
+        if ($userId === '') {
+            return null;
+        }
+        try {
+            $response = $this->client->call('POST', $this->baseUrl($host).'/ISAPI/AccessControl/UserInfo/Search?format=json', $username, $password, [
+                'UserInfoSearchCond' => [
+                    'searchID' => 'hrms'.substr(sha1($userId), 0, 8),
+                    'searchResultPosition' => 0,
+                    'maxResults' => 1,
+                    'EmployeeNoList' => [['employeeNo' => $userId]],
+                ],
+            ]);
+        } catch (\Throwable) {
+            return null;
+        }
+        if ($response['status'] === 401) {
+            throw new HikvisionAuthException('Hikvision login was refused for '.$host.'.');
+        }
+        $json = json_decode($response['body'], true);
+        $list = is_array($json) ? data_get($json, 'UserInfoSearch.UserInfo', []) : [];
+        if (isset($list['employeeNo'])) {
+            $list = [$list];
+        }
+        if (! is_array($list)) {
+            return null;
+        }
+        foreach ($list as $person) {
+            if (! is_array($person)) {
+                continue;
+            }
+            $code = trim((string) ($person['employeeNo'] ?? ''));
+            if ($code === '') {
+                continue;
+            }
+            $name = trim((string) ($person['name'] ?? ''));
+            $type = (string) ($person['userType'] ?? 'normal');
+
+            return [
+                'code' => $code,
+                'name' => $name !== '' ? $name : $code,
+                'faces' => (int) ($person['numOfFace'] ?? 0),
+                'fingers' => (int) ($person['numOfFP'] ?? 0),
+                'type' => $type === 'blackList' ? 'blackList' : 'normal',
+            ];
+        }
+
+        return null;
+    }
+
+    /**
      * @return list<array{code: string, name: string, faces: int, fingers: int}>
      */
     public function biometrics(string $host, string $username, string $password): array

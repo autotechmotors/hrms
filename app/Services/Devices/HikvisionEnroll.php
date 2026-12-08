@@ -123,6 +123,11 @@ class HikvisionEnroll
         throw new RuntimeException($this->problem($response));
     }
 
+    public function putFinger(Device $device, string $userId, int $fingerNo, string $data): void
+    {
+        $this->saveFinger($device, $userId, $fingerNo, $data);
+    }
+
     public function deleteFinger(Device $device, string $userId, int $fingerNo): void
     {
         [$username, $password] = $this->login($device);

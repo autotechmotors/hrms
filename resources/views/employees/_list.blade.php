@@ -5,7 +5,7 @@
     $canSalary = $canSalary ?? false;
     $credentialCounts = $credentialCounts ?? [];
 @endphp
-<div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($canBlock) data-doors="{{ route('employees.doors') }}" @endif>
+<div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
     @if($canBlock)
         <div class="el-bulk">
             <label class="el-bulk-check"><input type="checkbox" class="el-pick-all"> {{ __('This page') }}</label>
@@ -15,6 +15,7 @@
             <button class="btn" type="button" data-door="in_suspended" data-value="1">{{ __('IN Suspend') }}</button>
             <button class="btn" type="button" data-door="out_door_closed" data-value="0">{{ __('OUT Open') }}</button>
             <button class="btn" type="button" data-door="out_door_closed" data-value="1">{{ __('OUT Close') }}</button>
+            <button class="btn" type="button" data-sync-bulk="1">{{ __('Sync face & finger') }}</button>
             <span class="el-bulk-progress"></span>
         </div>
     @endif
@@ -119,7 +120,8 @@
                         <div class="el-ops">
                             <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                             @if($canEdit)
-                                <a class="ib" href="{{ route('employees.edit', $employee) }}" title="Edit" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
+                                <button class="ib" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
+                                <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                             @endif
                             @if($canSalary)
                                 <a class="ib" href="{{ route('hours-pay.show', $employee) }}" title="Salary" aria-label="{{ __('Salary') }}"><x-i name="wallet" :size="15" /></a>
@@ -229,7 +231,8 @@
                     <div class="el-ops">
                         <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                         @if($canEdit)
-                            <a class="ib" href="{{ route('employees.edit', $employee) }}" title="Edit" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
+                            <button class="ib" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
+                            <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                         @endif
                         @if($canSalary)
                             <a class="ib" href="{{ route('hours-pay.show', $employee) }}" title="Salary" aria-label="{{ __('Salary') }}"><x-i name="wallet" :size="15" /></a>
