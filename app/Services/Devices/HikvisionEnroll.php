@@ -153,16 +153,25 @@ class HikvisionEnroll
     }
 
     /**
-     * Force the same face picture onto a terminal (sync). Clears any old face first.
-     * OUT (FR7) needs a smaller crop than IN (FR8).
+     * Write the same face picture onto a terminal (sync) so it builds its own model.
+     * Existing faces are overwritten in place first and only cleared if rejected.
      */
     public function syncFace(Device $device, string $userId, string $jpeg): void
     {
-        try {
-            $this->deleteFace($device, $userId);
-        } catch (\Throwable) {
-        }
         $this->uploadJpeg($device, $userId, $jpeg, '', true);
+    }
+
+    /**
+     * Convert any supported image payload (JPEG/PNG/WebP/GIF) into an upright baseline JPEG.
+     */
+    public function toJpeg(string $bytes): ?string
+    {
+        if ($bytes === '') {
+            return null;
+        }
+        $prepared = $this->prepareFaceJpeg($bytes);
+
+        return str_starts_with($prepared, "\xFF\xD8\xFF") ? $prepared : null;
     }
 
     /**
@@ -569,59 +578,38 @@ class HikvisionEnroll
             return;
         }
 
-        // OUT FR7 is stricter than IN FR8. Sync always starts from a small crop.
+        $jpeg = $this->prepareFaceJpeg($jpeg);
         $outDoor = $device->punch_role === Device::ROLE_OUT;
-        $ladder = $sync || $outDoor
-            ? [[320, 48 * 1024], [260, 36 * 1024], [220, 28 * 1024], [180, 20 * 1024]]
-            : [[480, 100 * 1024], [400, 80 * 1024], [360, 60 * 1024], [280, 40 * 1024]];
+        $initial = $outDoor
+            ? ($this->shrinkFace($jpeg, 400, 70 * 1024) ?? $this->withinFaceLimit($jpeg))
+            : (strlen($jpeg) <= 150 * 1024
+                ? $jpeg
+                : ($this->shrinkFace($jpeg, 480, 100 * 1024) ?? $this->withinFaceLimit($jpeg)));
 
-        $response = ['status' => 0, 'body' => ''];
-        $picture = $jpeg;
-        foreach ($ladder as [$edge, $limit]) {
-            $fitted = $this->shrinkFace($jpeg, $edge, $limit) ?? $this->shrinkFace($picture, $edge, $limit);
-            if (is_string($fitted) && $fitted !== '') {
-                $picture = $fitted;
-            } elseif ($picture === $jpeg) {
-                $picture = $this->withinFaceLimit($jpeg);
-            }
-
-            $response = $this->sendFace($device, $username, $password, 'POST', $recordUrl, $userId, $picture, '');
-            if ($this->ok($response)) {
-                break;
-            }
-            if (! $this->rejectedFace($response)) {
-                break;
-            }
-
-            $response = $this->sendFace($device, $username, $password, 'PUT', $setupUrl, $userId, $picture, '');
-            if ($this->ok($response)) {
-                break;
-            }
-            if (! $this->rejectedFace($response)) {
-                break;
-            }
-
-            $response = $this->sendFaceData($device, $username, $password, $recordUrl, $userId, $picture);
-            if ($this->ok($response)) {
-                break;
-            }
-            if (! $this->rejectedFace($response)) {
-                break;
-            }
-        }
+        $response = $this->tryFaceWrite($device, $username, $password, $recordUrl, $setupUrl, $userId, $initial);
 
         if (! $this->ok($response) && $this->rejectedFace($response)) {
             try {
                 $this->deleteFace($device, $userId);
             } catch (\Throwable) {
             }
-            $tight = $this->shrinkFace($jpeg, 160, 16 * 1024) ?? $picture;
-            $response = $this->sendFace($device, $username, $password, 'POST', $recordUrl, $userId, $tight, '');
-            if (! $this->ok($response) && $this->rejectedFace($response)) {
-                $response = $this->sendFace($device, $username, $password, 'PUT', $setupUrl, $userId, $tight, '');
-            }
-            if (! $this->ok($response) && $this->rejectedFace($response)) {
-                $response = $this->sendFaceData($device, $username, $password, $recordUrl, $userId, $tight);
+
+            $ladder = $outDoor || $sync
+                ? [[320, 48 * 1024], [260, 36 * 1024], [220, 28 * 1024], [180, 20 * 1024], [160, 16 * 1024]]
+                : [[400, 80 * 1024], [320, 48 * 1024], [240, 32 * 1024], [180, 20 * 1024], [160, 16 * 1024]];
+
+            $lastPicture = '';
+            foreach ($ladder as $index => [$edge, $limit]) {
+                $fitted = $this->shrinkFace($jpeg, $edge, $limit);
+                $picture = is_string($fitted) && $fitted !== '' ? $fitted : $initial;
+                if ($index > 0 && ($fitted === null || $picture === $lastPicture)) {
+                    continue;
+                }
+                $lastPicture = $picture;
+                $response = $this->tryFaceWrite($device, $username, $password, $recordUrl, $setupUrl, $userId, $picture);
+                if ($this->ok($response) || ! $this->rejectedFace($response)) {
+                    break;
+                }
             }
         }
 
@@ -634,14 +622,14 @@ class HikvisionEnroll
     /**
      * @return array{status: int, body: string}
      */
-    private function sendFaceData(Device $device, string $username, string $password, string $url, string $userId, string $jpeg): array
+    private function tryFaceWrite(Device $device, string $username, string $password, string $recordUrl, string $setupUrl, string $userId, string $picture): array
     {
-        return $this->client->call('POST', $url, $username, $password, [
-            'faceLibType' => 'blackFD',
-            'FDID' => '1',
-            'FPID' => $userId,
-            'faceData' => base64_encode($jpeg),
-        ], 20);
+        $response = $this->sendFace($device, $username, $password, 'POST', $recordUrl, $userId, $picture, '');
+        if ($this->ok($response) || ! $this->rejectedFace($response)) {
+            return $response;
+        }
+
+        return $this->sendFace($device, $username, $password, 'PUT', $setupUrl, $userId, $picture, '');
     }
 
     /**
@@ -687,7 +675,13 @@ class HikvisionEnroll
      */
     private function rejectedFace(array $response): bool
     {
-        return $response['status'] === 400 || str_contains($response['body'], 'saveFacePic');
+        if ($response['status'] === 401 || $response['status'] === 403) {
+            return false;
+        }
+
+        return $response['status'] === 400
+            || str_contains($response['body'], 'saveFacePic')
+            || ($response['status'] >= 200 && $response['status'] < 300 && ! $this->ok($response));
     }
 
     /**
@@ -713,10 +707,7 @@ class HikvisionEnroll
             } catch (\Throwable) {
                 continue;
             }
-            if ($this->modelingFailed($started['body'])) {
-                throw new RuntimeException($device->name.' has the picture for '.$userId.', but it could not learn that face.');
-            }
-            if ($started['status'] === 200) {
+            if ($started['status'] === 200 && ! $this->modelingFailed($started['body'])) {
                 return;
             }
         }
@@ -738,6 +729,79 @@ class HikvisionEnroll
         )));
 
         return $status === 'failed';
+    }
+
+    private function prepareFaceJpeg(string $bytes): string
+    {
+        if (! function_exists('imagecreatefromstring') || ! function_exists('imagejpeg')) {
+            return $bytes;
+        }
+
+        $isJpeg = str_starts_with($bytes, "\xFF\xD8\xFF");
+        $orientation = $isJpeg ? $this->exifOrientation($bytes) : 1;
+        if ($isJpeg && $orientation === 1) {
+            return $bytes;
+        }
+
+        $image = @imagecreatefromstring($bytes);
+        if ($image === false) {
+            return $bytes;
+        }
+
+        if (function_exists('imagepalettetotruecolor')) {
+            @imagepalettetotruecolor($image);
+        }
+        $image = $this->applyExifOrientation($image, $orientation);
+        if (function_exists('imageinterlace')) {
+            imageinterlace($image, false);
+        }
+        ob_start();
+        imagejpeg($image, null, 90);
+        $encoded = (string) ob_get_clean();
+        imagedestroy($image);
+
+        return $encoded !== '' && str_starts_with($encoded, "\xFF\xD8\xFF") ? $encoded : $bytes;
+    }
+
+    private function exifOrientation(string $jpeg): int
+    {
+        if (! function_exists('exif_read_data')) {
+            return 1;
+        }
+        try {
+            $exif = @exif_read_data('data://image/jpeg;base64,'.base64_encode($jpeg));
+            $orientation = is_array($exif) ? (int) ($exif['Orientation'] ?? 1) : 1;
+
+            return $orientation >= 1 && $orientation <= 8 ? $orientation : 1;
+        } catch (\Throwable) {
+            return 1;
+        }
+    }
+
+    private function applyExifOrientation(\GdImage $image, int $orientation): \GdImage
+    {
+        if ($orientation === 1) {
+            return $image;
+        }
+        if (in_array($orientation, [2, 4, 5, 7], true) && function_exists('imageflip')) {
+            @imageflip($image, IMG_FLIP_HORIZONTAL);
+        }
+        $angle = match ($orientation) {
+            3, 4 => 180,
+            5, 6 => 270,
+            7, 8 => 90,
+            default => 0,
+        };
+        if ($angle !== 0 && function_exists('imagerotate')) {
+            $rotated = @imagerotate($image, $angle, 0);
+            if ($rotated instanceof \GdImage) {
+                imagedestroy($image);
+
+                return $rotated;
+            }
+        }
+
+        return $image;
     }
 
     private function withinFaceLimit(string $jpeg): string
@@ -793,7 +857,8 @@ class HikvisionEnroll
     private function saveFinger(Device $device, string $userId, int $fingerNo, string $data): void
     {
         [$username, $password] = $this->login($device);
-        $response = $this->client->call('POST', $this->base($device).'/ISAPI/AccessControl/FingerPrint/SetUp?format=json', $username, $password, [
+        $url = $this->base($device).'/ISAPI/AccessControl/FingerPrint/SetUp?format=json';
+        $payload = [
             'FingerPrintCfg' => [
                 'employeeNo' => $userId,
                 'enableCardReader' => [1],
@@ -801,10 +866,27 @@ class HikvisionEnroll
                 'fingerType' => 'normalFP',
                 'fingerData' => $data,
             ],
-        ]);
-        if (! $this->ok($response)) {
-            throw new RuntimeException($this->problem($response));
+        ];
+        $response = $this->client->call('POST', $url, $username, $password, $payload);
+        if ($this->ok($response)) {
+            return;
         }
+        if ($response['status'] !== 401 && $response['status'] !== 403) {
+            $response = $this->client->call('PUT', $url, $username, $password, $payload);
+            if ($this->ok($response)) {
+                return;
+            }
+            try {
+                $this->deleteFinger($device, $userId, $fingerNo);
+            } catch (\Throwable) {
+            }
+            $response = $this->client->call('POST', $url, $username, $password, $payload);
+            if ($this->ok($response)) {
+                return;
+            }
+        }
+
+        throw new RuntimeException($this->problem($response));
     }
 
     /**
@@ -878,8 +960,11 @@ class HikvisionEnroll
     private function jpegBytes(?string $stored): ?string
     {
         $bytes = StoredImage::bytes($stored);
+        if (! is_string($bytes) || $bytes === '') {
+            return null;
+        }
 
-        return is_string($bytes) && str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null;
+        return $this->toJpeg($bytes);
     }
 
     private function value(string $body, string $tag): string
@@ -921,7 +1006,9 @@ class HikvisionEnroll
 
     private function exists(array $response): bool
     {
-        return str_contains($response['body'], 'employeeNoAlreadyExist');
+        return str_contains($response['body'], 'employeeNoAlreadyExist')
+            || str_contains($response['body'], 'userAlreadyExist')
+            || str_contains($response['body'], 'AlreadyExist');
     }
 
     private function missing(array $response): bool

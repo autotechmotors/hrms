@@ -149,36 +149,82 @@ class HikvisionCredentials
             throw new RuntimeException('Add the IN and OUT terminals before syncing a face or fingerprint.');
         }
 
-        $jpeg = null;
-        $prints = $this->storedFingers($employee);
+        $enroll = app(HikvisionEnroll::class);
+        $candidates = [];
+        $seenFaces = [];
+        $addCandidate = function (?string $bytes) use (&$candidates, &$seenFaces): void {
+            if (! is_string($bytes) || $bytes === '') {
+                return;
+            }
+            $hash = sha1($bytes);
+            if (isset($seenFaces[$hash])) {
+                return;
+            }
+            $seenFaces[$hash] = true;
+            $candidates[] = $bytes;
+        };
+
+        $states = [];
+        $priorTemplates = [];
+        $terminalPrints = [];
         foreach ($devices as $device) {
             $password = $device->terminalPassword();
             if ($password === '') {
                 throw new RuntimeException('Set the face terminal password in Devices before syncing.');
             }
-            $person = $this->events->person($device->terminalHost(), $device->terminalUsername(), $password, $code);
+            try {
+                $person = $this->events->person($device->terminalHost(), $device->terminalUsername(), $password, $code);
+            } catch (HikvisionAuthException $exception) {
+                throw $exception;
+            } catch (\Throwable) {
+                $person = null;
+            }
+            $states[$device->id] = $person;
             if ($person === null) {
                 continue;
             }
             if ($person['faces'] > 0) {
-                $template = $this->events->faceTemplate($device->terminalHost(), $device->terminalUsername(), $password, $code);
-                if ($jpeg === null && is_string($template['jpeg']) && str_starts_with($template['jpeg'], "\xFF\xD8\xFF")) {
-                    $jpeg = $template['jpeg'];
+                try {
+                    $template = $this->events->faceTemplate($device->terminalHost(), $device->terminalUsername(), $password, $code);
+                } catch (HikvisionAuthException $exception) {
+                    throw $exception;
+                } catch (\Throwable) {
+                    $template = ['jpeg' => null, 'model' => ''];
                 }
-            }
-            if ($person['fingers'] > 0) {
-                foreach ($this->events->fingerprints($device->terminalHost(), $device->terminalUsername(), $password, $code, $person['fingers']) as $print) {
-                    $id = (int) $print['id'];
-                    $data = trim((string) $print['data']);
-                    if ($id >= 1 && $id <= 10 && $data !== '' && ! array_key_exists($id, $prints)) {
-                        $prints[$id] = $data;
+                if (is_string($template['jpeg']) && $template['jpeg'] !== '') {
+                    $normalized = $enroll->toJpeg($template['jpeg'])
+                        ?? (str_starts_with($template['jpeg'], "\xFF\xD8\xFF") ? $template['jpeg'] : null);
+                    if ($normalized !== null) {
+                        $addCandidate($normalized);
+                        $priorTemplates[$device->id] = [
+                            'jpeg' => $template['jpeg'],
+                            'model' => (string) ($template['model'] ?? ''),
+                        ];
                     }
                 }
             }
+            if ($person['fingers'] > 0) {
+                try {
+                    foreach ($this->events->fingerprints($device->terminalHost(), $device->terminalUsername(), $password, $code, $person['fingers']) as $print) {
+                        $id = (int) $print['id'];
+                        $data = trim((string) $print['data']);
+                        if ($id >= 1 && $id <= 10 && $data !== '' && ! array_key_exists($id, $terminalPrints)) {
+                            $terminalPrints[$id] = $data;
+                        }
+                    }
+                } catch (HikvisionAuthException $exception) {
+                    throw $exception;
+                } catch (\Throwable) {
+                }
+            }
         }
-        if ($jpeg === null) {
-            $jpeg = $this->faceBytes($employee);
-        }
+
+        $addCandidate($this->storedFaceBytes($employee, $enroll));
+        $addCandidate($this->profilePhotoBytes($employee, $enroll));
+        $jpeg = $candidates[0] ?? null;
+
+        $prints = $terminalPrints + $this->storedFingers($employee);
+        ksort($prints);
 
         if ($jpeg === null && $prints === []) {
             throw new RuntimeException('This person has no face or fingerprint on the terminals or on this record.');
@@ -205,7 +251,6 @@ class HikvisionCredentials
             }
         }
 
-        $enroll = app(HikvisionEnroll::class);
         $notes = [];
         $failures = [];
         foreach ($devices as $device) {
@@ -214,31 +259,34 @@ class HikvisionCredentials
             try {
                 $enroll->ensureUser($device, $code, $name, null, false);
             } catch (\Throwable $exception) {
-                $failures[] = $label.' user: '.$exception->getMessage();
+                if (($states[$device->id] ?? null) === null) {
+                    $failures[] = $label.' user: '.$exception->getMessage();
 
-                continue;
+                    continue;
+                }
             }
-            if ($jpeg !== null) {
-                try {
-                    $enroll->syncFace($device, $code, $jpeg);
-                    $gave[] = 'the face';
-                } catch (\Throwable $exception) {
-                    $retried = false;
-                    if ($label === 'OUT') {
-                        $fromIn = $this->faceFromRole($devices, $code, Device::ROLE_IN);
-                        if (is_string($fromIn) && $fromIn !== '' && $fromIn !== $jpeg) {
-                            try {
-                                $enroll->syncFace($device, $code, $fromIn);
-                                $jpeg = $fromIn;
-                                $gave[] = 'the face';
-                                $retried = true;
-                            } catch (\Throwable) {
-                            }
+            if ($candidates !== []) {
+                $faceSynced = false;
+                $lastError = null;
+                foreach ($candidates as $candidate) {
+                    try {
+                        $enroll->syncFace($device, $code, $candidate);
+                        $gave[] = 'the face';
+                        $faceSynced = true;
+                        break;
+                    } catch (\Throwable $exception) {
+                        $lastError = $exception->getMessage();
+                    }
+                }
+                if (! $faceSynced) {
+                    $prior = $priorTemplates[$device->id] ?? null;
+                    if (is_array($prior) && $prior['model'] !== '') {
+                        try {
+                            $enroll->putSameFace($device, $code, $name, $prior['jpeg'], $prior['model']);
+                        } catch (\Throwable) {
                         }
                     }
-                    if (! $retried) {
-                        $failures[] = $label.' face: '.$exception->getMessage();
-                    }
+                    $failures[] = $label.' face: '.($lastError ?: 'Could not sync the face.');
                 }
             }
             $added = 0;
@@ -253,6 +301,10 @@ class HikvisionCredentials
             if ($added > 0) {
                 $gave[] = $added.' fingerprint'.($added === 1 ? '' : 's');
             }
+            DeviceTerminalUser::query()->updateOrCreate(
+                ['device_id' => $device->id, 'user_id' => $code],
+                ['name' => $name, 'employee_id' => $employee->id, 'dismissed_at' => null, 'synced_at' => now()],
+            );
             $notes[] = $gave === []
                 ? $label.' had nothing to write'
                 : $label.' got '.implode(' and ', $gave);
@@ -430,61 +482,33 @@ class HikvisionCredentials
             ->exists();
     }
 
-    private function faceBytes(Employee $employee): ?string
+    private function profilePhotoBytes(Employee $employee, HikvisionEnroll $enroll): ?string
     {
-        $stored = $this->storedFaceBytes($employee);
-        if ($stored !== null) {
-            return $stored;
-        }
-
         $path = trim((string) $employee->photograph_path);
         if ($path === '' || ! Storage::disk('local')->exists($path)) {
             return null;
         }
         $bytes = Storage::disk('local')->get($path);
+        if (! is_string($bytes) || $bytes === '') {
+            return null;
+        }
 
-        return is_string($bytes) && str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null;
+        return $enroll->toJpeg($bytes) ?? (str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null);
     }
 
-    /**
-     * @param  Collection<int, Device>  $devices
-     */
-    private function faceFromRole(Collection $devices, string $code, string $role): ?string
-    {
-        $device = $devices->first(fn (Device $row) => $row->punch_role === $role);
-        if (! $device instanceof Device) {
-            return null;
-        }
-        $password = $device->terminalPassword();
-        if ($password === '') {
-            return null;
-        }
-        try {
-            $template = $this->events->faceTemplate(
-                $device->terminalHost(),
-                $device->terminalUsername(),
-                $password,
-                $code,
-            );
-        } catch (\Throwable) {
-            return null;
-        }
-
-        return is_string($template['jpeg']) && str_starts_with($template['jpeg'], "\xFF\xD8\xFF")
-            ? $template['jpeg']
-            : null;
-    }
-
-    private function storedFaceBytes(Employee $employee): ?string
+    private function storedFaceBytes(Employee $employee, HikvisionEnroll $enroll): ?string
     {
         $stored = EmployeeCredential::query()
             ->where('employee_id', $employee->id)
             ->where('kind', 'face')
             ->orderBy('slot')
             ->value('content');
-        $bytes = is_string($stored) ? base64_decode($stored, true) : false;
+        $bytes = is_string($stored) ? StoredImage::bytes($stored) : null;
+        if (! is_string($bytes) || $bytes === '') {
+            return null;
+        }
 
-        return is_string($bytes) && str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null;
+        return $enroll->toJpeg($bytes) ?? (str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null);
     }
 
     /**

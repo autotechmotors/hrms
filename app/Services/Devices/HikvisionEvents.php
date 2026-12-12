@@ -716,6 +716,8 @@ class HikvisionEvents
             } elseif (preg_match('#^https?://#', $url) === 1) {
                 $pathAt = strpos($url, '/', 8);
                 $url = $pathAt === false ? $base : $base.substr($url, $pathAt);
+            } else {
+                $url = $base.'/'.ltrim($url, '/');
             }
             $jpeg = $this->pictureBytes($url, $username, $password);
         }

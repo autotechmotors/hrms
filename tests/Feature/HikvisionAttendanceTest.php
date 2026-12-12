@@ -2,17 +2,33 @@
 
 namespace Tests\Feature;
 
+use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
+use App\Models\AttendanceRule;
 use App\Models\Device;
+use App\Models\DeviceTerminalUser;
+use App\Models\Employee;
+use App\Models\EmployeeCredential;
+use App\Services\Devices\DevicePeople;
+use App\Services\Devices\DeviceRoster;
 use App\Services\Devices\DeviceSync;
+use App\Services\Devices\EmployeePush;
+use App\Services\Devices\FaceAccess;
 use App\Services\Devices\HikvisionAttendance;
 use App\Services\Devices\HikvisionAuthException;
 use App\Services\Devices\HikvisionClient;
+use App\Services\Devices\HikvisionCredentials;
+use App\Services\Devices\HikvisionEnroll;
 use App\Services\Devices\HikvisionEvents;
+use App\Services\Devices\HikvisionJobs;
+use App\Services\Devices\KeepOutRoster;
 use App\Services\Devices\PunchForward;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
 use Tests\Concerns\BuildsOrganization;
 use Tests\TestCase;
 
@@ -157,7 +173,7 @@ class HikvisionAttendanceTest extends TestCase
         });
 
         $this->assertSame(['stored' => 1, 'held' => 0, 'added' => 1, 'paused' => false], $attendance->pull());
-        $employee = \App\Models\Employee::query()->where('employee_code', 'AT7D149')->firstOrFail();
+        $employee = Employee::query()->where('employee_code', 'AT7D149')->firstOrFail();
         $this->assertSame('Ramesh', $employee->first_name);
         $this->assertSame('Patel', $employee->last_name);
         $this->assertSame(1, AttendancePunch::query()->where('employee_id', $employee->id)->count());
@@ -214,7 +230,7 @@ class HikvisionAttendanceTest extends TestCase
         });
 
         $this->assertSame(1, $attendance->pull()['added']);
-        $employee = \App\Models\Employee::query()->where('employee_code', 'Aut00741')->firstOrFail();
+        $employee = Employee::query()->where('employee_code', 'Aut00741')->firstOrFail();
         $this->assertSame('Darshit', $employee->first_name);
         $this->assertSame('Goti', $employee->last_name);
         $this->assertNotNull($employee->photograph_path);
@@ -310,7 +326,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
 
-        $result = app(\App\Services\Devices\EmployeePush::class)->collect($employee, 'face');
+        $result = app(EmployeePush::class)->collect($employee, 'face');
 
         $this->assertSame(1, $result['devices']);
         $this->assertSame('Face saved on Gate.', $result['message']);
@@ -368,15 +384,15 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
 
-        $result = app(\App\Services\Devices\EmployeePush::class)->collect($employee, 'face', null, $in);
+        $result = app(EmployeePush::class)->collect($employee, 'face', null, $in);
 
         $this->assertStringContainsString('Copied to Hikvision-(OUT).', $result['message']);
         $this->assertTrue(collect($urls)->contains(fn (string $url) => str_contains($url, '192.168.1.160') && str_contains($url, 'FaceDataRecord')));
-        $blocked = app(\App\Services\Devices\FaceAccess::class)->gateTerminals($org['company']->id);
+        $blocked = app(FaceAccess::class)->gateTerminals($org['company']->id);
         $this->assertCount(1, $blocked);
         $this->assertSame('out', $blocked->first()->punch_role);
-        $this->assertSame(1, \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->count());
-        $this->assertSame('0', \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->value('slot'));
+        $this->assertSame(1, EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->count());
+        $this->assertSame('0', EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->value('slot'));
     }
 
     public function test_a_terminal_that_refuses_the_picture_still_receives_the_face(): void
@@ -414,7 +430,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
         }));
 
-        app(\App\Services\Devices\HikvisionEnroll::class)->storeProfile($device, 'PL05', 'Nilesh Rana', null, base64_encode("\xFF\xD8\xFF\xD9"), [
+        app(HikvisionEnroll::class)->storeProfile($device, 'PL05', 'Nilesh Rana', null, base64_encode("\xFF\xD8\xFF\xD9"), [
             ['id' => 3, 'data' => base64_encode('finger-3')],
         ]);
 
@@ -491,7 +507,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
         }));
 
-        $result = app(\App\Services\Devices\DeviceRoster::class)->syncBatch($out, 0, 3);
+        $result = app(DeviceRoster::class)->syncBatch($out, 0, 3);
 
         $this->assertSame(1, $result['copied']);
         $this->assertSame(0, $result['failed']);
@@ -554,7 +570,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
         }));
 
-        $written = app(\App\Services\Devices\HikvisionCredentials::class)->shareMatchingFace(
+        $written = app(HikvisionCredentials::class)->shareMatchingFace(
             [$in, $out],
             'ATX057',
             'Nilesh',
@@ -586,7 +602,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
         }));
 
-        app(\App\Services\Devices\HikvisionEnroll::class)->setUserType($device, 'ATX057', 'Nilesh', 'blackList');
+        app(HikvisionEnroll::class)->setUserType($device, 'ATX057', 'Nilesh', 'blackList');
 
         $this->assertTrue(collect($urls)->contains(fn (string $url) => str_contains($url, 'UserInfo/SetUp')));
         $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, 'UserInfo/Modify')));
@@ -630,7 +646,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
         }));
 
-        app(\App\Services\Devices\HikvisionEnroll::class)->putSameFace($device, 'PL05', 'Nilesh Rana', "\xFF\xD8\xFF\xD9", 'MODELDATA');
+        app(HikvisionEnroll::class)->putSameFace($device, 'PL05', 'Nilesh Rana', "\xFF\xD8\xFF\xD9", 'MODELDATA');
 
         $this->assertIsString($written);
         $this->assertStringContainsString('MODELDATA', $written);
@@ -667,7 +683,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
 
-        $result = app(\App\Services\Devices\EmployeePush::class)->collect($employee, 'face', null, $device);
+        $result = app(EmployeePush::class)->collect($employee, 'face', null, $device);
 
         $this->assertSame(1, $result['devices']);
         $this->assertSame(2, $captures);
@@ -709,7 +725,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
 
-        app(\App\Services\Devices\EmployeePush::class)->collect($employee, 'face', null, $device);
+        app(EmployeePush::class)->collect($employee, 'face', null, $device);
 
         $this->assertTrue(collect($urls)->contains(fn (string $url) => str_starts_with($url, 'http://103.214.226.146:18081/face.jpg')));
         $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, '192.168.1.160')));
@@ -746,7 +762,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
 
-        $result = app(\App\Services\Devices\EmployeePush::class)->collect($employee, 'face', null, $device);
+        $result = app(EmployeePush::class)->collect($employee, 'face', null, $device);
 
         $this->assertSame(1, $result['devices']);
         $this->assertDatabaseHas('employee_credentials', ['employee_id' => $employee->id, 'kind' => 'face']);
@@ -767,7 +783,7 @@ class HikvisionAttendanceTest extends TestCase
             'ip_address' => '192.168.1.156',
             'status' => 'online',
         ]);
-        \App\Models\DeviceTerminalUser::query()->create([
+        DeviceTerminalUser::query()->create([
             'device_id' => $device->id,
             'user_id' => 'AT0010',
             'name' => 'Neha Bonsal',
@@ -787,7 +803,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
 
-        app(\App\Services\Devices\EmployeePush::class)->collect($employee, 'face');
+        app(EmployeePush::class)->collect($employee, 'face');
 
         $this->assertStringContainsString('CaptureFaceData', $urls[0]);
         $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, 'UserInfo')));
@@ -817,7 +833,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
 
-        $push = app(\App\Services\Devices\EmployeePush::class);
+        $push = app(EmployeePush::class);
         $this->assertSame(0, $push->sync($employee));
         $this->assertSame(0, $records);
         $this->assertSame(1, $push->saveToTerminals($employee));
@@ -949,7 +965,7 @@ class HikvisionAttendanceTest extends TestCase
         config(['devices.forward_token' => 'secrettoken', 'hikvision.register_id' => 'HIK1921681156']);
         $org = $this->makeCompany('HIK');
         $employee = $this->makeEmployee($org, '900001');
-        \App\Models\AttendanceRule::query()->create([
+        AttendanceRule::query()->create([
             'company_id' => $org['company']->id,
             'grace_minutes' => 0,
             'mark_absent_without_punch' => true,
@@ -1044,11 +1060,11 @@ class HikvisionAttendanceTest extends TestCase
 
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
-        $jobs = \Mockery::mock(\App\Services\Devices\HikvisionJobs::class);
+        $jobs = \Mockery::mock(HikvisionJobs::class);
         $jobs->shouldReceive('dispatchAndWait')->never();
-        $this->app->instance(\App\Services\Devices\HikvisionJobs::class, $jobs);
+        $this->app->instance(HikvisionJobs::class, $jobs);
 
-        $this->assertSame(1, app(\App\Services\Devices\EmployeePush::class)->saveToTerminals($employee));
+        $this->assertSame(1, app(EmployeePush::class)->saveToTerminals($employee));
         $this->assertTrue(collect($urls)->contains(fn (string $url) => str_starts_with($url, 'http://103.214.226.146:18080/')));
         $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, '192.168.1.156')));
     }
@@ -1086,13 +1102,13 @@ class HikvisionAttendanceTest extends TestCase
             'ip_address' => '192.168.1.156',
             'status' => 'online',
         ]);
-        $jobs = \Mockery::mock(\App\Services\Devices\HikvisionJobs::class);
+        $jobs = \Mockery::mock(HikvisionJobs::class);
         $jobs->shouldReceive('dispatchAndWait')->once()->withArgs(function (array $job): bool {
             return $job['kind'] === 'profile' && $job['code'] === 'AT0099';
         })->andReturn(['status' => 'done', 'message' => '']);
-        $this->app->instance(\App\Services\Devices\HikvisionJobs::class, $jobs);
+        $this->app->instance(HikvisionJobs::class, $jobs);
 
-        $this->assertSame(1, app(\App\Services\Devices\EmployeePush::class)->saveToTerminals($employee));
+        $this->assertSame(1, app(EmployeePush::class)->saveToTerminals($employee));
     }
 
     public function test_missing_faces_and_fingers_are_copied_from_the_terminal_without_passwords(): void
@@ -1218,7 +1234,7 @@ class HikvisionAttendanceTest extends TestCase
             ->expectsOutputToContain('Employees added: 1.')
             ->assertSuccessful();
 
-        $employee = \App\Models\Employee::query()->where('employee_code', 'AUTO009')->first();
+        $employee = Employee::query()->where('employee_code', 'AUTO009')->first();
         $this->assertNotNull($employee);
         $this->assertSame('Ravi', $employee->first_name);
         $this->assertSame('Patel', $employee->last_name);
@@ -1247,7 +1263,7 @@ class HikvisionAttendanceTest extends TestCase
             'password' => 'from-settings',
             'status' => 'online',
         ]);
-        \App\Models\DeviceTerminalUser::query()->create([
+        DeviceTerminalUser::query()->create([
             'device_id' => $device->id,
             'user_id' => 'AT0010',
             'name' => 'Neha Bonsal',
@@ -1267,7 +1283,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
         }));
 
-        app(\App\Services\Devices\EmployeePush::class)->collect($employee, 'face');
+        app(EmployeePush::class)->collect($employee, 'face');
 
         $this->assertStringStartsWith('http://10.1.1.5:90/', $urls[0]);
     }
@@ -1288,7 +1304,7 @@ class HikvisionAttendanceTest extends TestCase
             'ip_address' => '192.168.1.156',
             'status' => 'online',
         ]);
-        $credential = \App\Models\EmployeeCredential::query()->create([
+        $credential = EmployeeCredential::query()->create([
             'employee_id' => $employee->id,
             'kind' => 'finger',
             'slot' => '2',
@@ -1301,7 +1317,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1, 'statusString' => 'OK'])];
         }));
 
-        app(\App\Services\Devices\EmployeePush::class)->removeCredential($employee, $credential);
+        app(EmployeePush::class)->removeCredential($employee, $credential);
 
         $this->assertTrue(collect($urls)->contains(fn (string $url) => str_contains($url, 'FingerPrint/Delete')));
         $this->assertDatabaseMissing('employee_credentials', ['id' => $credential->id]);
@@ -1359,8 +1375,8 @@ class HikvisionAttendanceTest extends TestCase
         $this->assertSame('out', $punches[1]->direction);
         $this->assertSame($out->id, $punches[1]->device_id);
 
-        app(DeviceSync::class)->rebuild($employee, \Carbon\Carbon::parse('2026-11-25', 'Asia/Kolkata'));
-        $day = \App\Models\AttendanceDay::query()->where('employee_id', $employee->id)->whereDate('work_date', '2026-11-25')->first();
+        app(DeviceSync::class)->rebuild($employee, Carbon::parse('2026-11-25', 'Asia/Kolkata'));
+        $day = AttendanceDay::query()->where('employee_id', $employee->id)->whereDate('work_date', '2026-11-25')->first();
         $this->assertSame('09:05:00', substr((string) $day->punch_in, 0, 8));
         $this->assertSame('18:10:00', substr((string) $day->punch_out, 0, 8));
     }
@@ -1430,19 +1446,19 @@ class HikvisionAttendanceTest extends TestCase
         $this->assertNotNull($punch);
         $this->assertSame($employee->id, $punch->employee_id);
         $this->assertSame('out', $punch->direction);
-        $day = \App\Models\AttendanceDay::query()->where('employee_id', $employee->id)->whereDate('work_date', '2026-11-25')->first();
+        $day = AttendanceDay::query()->where('employee_id', $employee->id)->whereDate('work_date', '2026-11-25')->first();
         $this->assertSame('18:20:00', substr((string) $day->punch_out, 0, 8));
     }
 
     public function test_only_out_terminal_people_remain_and_their_face_stays(): void
     {
-        $this->app->instance(\App\Services\Devices\HikvisionClient::class, new \App\Services\Devices\HikvisionClient(function () {
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function () {
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
         }));
         $org = $this->makeCompany('KEEP');
         $kept = $this->makeEmployee($org, 'OUT1');
         $extra = $this->makeEmployee($org, 'OLD9');
-        \App\Models\EmployeeCredential::query()->create([
+        EmployeeCredential::query()->create([
             'employee_id' => $kept->id,
             'kind' => 'face',
             'slot' => '0',
@@ -1464,20 +1480,20 @@ class HikvisionAttendanceTest extends TestCase
             'punch_role' => 'in',
             'status' => 'online',
         ]);
-        \App\Models\DeviceTerminalUser::query()->create([
+        DeviceTerminalUser::query()->create([
             'device_id' => $out->id,
             'user_id' => 'OUT1',
             'name' => 'Kept',
             'employee_id' => $kept->id,
         ]);
-        \App\Models\DeviceTerminalUser::query()->create([
+        DeviceTerminalUser::query()->create([
             'device_id' => $in->id,
             'user_id' => 'OLD9',
             'name' => 'Extra',
             'employee_id' => $extra->id,
         ]);
 
-        $result = app(\App\Services\Devices\KeepOutRoster::class)->run(true);
+        $result = app(KeepOutRoster::class)->run(true);
 
         $this->assertSame(1, $result['kept']);
         $this->assertSame(1, $result['removed']);
@@ -1585,7 +1601,7 @@ class HikvisionAttendanceTest extends TestCase
             'punch_role' => 'out',
             'status' => 'online',
         ]);
-        \App\Models\DeviceTerminalUser::query()->create([
+        DeviceTerminalUser::query()->create([
             'device_id' => $out->id,
             'user_id' => '900001',
             'name' => 'New Person',
@@ -1593,7 +1609,7 @@ class HikvisionAttendanceTest extends TestCase
         ]);
         $jpeg = "\xFF\xD8\xFF\xD9";
         $bodies = [];
-        $this->app->instance(\App\Services\Devices\HikvisionClient::class, new \App\Services\Devices\HikvisionClient(function (string $method, string $url, $body) use (&$bodies, $jpeg) {
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url, $body) use (&$bodies, $jpeg) {
             $bodies[] = ['method' => $method, 'url' => $url, 'body' => $body];
             if (str_contains($url, 'UserInfo/Search')) {
                 return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => [
@@ -1620,7 +1636,7 @@ class HikvisionAttendanceTest extends TestCase
             return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
         }));
 
-        $result = app(\App\Services\Devices\HikvisionCredentials::class)->mirrorFaces($in, $out);
+        $result = app(HikvisionCredentials::class)->mirrorFaces($in, $out);
 
         $this->assertSame(1, $result['restored']);
         $this->assertSame(0, $result['failed']);
@@ -1635,7 +1651,7 @@ class HikvisionAttendanceTest extends TestCase
 
     public function test_a_drifted_door_clock_is_set_to_the_application_time(): void
     {
-        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-11-27 10:30:00', 'Asia/Kolkata'));
+        Carbon::setTestNow(Carbon::parse('2026-11-27 10:30:00', 'Asia/Kolkata'));
         config(['app.timezone' => 'Asia/Kolkata']);
         $puts = [];
         $events = new HikvisionEvents(new HikvisionClient(function (string $method, string $url, array|string|null $body) use (&$puts) {
@@ -1656,7 +1672,7 @@ class HikvisionAttendanceTest extends TestCase
         $this->assertCount(1, $puts);
         $this->assertStringContainsString('<timeZone>CST-5:30:00</timeZone>', $puts[0]);
         $this->assertStringContainsString('2026-11-27T10:30', $puts[0]);
-        \Carbon\Carbon::setTestNow();
+        Carbon::setTestNow();
     }
 
     public function test_sync_fills_a_missing_out_face_and_finger_without_the_in_model(): void
@@ -1784,8 +1800,8 @@ class HikvisionAttendanceTest extends TestCase
         $this->assertCount(2, $fingers);
         $this->assertSame('QUJD', data_get($fingers[0]['body'], 'FingerPrintCfg.fingerData'));
         $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, 'UserInfo/Modify')));
-        $this->assertSame(1, \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->count());
-        $this->assertSame(1, \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'finger')->where('slot', '1')->count());
+        $this->assertSame(1, EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->count());
+        $this->assertSame(1, EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'finger')->where('slot', '1')->count());
     }
 
     public function test_sync_clears_a_rejected_face_picture_and_retries(): void
@@ -1798,7 +1814,7 @@ class HikvisionAttendanceTest extends TestCase
         $org = $this->makeCompany('HIK');
         $hr = $this->makeUser('hr-admin', $org['company']);
         $employee = $this->makeEmployee($org, 'AT7D008');
-        \App\Models\EmployeeCredential::query()->create([
+        EmployeeCredential::query()->create([
             'employee_id' => $employee->id,
             'kind' => 'face',
             'slot' => '0',
@@ -1882,7 +1898,243 @@ class HikvisionAttendanceTest extends TestCase
         $this->assertGreaterThanOrEqual(4, $posts);
     }
 
-    private function postScan(string $ip, string $at, int $serial): \Illuminate\Testing\TestResponse
+    public function test_sync_converts_png_profile_photo_and_never_sends_json_face_data(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        Storage::fake('local');
+        $org = $this->makeCompany('HIK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'AT7D009');
+
+        $gd = imagecreatetruecolor(120, 120);
+        ob_start();
+        imagepng($gd);
+        $png = (string) ob_get_clean();
+        imagedestroy($gd);
+        $photoPath = 'employee-photos/'.$employee->id.'/profile.png';
+        Storage::disk('local')->put($photoPath, $png);
+        $employee->update(['photograph_path' => $photoPath]);
+
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+
+        $faceUploads = [];
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url, array|string|null $body = null) use (&$faceUploads) {
+            if (str_contains($url, 'UserInfo/Search')) {
+                return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => []]])];
+            }
+            if (str_contains($url, 'FaceDataRecord') || str_contains($url, 'FDSetUp')) {
+                if (is_array($body) && array_key_exists('faceData', $body)) {
+                    return ['status' => 400, 'body' => json_encode(['statusCode' => 6, 'errorMsg' => 'faceURL'])];
+                }
+                $faceUploads[] = ['url' => $url, 'body' => $body];
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.biometrics.sync', $employee))
+            ->assertOk()
+            ->assertJsonPath('message', 'IN got the face. OUT got the face. This record saved the face.');
+
+        $this->assertCount(2, $faceUploads);
+        $this->assertTrue(is_string($faceUploads[0]['body']) && str_contains($faceUploads[0]['body'], 'FaceImage'));
+        $this->assertTrue(is_string($faceUploads[1]['body']) && str_contains($faceUploads[1]['body'], 'FaceImage'));
+    }
+
+    public function test_sync_retries_finger_overwrite_and_ignores_manual_modeling_failure(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        $org = $this->makeCompany('HIK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'AT7D010');
+        EmployeeCredential::query()->create([
+            'employee_id' => $employee->id,
+            'kind' => 'face',
+            'slot' => '0',
+            'content' => base64_encode("\xFF\xD8\xFF\xD9"),
+        ]);
+        EmployeeCredential::query()->create([
+            'employee_id' => $employee->id,
+            'kind' => 'finger',
+            'slot' => '1',
+            'content' => 'QUJD',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+
+        $fingerCalls = 0;
+        $fingerDeleted = false;
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url) use (&$fingerCalls, &$fingerDeleted) {
+            if (str_contains($url, 'UserInfo/Search')) {
+                return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => []]])];
+            }
+            if (str_contains($url, 'manualModeling')) {
+                return ['status' => 200, 'body' => json_encode(['ModelingStatus' => ['status' => 'failed']])];
+            }
+            if (str_contains($url, 'FingerPrint/Delete')) {
+                $fingerDeleted = true;
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+            if (str_contains($url, 'FingerPrint/SetUp')) {
+                $fingerCalls++;
+                if ($fingerCalls <= 2) {
+                    return ['status' => 400, 'body' => json_encode(['statusCode' => 6, 'subStatusCode' => 'invalidOperation'])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.biometrics.sync', $employee))
+            ->assertOk()
+            ->assertJsonPath('message', 'IN got the face and 1 fingerprint. OUT got the face and 1 fingerprint. This record saved the face.');
+
+        $this->assertTrue($fingerDeleted);
+        $this->assertGreaterThanOrEqual(4, $fingerCalls);
+    }
+
+    public function test_sync_falls_back_to_profile_photo_when_terminal_face_is_rejected_on_out(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        Storage::fake('local');
+        $org = $this->makeCompany('HIK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'AT7D011');
+
+        $gd = imagecreatetruecolor(120, 120);
+        ob_start();
+        imagejpeg($gd, null, 90);
+        $profileJpeg = (string) ob_get_clean();
+        imagedestroy($gd);
+        $photoPath = 'employee-photos/'.$employee->id.'/profile.jpg';
+        Storage::disk('local')->put($photoPath, $profileJpeg);
+        $employee->update(['photograph_path' => $photoPath]);
+
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+
+        $inFace = "\xFF\xD8\xFF\xE0IN_STUB\xFF\xD9";
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url, array|string|null $body = null) use ($inFace) {
+            if (str_contains($url, 'UserInfo/Search')) {
+                if (str_contains($url, '192.168.1.156')) {
+                    return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => [[
+                        'employeeNo' => 'AT7D011',
+                        'name' => 'Test AT7D011',
+                        'numOfFace' => 1,
+                        'numOfFP' => 0,
+                        'userType' => 'normal',
+                    ]]]])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => []]])];
+            }
+            if (str_contains($url, 'FDSearch') && ! str_contains($url, 'Delete')) {
+                return ['status' => 200, 'body' => json_encode(['MatchList' => [[
+                    'faceURL' => 'http://192.168.1.156/face.jpg',
+                    'modelData' => '',
+                ]]])];
+            }
+            if ($method === 'GET' && ! str_contains($url, 'manualModeling')) {
+                return ['status' => 200, 'body' => $inFace];
+            }
+            if ((str_contains($url, 'FaceDataRecord') || str_contains($url, 'FDSetUp')) && str_contains($url, '192.168.1.160')) {
+                if (is_string($body) && str_contains($body, 'IN_STUB')) {
+                    return ['status' => 400, 'body' => json_encode(['statusCode' => 6, 'subStatusCode' => 'saveFacePic'])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.biometrics.sync', $employee))
+            ->assertOk()
+            ->assertJsonPath('message', 'IN got the face. OUT got the face. This record saved the face.');
+    }
+
+    private function postScan(string $ip, string $at, int $serial): TestResponse
     {
         return $this->postJson('/hikvision-events/secrettoken', [
             'ipAddress' => $ip,
@@ -1905,7 +2157,7 @@ class HikvisionAttendanceTest extends TestCase
             new HikvisionEvents(new HikvisionClient($request)),
             app(DeviceSync::class),
             app(PunchForward::class),
-            app(\App\Services\Devices\DevicePeople::class),
+            app(DevicePeople::class),
         );
     }
 }

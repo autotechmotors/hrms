@@ -267,18 +267,8 @@ class EmployeeController extends Controller
     public function syncBiometrics(Employee $employee, HikvisionCredentials $credentials): JsonResponse
     {
         $this->authorize('update', $employee);
-        set_time_limit(120);
-        try {
-            $result = $credentials->syncEmployee($employee);
-        } catch (RuntimeException $exception) {
-            return response()->json([
-                'message' => $exception->getMessage() ?: 'The face and fingerprint could not be synced.',
-            ], 422);
-        } catch (\Throwable) {
-            return response()->json(['message' => 'The face and fingerprint could not be synced. Try again.'], 422);
-        }
 
-        return response()->json(['message' => $result['message']]);
+        return $this->runBiometricSync($employee, $credentials);
     }
 
     public function credentialState(Employee $employee): JsonResponse
@@ -365,6 +355,14 @@ class EmployeeController extends Controller
             return response()->json(['message' => 'That person could not be synced.'], 422);
         }
 
+        return $this->runBiometricSync($employee, $credentials, ['id' => $employee->id]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     */
+    private function runBiometricSync(Employee $employee, HikvisionCredentials $credentials, array $extra = []): JsonResponse
+    {
         set_time_limit(120);
         try {
             $result = $credentials->syncEmployee($employee);
@@ -376,10 +374,7 @@ class EmployeeController extends Controller
             return response()->json(['message' => 'The face and fingerprint could not be synced. Try again.'], 422);
         }
 
-        return response()->json([
-            'message' => $result['message'],
-            'id' => $employee->id,
-        ]);
+        return response()->json(array_merge(['message' => $result['message']], $extra));
     }
 
     public function bulkDoors(Request $request, FaceAccess $faces): JsonResponse
