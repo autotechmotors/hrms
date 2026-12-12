@@ -70,7 +70,7 @@
                             </div>
                         </a>
                     </td>
-                    <td>@include('partials.copy-field', ['value' => $employee->employee_code, 'display' => \App\Models\Employee::maskCredential($employee->employee_code), 'compact' => true, 'aria' => 'Employee ID'])</td>
+                    <td>@include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])</td>
                     <td>@include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])</td>
                     <td><span class="b {{ $badge }}">{{ $status }}</span></td>
                     <td>
@@ -183,7 +183,7 @@
                     </div>
                 </a>
                 <div class="el-card-creds">
-                    @include('partials.copy-field', ['value' => $employee->employee_code, 'display' => \App\Models\Employee::maskCredential($employee->employee_code), 'compact' => true, 'aria' => 'Employee ID'])
+                    @include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])
                     @include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])
                     @if($employee->generated_password)
                         @include('partials.copy-btn', [

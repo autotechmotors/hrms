@@ -183,7 +183,7 @@ class EmployeeSearchAndCredentialsTest extends TestCase
             ->assertSee('Monthly Sheet');
     }
 
-    public function test_employee_list_masks_id_and_password_while_copy_button_preserves_full_values(): void
+    public function test_employee_list_shows_full_id_and_masks_password_while_copy_button_preserves_full_values(): void
     {
         $org = $this->makeCompany('AUT');
         $hr = $this->makeUser('hr-admin', $org['company']);
@@ -191,17 +191,16 @@ class EmployeeSearchAndCredentialsTest extends TestCase
         $employee = $this->makeEmployee($org, 'AT0269');
         $employee->forceFill(['generated_password' => 'jiten0269'])->save();
 
-        $this->assertSame('****269', Employee::maskCredential('AT0269'));
         $this->assertSame('****269', Employee::maskCredential('jiten0269'));
         $this->assertSame('****A12', Employee::maskCredential('A12'));
         $this->assertSame('', Employee::maskCredential(''));
 
         $response = $this->actingAsScoped($hr)->get(route('employees.index'));
         $response->assertOk();
+        $response->assertSee('>AT0269<', false);
         $response->assertSee('****269');
         $response->assertSee('data-copy="AT0269"', false);
         $response->assertSee('data-copy="jiten0269"', false);
-        $response->assertDontSee('>AT0269<', false);
         $response->assertDontSee('>jiten0269<', false);
     }
 

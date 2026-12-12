@@ -22,7 +22,7 @@ These are on the employee form and are saved with the employee.
 ## List & Search
 
 - Employee list search (`Employee::scopeSearch`) splits multi-word queries by spaces so full name combinations (`first_name`, `middle_name`, `last_name`), `employee_code`, `email`, and phone/alternate phone match consistently across Employees and related modules.
-- In the Employees list (`employees/_list.blade.php`), `employee_code` and `generated_password` display masked as `****xyz` (last 3 characters visible via `Employee::maskCredential`) while the Copy button copies the full unmasked credential (`partials/copy-field.blade.php`).
+- In the Employees list (`employees/_list.blade.php`), `employee_code` displays in full while `generated_password` displays masked as `****xyz` (last 3 characters visible via `Employee::maskCredential`) and the Copy button copies the full unmasked credential (`partials/copy-field.blade.php`).
 
 ## Code
 
