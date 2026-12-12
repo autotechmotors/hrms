@@ -401,7 +401,7 @@ class HikvisionEvents
         $position = 0;
         $pages = 0;
         $people = [];
-        while ($pages < 40) {
+        while ($pages < 120) {
             $pages++;
             $response = $this->client->call('POST', $base.'/ISAPI/AccessControl/UserInfo/Search?format=json', $username, $password, [
                 'UserInfoSearchCond' => [
@@ -553,17 +553,42 @@ class HikvisionEvents
 
     public function userCount(string $host, string $username, string $password): ?int
     {
+        return $this->userStats($host, $username, $password)['users'] ?? null;
+    }
+
+    /**
+     * Live user, face, fingerprint, and card counts from a Hikvision terminal.
+     *
+     * @return array{users: int, faces: int, fingers: int, cards: int}|null
+     */
+    public function userStats(string $host, string $username, string $password): ?array
+    {
         try {
-            $response = $this->client->call('GET', $this->baseUrl($host).'/ISAPI/AccessControl/UserInfo/Count?format=json', $username, $password);
+            $response = $this->client->call('GET', $this->baseUrl($host).'/ISAPI/AccessControl/UserInfo/Count?format=json', $username, $password, null, 6);
         } catch (\Throwable) {
             return null;
+        }
+        if ($response['status'] === 401) {
+            throw new HikvisionAuthException('Hikvision login was refused for '.$host.'.');
         }
         if ($response['status'] !== 200) {
             return null;
         }
-        $number = data_get(json_decode($response['body'], true), 'UserInfoCount.userNumber');
+        $data = data_get(json_decode($response['body'], true), 'UserInfoCount');
+        if (! is_array($data)) {
+            return null;
+        }
+        $users = $data['userNumber'] ?? null;
+        if (! is_numeric($users)) {
+            return null;
+        }
 
-        return is_numeric($number) ? (int) $number : null;
+        return [
+            'users' => (int) $users,
+            'faces' => is_numeric($data['bindFaceUserNumber'] ?? null) ? (int) $data['bindFaceUserNumber'] : 0,
+            'fingers' => is_numeric($data['bindFingerprintUserNumber'] ?? null) ? (int) $data['bindFingerprintUserNumber'] : 0,
+            'cards' => is_numeric($data['bindCardUserNumber'] ?? null) ? (int) $data['bindCardUserNumber'] : 0,
+        ];
     }
 
     /**

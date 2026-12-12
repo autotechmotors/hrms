@@ -5,6 +5,10 @@
         $pc = $localPc ?? ['available' => false];
         $showPc = $canEdit && ($pc['available'] ?? false);
         $autoOn = (bool) ($pc['autostart'] ?? false);
+        $hikvisionDevices = $devices->filter(fn ($d) => $d->isHikvision())->values();
+        $defaultSource = $hikvisionDevices->first(fn ($d) => $d->punch_role === \App\Models\Device::ROLE_IN) ?? $hikvisionDevices->first();
+        $defaultTarget = $hikvisionDevices->first(fn ($d) => $d->punch_role === \App\Models\Device::ROLE_OUT && (! $defaultSource || $d->id !== $defaultSource->id))
+            ?? $hikvisionDevices->first(fn ($d) => ! $defaultSource || $d->id !== $defaultSource->id);
     @endphp
 
     <div class="ph">
@@ -45,6 +49,14 @@
                 <div class="dv-kpi">
                     <small>Enrolled people</small>
                     <b>{{ $enrolledCount }}</b>
+                </div>
+                <div class="dv-kpi">
+                    <small>Live machine users</small>
+                    <b id="dvLiveUsersTotal">{{ $hikvisionDevices->isEmpty() ? '—' : 'Checking...' }}</b>
+                </div>
+                <div class="dv-kpi">
+                    <small>IN vs OUT gap</small>
+                    <b id="dvLiveGap">{{ $hikvisionDevices->count() >= 2 ? 'Checking...' : '—' }}</b>
                 </div>
             </div>
         </section>
@@ -109,12 +121,92 @@
             </section>
         @endif
 
+        @if ($canEdit && $hikvisionDevices->count() >= 2)
+            <section class="card dv-transfer" id="dvTransferCard"
+                data-prepare="{{ route('devices.transfer.prepare') }}"
+                data-step="{{ route('devices.transfer.step') }}">
+                <header class="dv-transfer-head">
+                    <div>
+                        <h3>{{ __('Sync between devices') }}</h3>
+                        <p>{{ __('Copy users, faces, and fingerprints from one device to another in smooth background batches.') }}</p>
+                    </div>
+                </header>
+                <div class="dv-transfer-form">
+                    <label>
+                        <span>{{ __('From device (Source)') }}</span>
+                        <select class="in" id="dvTransferSource">
+                            @foreach ($hikvisionDevices as $terminal)
+                                <option value="{{ $terminal->id }}" @selected($defaultSource && $terminal->id === $defaultSource->id)>
+                                    {{ $terminal->name }} ({{ $terminal->roleLabel() }})
+                                </option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <div class="dv-transfer-swap">
+                        <button class="btn" type="button" id="dvTransferSwap" title="{{ __('Swap source and target') }}">⇄</button>
+                    </div>
+                    <label>
+                        <span>{{ __('To device (Target)') }}</span>
+                        <select class="in" id="dvTransferTarget">
+                            @foreach ($hikvisionDevices as $terminal)
+                                <option value="{{ $terminal->id }}" @selected($defaultTarget && $terminal->id === $defaultTarget->id)>
+                                    {{ $terminal->name }} ({{ $terminal->roleLabel() }})
+                                </option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <label>
+                        <span>{{ __('Data to sync') }}</span>
+                        <select class="in" id="dvTransferScope">
+                            <option value="both" selected>{{ __('Face & Finger') }}</option>
+                            <option value="face">{{ __('Face only') }}</option>
+                            <option value="finger">{{ __('Finger only') }}</option>
+                        </select>
+                    </label>
+                    <label>
+                        <span>{{ __('Sync mode') }}</span>
+                        <select class="in" id="dvTransferMode">
+                            <option value="missing" selected>{{ __('Only missing on target (Fast)') }}</option>
+                            <option value="all">{{ __('Overwrite all from source') }}</option>
+                        </select>
+                    </label>
+                    <div class="dv-transfer-actions">
+                        <button class="btn pr" type="button" id="dvTransferStart">
+                            <x-i name="play" :size="14" />{{ __('Start sync') }}
+                        </button>
+                        <button class="btn" type="button" id="dvTransferPause" hidden>{{ __('Pause') }}</button>
+                        <button class="btn dv-danger" type="button" id="dvTransferStop" hidden>{{ __('Stop') }}</button>
+                    </div>
+                </div>
+
+                <div class="dv-transfer-progress" id="dvTransferProgress" hidden>
+                    <div class="dv-transfer-summary">
+                        <span id="dvTransferSummaryText"></span>
+                        <strong id="dvTransferPercent">0%</strong>
+                    </div>
+                    <div class="dv-bar"><div class="dv-bar-fill" id="dvTransferBar" style="width:0%"></div></div>
+                    <div class="dv-transfer-stats">
+                        <span>{{ __('Processed') }}: <b id="dvStatProcessed">0 / 0</b></span>
+                        <span>{{ __('Synced') }}: <b id="dvStatSynced">0</b></span>
+                        <span>{{ __('Failed') }}: <b id="dvStatFailed">0</b></span>
+                        <span id="dvStatCurrentWrap">{{ __('Current') }}: <b id="dvStatCurrent">—</b></span>
+                    </div>
+                    <div class="dv-transfer-errors" id="dvTransferErrors" hidden></div>
+                </div>
+            </section>
+        @endif
+
         <section class="card ef-sec dv-list-card">
-            <header>
+            <header class="dv-list-head">
                 <div>
                     <h3>{{ __('All devices') }}</h3>
-                    <p>{{ $devices->count() }} {{ \Illuminate\Support\Str::plural('terminal', $devices->count()) }} · open one to enroll employees</p>
+                    <p>{{ $devices->count() }} {{ \Illuminate\Support\Str::plural('terminal', $devices->count()) }} · live machine counts load automatically</p>
                 </div>
+                @if ($hikvisionDevices->isNotEmpty())
+                    <button class="btn" type="button" id="dvRefreshCounts">
+                        <x-i name="reset" :size="14" />{{ __('Refresh counts') }}
+                    </button>
+                @endif
             </header>
 
             @if ($devices->isEmpty())
@@ -134,19 +226,27 @@
                         @php
                             $statusClass = $device->status === 'online' ? 'ok' : ($device->status === 'offline' ? 'er' : 'wn');
                         @endphp
-                        <article class="dv-tile">
+                        <article class="dv-tile" data-device-id="{{ $device->id }}" data-device-role="{{ $device->punch_role }}" @if($device->isHikvision()) data-device-stats="{{ route('devices.stats', $device) }}" @endif>
                             <a class="dv-tile-main" href="{{ route('devices.show', $device) }}">
                                 <span class="dv-mark sm"><x-i name="cpu" :size="18" /></span>
                                 <div class="dv-tile-copy">
                                     <div class="dv-tile-top">
                                         <h4>{{ $device->name }}</h4>
-                                        <span class="b {{ $statusClass }}">{{ ucfirst($device->status) }}</span>
+                                        <span class="b {{ $statusClass }}" data-device-badge>{{ ucfirst($device->status) }}</span>
                                     </div>
                                     <p>{{ $device->place ?: 'No place' }} · {{ $device->brandLabel() }} · {{ $device->roleLabel() }} · {{ $device->port ? 'Port '.$device->port : 'Port 80' }}</p>
+                                    @if ($device->isHikvision())
+                                        <div class="dv-live-counts" data-device-counts>
+                                            <span class="dv-count-chip"><em>{{ __('Machine users') }}</em> <b data-count="users">…</b></span>
+                                            <span class="dv-count-chip"><em>{{ __('Faces') }}</em> <b data-count="faces">…</b></span>
+                                            <span class="dv-count-chip"><em>{{ __('Fingers') }}</em> <b data-count="fingers">…</b></span>
+                                            <span class="dv-count-chip is-muted"><em>{{ __('HRMS') }}</em> <b>{{ $device->users_count }}</b></span>
+                                        </div>
+                                    @endif
                                     <div class="dv-tile-meta">
-                                        <span>{{ $device->users_count }} enrolled</span>
+                                        <span>{{ $device->users_count }} enrolled in HRMS</span>
                                         <span>ID {{ $device->register_id ?: config('devices.register_id') }}</span>
-                                        <span>{{ \App\Support\Clock::dateTime($device->last_checked_at) }}</span>
+                                        <span data-device-checked>{{ \App\Support\Clock::dateTime($device->last_checked_at) }}</span>
                                     </div>
                                 </div>
                             </a>

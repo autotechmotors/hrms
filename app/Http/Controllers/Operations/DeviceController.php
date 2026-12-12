@@ -69,6 +69,72 @@ class DeviceController extends Controller
         return back()->with($result['ok'] ? 'success' : 'error', $result['message']);
     }
 
+    public function stats(Request $request, Device $device, DeviceRoster $roster): JsonResponse
+    {
+        $this->authorizeDevicesView();
+        abort_unless((int) $device->company_id === $this->companyId(), 404);
+
+        return response()->json($roster->liveStats($device));
+    }
+
+    public function prepareTransfer(Request $request, DeviceRoster $roster): JsonResponse
+    {
+        $this->authorizeDevices();
+        $data = $request->validate([
+            'source_id' => ['required', 'integer', 'different:target_id'],
+            'target_id' => ['required', 'integer'],
+            'mode' => ['nullable', Rule::in(['missing', 'all'])],
+            'scope' => ['nullable', Rule::in(['both', 'face', 'finger'])],
+        ]);
+        $companyId = $this->companyId();
+        $source = Device::query()->where('company_id', $companyId)->findOrFail($data['source_id']);
+        $target = Device::query()->where('company_id', $companyId)->findOrFail($data['target_id']);
+        set_time_limit(90);
+
+        try {
+            $result = $roster->prepareTransfer(
+                $source,
+                $target,
+                (string) ($data['mode'] ?? 'missing'),
+                (string) ($data['scope'] ?? 'both'),
+            );
+        } catch (Throwable $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
+
+    public function stepTransfer(Request $request, DeviceRoster $roster): JsonResponse
+    {
+        $this->authorizeDevices();
+        $data = $request->validate([
+            'source_id' => ['required', 'integer', 'different:target_id'],
+            'target_id' => ['required', 'integer'],
+            'sync_id' => ['required', 'string', 'max:64'],
+            'offset' => ['nullable', 'integer', 'min:0'],
+            'batch_size' => ['nullable', 'integer', 'min:1', 'max:10'],
+        ]);
+        $companyId = $this->companyId();
+        $source = Device::query()->where('company_id', $companyId)->findOrFail($data['source_id']);
+        $target = Device::query()->where('company_id', $companyId)->findOrFail($data['target_id']);
+        set_time_limit(90);
+
+        try {
+            $result = $roster->stepTransfer(
+                $source,
+                $target,
+                (string) $data['sync_id'],
+                (int) ($data['offset'] ?? 0),
+                (int) ($data['batch_size'] ?? 3),
+            );
+        } catch (Throwable $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
+
     public function sync(Request $request, Device $device, DeviceRoster $roster): JsonResponse|RedirectResponse
     {
         $this->authorizeDevices();

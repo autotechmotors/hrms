@@ -2307,6 +2307,175 @@ class HikvisionAttendanceTest extends TestCase
             ->assertDontSee($mismatched->employee_code);
     }
 
+    public function test_devices_page_loads_live_stats_and_transfers_missing_people_between_devices(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        $org = $this->makeCompany('HIK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $in = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'unknown',
+        ]);
+        $out = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'unknown',
+        ]);
+
+        $writtenFaces = [];
+        $writtenFingers = [];
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url, array|string|null $body = null) use (&$writtenFaces, &$writtenFingers) {
+            if (str_contains($url, 'UserInfo/Count')) {
+                if (str_contains($url, '192.168.1.156')) {
+                    return ['status' => 200, 'body' => json_encode(['UserInfoCount' => [
+                        'userNumber' => 990,
+                        'bindFaceUserNumber' => 897,
+                        'bindFingerprintUserNumber' => 879,
+                        'bindCardUserNumber' => 899,
+                    ]])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['UserInfoCount' => [
+                    'userNumber' => 459,
+                    'bindFaceUserNumber' => 437,
+                    'bindFingerprintUserNumber' => 426,
+                    'bindCardUserNumber' => 428,
+                ]])];
+            }
+            if (str_contains($url, 'UserInfo/Search')) {
+                if (str_contains($url, '192.168.1.156')) {
+                    return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => [
+                        'responseStatusStrg' => 'OK',
+                        'numOfMatches' => 2,
+                        'UserInfo' => [
+                            ['employeeNo' => 'SAME01', 'name' => 'Already There', 'numOfFace' => 1, 'numOfFP' => 1],
+                            ['employeeNo' => 'MISS02', 'name' => 'Missing Out', 'numOfFace' => 1, 'numOfFP' => 1],
+                        ],
+                    ]])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => [
+                    'responseStatusStrg' => 'OK',
+                    'numOfMatches' => 1,
+                    'UserInfo' => [
+                        ['employeeNo' => 'SAME01', 'name' => 'Already There', 'numOfFace' => 1, 'numOfFP' => 1],
+                    ],
+                ]])];
+            }
+            if (str_contains($url, 'FDSearch') && ! str_contains($url, 'Delete')) {
+                return ['status' => 200, 'body' => json_encode(['MatchList' => [[
+                    'faceURL' => 'http://192.168.1.156/face.jpg',
+                    'modelData' => '',
+                ]]])];
+            }
+            if (str_contains($url, 'FingerPrintUpload')) {
+                return ['status' => 200, 'body' => json_encode(['FingerPrintInfo' => ['FingerPrintList' => [[
+                    'fingerPrintID' => 1,
+                    'fingerData' => 'QUJD',
+                ]]]])];
+            }
+            if ($method === 'GET' && ! str_contains($url, 'manualModeling')) {
+                return ['status' => 200, 'body' => "\xFF\xD8\xFF\xD9"];
+            }
+            if ((str_contains($url, 'FaceDataRecord') || str_contains($url, 'FDSetUp')) && str_contains($url, '192.168.1.160')) {
+                $writtenFaces[] = is_string($body) ? $body : json_encode($body);
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+            if (str_contains($url, 'FingerPrint/SetUp') && str_contains($url, '192.168.1.160')) {
+                $writtenFingers[] = data_get($body, 'FingerPrintCfg.employeeNo');
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $this->actingAsScoped($hr)
+            ->get(route('devices.index'))
+            ->assertOk()
+            ->assertSee('Sync between devices')
+            ->assertSee('From device (Source)')
+            ->assertSee('To device (Target)');
+
+        $this->actingAsScoped($hr)
+            ->getJson(route('devices.stats', $in))
+            ->assertOk()
+            ->assertJson([
+                'device_id' => $in->id,
+                'online' => true,
+                'users' => 990,
+                'faces' => 897,
+                'fingers' => 879,
+            ]);
+
+        $this->actingAsScoped($hr)
+            ->getJson(route('devices.stats', $out))
+            ->assertOk()
+            ->assertJson([
+                'device_id' => $out->id,
+                'online' => true,
+                'users' => 459,
+                'faces' => 437,
+                'fingers' => 426,
+            ]);
+
+        $prep = $this->actingAsScoped($hr)
+            ->postJson(route('devices.transfer.prepare'), [
+                'source_id' => $in->id,
+                'target_id' => $out->id,
+                'mode' => 'missing',
+                'scope' => 'both',
+            ])
+            ->assertOk()
+            ->assertJson([
+                'source_total' => 2,
+                'target_total' => 1,
+                'already_matched' => 1,
+                'queued' => 1,
+            ]);
+
+        $syncId = (string) $prep->json('sync_id');
+        $this->actingAsScoped($hr)
+            ->postJson(route('devices.transfer.step'), [
+                'source_id' => $in->id,
+                'target_id' => $out->id,
+                'sync_id' => $syncId,
+                'offset' => 0,
+                'batch_size' => 3,
+            ])
+            ->assertOk()
+            ->assertJson([
+                'offset' => 1,
+                'total' => 1,
+                'done' => true,
+                'synced' => 1,
+                'failed' => 0,
+                'current' => ['MISS02'],
+            ]);
+
+        $this->assertCount(1, $writtenFaces);
+        $this->assertStringContainsString('MISS02', $writtenFaces[0]);
+        $this->assertSame(['MISS02'], $writtenFingers);
+    }
+
     private function postScan(string $ip, string $at, int $serial): TestResponse
     {
         return $this->postJson('/hikvision-events/secrettoken', [
