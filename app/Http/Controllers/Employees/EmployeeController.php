@@ -108,6 +108,17 @@ class EmployeeController extends Controller
             $request->file('photograph'),
         );
         $employee->refresh();
+        if ($request->hasFile('photograph') && filled($employee->photograph_path) && Storage::disk('local')->exists($employee->photograph_path)) {
+            $bytes = Storage::disk('local')->get($employee->photograph_path);
+            $jpeg = is_string($bytes) ? app(\App\Services\Devices\HikvisionEnroll::class)->toJpeg($bytes) : null;
+            if (is_string($jpeg) && $jpeg !== '' && EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->exists()) {
+                EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->where('slot', '!=', '0')->delete();
+                EmployeeCredential::query()->updateOrCreate(
+                    ['employee_id' => $employee->id, 'kind' => 'face', 'slot' => '0'],
+                    ['content' => base64_encode($jpeg)],
+                );
+            }
+        }
         if ($times) {
             $this->hours->saveForEmployee($employee, $times);
         }
@@ -200,20 +211,30 @@ class EmployeeController extends Controller
     private function terminalMessage(Employee $employee, bool $updated): array
     {
         $saved = $updated ? 'Employee updated.' : 'Employee saved.';
+        $push = app(EmployeePush::class);
         try {
-            $pushed = app(EmployeePush::class)->saveToTerminals($employee);
+            $pushed = $push->saveToTerminals($employee);
         } catch (RuntimeException $exception) {
             return ['warning', $saved.' The face terminal did not add them: '.$exception->getMessage()];
+        }
+        $errors = $push->lastErrors();
+        $hikvisionCount = Device::query()
+            ->where('company_id', $employee->company_id)
+            ->get()
+            ->filter(fn (Device $device) => $device->isHikvision())
+            ->count();
+        if ($errors !== []) {
+            $note = $pushed > 0
+                ? ' Synced to '.$pushed.' of '.$hikvisionCount.' terminals; failed on: '.implode('; ', $errors)
+                : ' Face terminals could not be updated: '.implode('; ', $errors);
+
+            return ['warning', $saved.$note];
         }
         if ($pushed < 1) {
             return ['success', $saved];
         }
-        $face = Device::query()
-            ->where('company_id', $employee->company_id)
-            ->get()
-            ->contains(fn (Device $device) => $device->isHikvision());
-        if ($face) {
-            return ['success', $saved.' This person is on the face terminal. Add a face or finger from the employee list.'];
+        if ($hikvisionCount > 0) {
+            return ['success', $saved.' Synced to all '.$hikvisionCount.' face '.($hikvisionCount === 1 ? 'terminal' : 'terminals').'.'];
         }
 
         return ['success', $updated
@@ -304,6 +325,17 @@ class EmployeeController extends Controller
             $request->file('photograph'),
         );
         $employee->refresh();
+        if ($request->hasFile('photograph') && filled($employee->photograph_path) && Storage::disk('local')->exists($employee->photograph_path)) {
+            $bytes = Storage::disk('local')->get($employee->photograph_path);
+            $jpeg = is_string($bytes) ? app(\App\Services\Devices\HikvisionEnroll::class)->toJpeg($bytes) : null;
+            if (is_string($jpeg) && $jpeg !== '' && EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->exists()) {
+                EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->where('slot', '!=', '0')->delete();
+                EmployeeCredential::query()->updateOrCreate(
+                    ['employee_id' => $employee->id, 'kind' => 'face', 'slot' => '0'],
+                    ['content' => base64_encode($jpeg)],
+                );
+            }
+        }
         if ($times) {
             $this->hours->saveForEmployee($employee, $times);
         }

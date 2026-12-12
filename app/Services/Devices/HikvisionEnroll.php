@@ -75,11 +75,11 @@ class HikvisionEnroll
     /**
      * @param  list<string|array{id?: int, data?: string}>  $prints
      */
-    public function storeProfile(Device $device, string $userId, string $name, ?string $password, ?string $face, array $prints, bool $enabled = true, string $model = ''): void
+    public function storeProfile(Device $device, string $userId, string $name, ?string $password, ?string $face, array $prints, bool $enabled = true, string $model = '', bool $refresh = false): void
     {
         // Modify replaces the whole person and drops the face already on the
         // machine. Create only when missing, then write the face on top.
-        $this->ensureUser($device, $userId, $name, $password, false, $enabled);
+        $this->ensureUser($device, $userId, $name, $password, $refresh, $enabled);
         $jpeg = $this->jpegBytes($face);
         if ($jpeg !== null || $model !== '') {
             $this->uploadJpeg($device, $userId, $jpeg ?? '', $model);

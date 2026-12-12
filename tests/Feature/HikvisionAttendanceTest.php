@@ -2476,6 +2476,181 @@ class HikvisionAttendanceTest extends TestCase
         $this->assertSame(['MISS02'], $writtenFingers);
     }
 
+    public function test_saving_employee_pushes_profile_face_and_fingers_to_all_hikvision_machines_including_gate(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $org = $this->makeCompany('HIK');
+        $employee = $this->makeEmployee($org, 'ALL01');
+
+        $gd = imagecreatetruecolor(100, 100);
+        ob_start();
+        imagejpeg($gd, null, 90);
+        $jpeg = (string) ob_get_clean();
+        imagedestroy($gd);
+        $photoPath = 'employee-photos/'.$employee->id.'/profile.jpg';
+        \Illuminate\Support\Facades\Storage::disk('local')->put($photoPath, $jpeg);
+        $employee->update(['photograph_path' => $photoPath]);
+
+        EmployeeCredential::query()->create([
+            'employee_id' => $employee->id,
+            'kind' => 'finger',
+            'slot' => '1',
+            'content' => 'QUJD',
+        ]);
+        EmployeeCredential::query()->create([
+            'employee_id' => $employee->id,
+            'kind' => 'password',
+            'slot' => '0',
+            'content' => base64_encode('123456'),
+        ]);
+
+        $in = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'gate_kind' => 'attendance',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'gate_kind' => 'attendance',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(GATE)',
+            'register_id' => 'HIK1921681165',
+            'ip_address' => '192.168.1.165',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'gate_kind' => 'gate',
+            'status' => 'online',
+        ]);
+
+        // Even when linked to only IN previously, saveToTerminals pushes to IN, OUT, and GATE.
+        \App\Models\DeviceUser::query()->create([
+            'device_id' => $in->id,
+            'employee_id' => $employee->id,
+            'is_blocked' => false,
+        ]);
+
+        $users = [];
+        $faces = [];
+        $fingers = [];
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url, array|string|null $body = null) use (&$users, &$faces, &$fingers) {
+            if (str_contains($url, 'UserInfo/Record')) {
+                $users[] = $url.'|'.data_get($body, 'UserInfo.password');
+            }
+            if (str_contains($url, 'FaceDataRecord') || str_contains($url, 'FDSetUp')) {
+                $faces[] = $url;
+            }
+            if (str_contains($url, 'FingerPrint/SetUp')) {
+                $fingers[] = $url;
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $pushed = app(EmployeePush::class)->saveToTerminals($employee);
+
+        $this->assertSame(3, $pushed);
+        $this->assertSame([], app(EmployeePush::class)->lastErrors());
+        foreach (['192.168.1.156', '192.168.1.160', '192.168.1.165'] as $ip) {
+            $this->assertTrue(collect($users)->contains(fn (string $row) => str_contains($row, $ip) && str_contains($row, '|123456')));
+            $this->assertTrue(collect($faces)->contains(fn (string $row) => str_contains($row, $ip)));
+            $this->assertTrue(collect($fingers)->contains(fn (string $row) => str_contains($row, $ip)));
+        }
+    }
+
+    public function test_collecting_face_or_password_on_in_copies_cleanly_to_out_without_fr8_model(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        $org = $this->makeCompany('HIK');
+        $employee = $this->makeEmployee($org, 'COL01');
+        $in = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+
+        $outFaces = [];
+        $outModify = [];
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url, array|string|null $body = null) use (&$outFaces, &$outModify) {
+            if (str_contains($url, 'CaptureFaceData') && ! str_contains($url, 'capabilities')) {
+                return ['status' => 200, 'body' => json_encode(['CaptureFaceData' => ['faceDataUrl' => 'http://192.168.1.156/face.jpg', 'captureProgress' => 100]])];
+            }
+            if (str_contains($url, 'FDSearch') && ! str_contains($url, 'Delete')) {
+                return ['status' => 200, 'body' => json_encode(['MatchList' => [[
+                    'faceURL' => 'http://192.168.1.156/face.jpg',
+                    'modelData' => base64_encode('FR800006'.str_repeat('A', 16)),
+                ]]])];
+            }
+            if ($method === 'GET' && ! str_contains($url, 'manualModeling')) {
+                return ['status' => 200, 'body' => "\xFF\xD8\xFF\xD9"];
+            }
+            if ((str_contains($url, 'FaceDataRecord') || str_contains($url, 'FDSetUp')) && str_contains($url, '192.168.1.160')) {
+                $outFaces[] = is_string($body) ? $body : json_encode($body);
+            }
+            if (str_contains($url, 'UserInfo/Record') && str_contains($url, '192.168.1.160')) {
+                return ['status' => 400, 'body' => json_encode(['statusCode' => 6, 'subStatusCode' => 'employeeNoAlreadyExist'])];
+            }
+            if (str_contains($url, 'UserInfo/Modify') && str_contains($url, '192.168.1.160')) {
+                $outModify[] = data_get($body, 'UserInfo.password');
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        app(EmployeePush::class)->collect($employee, 'face', null, $in);
+        $this->assertCount(1, $outFaces);
+        $this->assertStringNotContainsString('FR800006', $outFaces[0]);
+        $this->assertStringNotContainsString('modelData', $outFaces[0]);
+
+        $pwResult = app(EmployeePush::class)->collect($employee, 'password', '654321', $in);
+        $this->assertStringContainsString('Copied to Hikvision-(OUT).', $pwResult['message']);
+        $this->assertSame(['654321'], $outModify);
+    }
+
     private function postScan(string $ip, string $at, int $serial): TestResponse
     {
         return $this->postJson('/hikvision-events/secrettoken', [

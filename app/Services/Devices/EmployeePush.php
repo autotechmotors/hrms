@@ -13,10 +13,21 @@ use Illuminate\Support\Facades\Storage;
 
 class EmployeePush
 {
+    /** @var list<string> */
+    private array $errors = [];
+
     public function __construct(
         private readonly HikvisionEnroll $hikvision,
         private readonly HikvisionJobs $jobs,
     ) {}
+
+    /**
+     * @return list<string>
+     */
+    public function lastErrors(): array
+    {
+        return $this->errors;
+    }
 
     public function sync(Employee $employee): int
     {
@@ -30,14 +41,8 @@ class EmployeePush
 
     private function send(Employee $employee, bool $includeFaceTerminal): int
     {
-        $devices = $this->devices($employee);
-        if ($devices->isEmpty()) {
-            $devices = Device::query()
-                ->where('company_id', $employee->company_id)
-                ->where('gate_kind', '!=', Device::KIND_GATE)
-                ->orderBy('id')
-                ->get();
-        }
+        $this->errors = [];
+        $devices = $this->allHikvisionTerminals($employee);
         if ($devices->isEmpty()) {
             return 0;
         }
@@ -50,9 +55,6 @@ class EmployeePush
 
         $queued = 0;
         foreach ($devices as $device) {
-            if (! $device->isHikvision()) {
-                continue;
-            }
             if (! $includeFaceTerminal) {
                 continue;
             }
@@ -64,13 +66,17 @@ class EmployeePush
                 );
                 DeviceTerminalUser::query()->updateOrCreate(
                     ['device_id' => $device->id, 'user_id' => $userId],
-                    ['name' => $name, 'employee_id' => $employee->id, 'dismissed_at' => null],
+                    ['name' => $name, 'employee_id' => $employee->id, 'dismissed_at' => null, 'synced_at' => now()],
                 );
                 $queued++;
-            } catch (\Throwable) {
+            } catch (\Throwable $exception) {
+                $this->errors[] = $device->name.': '.$exception->getMessage();
+
                 continue;
             }
         }
+
+        app(HikvisionCredentials::class)->forgetParityCache($employee);
 
         return $queued;
     }
@@ -135,6 +141,9 @@ class EmployeePush
                 );
                 $hikvision = $device;
                 $queued++;
+                if (! $only && in_array($kind, ['face', 'finger'], true)) {
+                    break;
+                }
             } catch (\Throwable $exception) {
                 $hikvisionError = $exception->getMessage();
 
@@ -148,23 +157,15 @@ class EmployeePush
 
         $copied = [];
         $missed = [];
-        if (in_array($kind, ['face', 'finger'], true) && $hikvision instanceof Device) {
-            $model = '';
-            if ($kind === 'face') {
-                try {
-                    $model = app(HikvisionEvents::class)->faceTemplate(
-                        $hikvision->terminalHost(),
-                        $hikvision->terminalUsername(),
-                        $hikvision->terminalPassword(),
-                        $userId,
-                    )['model'];
-                } catch (\Throwable) {
-                    $model = '';
-                }
-            }
+        if (in_array($kind, ['face', 'finger', 'password'], true) && $hikvision instanceof Device) {
+            $refreshUser = $kind === 'password';
             foreach ($this->otherTerminals($employee, $hikvision) as $other) {
                 try {
-                    $this->placeOnTerminal($other, $employee, $userId, $name, false, $model);
+                    $this->placeOnTerminal($other, $employee, $userId, $name, false, '', $refreshUser);
+                    DeviceUser::query()->updateOrCreate(
+                        ['device_id' => $other->id, 'employee_id' => $employee->id],
+                        ['is_blocked' => false],
+                    );
                     DeviceTerminalUser::query()->updateOrCreate(
                         ['device_id' => $other->id, 'user_id' => $userId],
                         ['name' => $name, 'employee_id' => $employee->id, 'dismissed_at' => null, 'synced_at' => now()],
@@ -175,6 +176,8 @@ class EmployeePush
                 }
             }
         }
+
+        app(HikvisionCredentials::class)->forgetParityCache($employee);
 
         $target = $hikvision->name;
         $message = match ($kind) {
@@ -210,6 +213,7 @@ class EmployeePush
         }
 
         $this->placeOnTerminal($device, $employee, $userId, $name);
+        app(HikvisionCredentials::class)->forgetParityCache($employee);
     }
 
     public function faceAccess(Employee $employee, Device $device, bool $enabled): void
@@ -295,10 +299,11 @@ class EmployeePush
                 $this->hikvision->deleteFace($device, $userId);
             } else {
                 $bytes = StoredImage::bytes((string) $remaining->first()->content);
-                if (! is_string($bytes) || ! str_starts_with($bytes, "\xFF\xD8\xFF")) {
+                $jpeg = is_string($bytes) ? ($this->hikvision->toJpeg($bytes) ?? (str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null)) : null;
+                if (! is_string($jpeg) || $jpeg === '') {
                     throw new \RuntimeException('The remaining face could not be sent back to '.$device->name.'.');
                 }
-                $this->hikvision->replaceFace($device, $userId, $bytes);
+                $this->hikvision->replaceFace($device, $userId, $jpeg);
             }
         }
         if ($credential->kind === 'finger') {
@@ -332,13 +337,13 @@ class EmployeePush
     /**
      * @return Collection<int, Device>
      */
-    private function placeOnTerminal(Device $device, Employee $employee, string $userId, string $name, bool $wait = true, string $model = ''): void
+    private function placeOnTerminal(Device $device, Employee $employee, string $userId, string $name, bool $wait = true, string $model = '', bool $refreshUser = false): void
     {
         $pin = $this->storedPin($employee);
         $face = $this->facePayload($employee);
         $prints = $this->storedPrints($employee);
         if ($this->hikvision->reachable($device)) {
-            $this->hikvision->storeProfile($device, $userId, $name, $pin, $face, $prints, true, $model);
+            $this->hikvision->storeProfile($device, $userId, $name, $pin, $face, $prints, true, $model, $refreshUser);
 
             return;
         }
@@ -467,6 +472,24 @@ class EmployeePush
     /**
      * @return Collection<int, Device>
      */
+    private function allHikvisionTerminals(Employee $employee): Collection
+    {
+        return Device::query()
+            ->where('company_id', $employee->company_id)
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Device $device) => $device->isHikvision())
+            ->sortBy(fn (Device $device) => match ($device->punch_role) {
+                Device::ROLE_IN => 0,
+                Device::ROLE_OUT => 1,
+                default => 2,
+            })
+            ->values();
+    }
+
+    /**
+     * @return Collection<int, Device>
+     */
     private function otherTerminals(Employee $employee, Device $source): Collection
     {
         return Device::query()
@@ -500,7 +523,7 @@ class EmployeePush
             return null;
         }
 
-        $bytes = $this->deviceJpeg($bytes);
+        $bytes = $this->hikvision->toJpeg($bytes) ?? $bytes;
 
         return StoredImage::normalize(base64_encode($bytes));
     }
@@ -514,42 +537,6 @@ class EmployeePush
             ->value('content');
 
         return is_string($stored) ? StoredImage::normalize($stored) : null;
-    }
-
-    private function deviceJpeg(string $bytes): string
-    {
-        if (! function_exists('imagecreatefromstring') || ! function_exists('imagejpeg')) {
-            return $bytes;
-        }
-
-        $image = @imagecreatefromstring($bytes);
-        if ($image === false) {
-            return $bytes;
-        }
-
-        $width = imagesx($image);
-        $height = imagesy($image);
-        $max = 480;
-        if ($width > $max || $height > $max) {
-            $scale = $max / max($width, $height);
-            $scaled = imagecreatetruecolor(max(1, (int) round($width * $scale)), max(1, (int) round($height * $scale)));
-            imagecopyresampled($scaled, $image, 0, 0, 0, 0, imagesx($scaled), imagesy($scaled), $width, $height);
-            imagedestroy($image);
-            $image = $scaled;
-        }
-
-        $jpeg = '';
-        foreach ([80, 65, 50, 40] as $quality) {
-            ob_start();
-            imagejpeg($image, null, $quality);
-            $jpeg = (string) ob_get_clean();
-            if ($jpeg !== '' && strlen($jpeg) <= 80 * 1024) {
-                break;
-            }
-        }
-        imagedestroy($image);
-
-        return $jpeg !== '' ? $jpeg : $bytes;
     }
 
     private function storedPin(Employee $employee): ?string
