@@ -540,14 +540,17 @@ class HikvisionEnroll
     {
         [$username, $password] = $this->login($device);
         $base = $this->base($device);
-        $picture = $model === '' ? $this->withinFaceLimit($jpeg) : $jpeg;
+        // Picture-only enroll needs a small face crop. Large staff photos often get saveFacePic.
+        $picture = $model === ''
+            ? ($this->shrinkFace($jpeg, 480, 100 * 1024) ?? $this->withinFaceLimit($jpeg))
+            : $jpeg;
         if ($model !== '' && strlen($picture) > 200 * 1024) {
             $picture = $this->withinFaceLimit($picture);
         }
         $response = $this->sendFace($device, $username, $password, 'POST', $base.'/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', $userId, $picture, $model);
         if (! $this->ok($response) && $this->rejectedFace($response)) {
             if ($model === '') {
-                $smaller = $this->shrinkFace($picture !== '' ? $picture : $jpeg, 480, 120 * 1024);
+                $smaller = $this->shrinkFace($picture !== '' ? $picture : $jpeg, 400, 80 * 1024);
                 if (is_string($smaller) && $smaller !== '') {
                     $picture = $smaller;
                 }
@@ -556,6 +559,18 @@ class HikvisionEnroll
         }
         if (! $this->ok($response) && $this->rejectedFace($response)) {
             $response = $this->sendFace($device, $username, $password, 'PUT', $base.'/ISAPI/Intelligent/FDLib/FDSetUp?format=json', $userId, $picture, $model);
+        }
+        if (! $this->ok($response) && $this->rejectedFace($response) && $model === '') {
+            try {
+                $this->deleteFace($device, $userId);
+            } catch (\Throwable) {
+            }
+            $tight = $this->shrinkFace($jpeg, 360, 60 * 1024) ?? $picture;
+            $response = $this->sendFace($device, $username, $password, 'POST', $base.'/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', $userId, $tight, '');
+            if (! $this->ok($response) && $this->rejectedFace($response)) {
+                $response = $this->sendFace($device, $username, $password, 'PUT', $base.'/ISAPI/Intelligent/FDLib/FDSetUp?format=json', $userId, $tight, '');
+            }
+            $picture = $tight;
         }
         if (! $this->ok($response)) {
             throw new RuntimeException($this->problem($response));

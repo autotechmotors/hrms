@@ -1788,6 +1788,100 @@ class HikvisionAttendanceTest extends TestCase
         $this->assertSame(1, \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'finger')->where('slot', '1')->count());
     }
 
+    public function test_sync_clears_a_rejected_face_picture_and_retries(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        $org = $this->makeCompany('HIK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'AT7D008');
+        \App\Models\EmployeeCredential::query()->create([
+            'employee_id' => $employee->id,
+            'kind' => 'face',
+            'slot' => '0',
+            'content' => base64_encode("\xFF\xD8\xFF".str_repeat('A', 250000)."\xFF\xD9"),
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+        $posts = 0;
+        $deleted = false;
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url) use (&$posts, &$deleted) {
+            if (str_contains($url, 'UserInfo/Search')) {
+                if (str_contains($url, '192.168.1.156')) {
+                    return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => [[
+                        'employeeNo' => 'AT7D008',
+                        'name' => 'Test AT7D008',
+                        'numOfFace' => 1,
+                        'numOfFP' => 0,
+                        'userType' => 'normal',
+                    ]]]])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => [[
+                    'employeeNo' => 'AT7D008',
+                    'name' => 'Test AT7D008',
+                    'numOfFace' => 0,
+                    'numOfFP' => 0,
+                    'userType' => 'normal',
+                ]]]])];
+            }
+            if (str_contains($url, 'FDSearch/Delete')) {
+                $deleted = true;
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+            if (str_contains($url, 'FDSearch')) {
+                return ['status' => 200, 'body' => json_encode(['MatchList' => [[
+                    'faceURL' => 'http://192.168.1.156/face.jpg',
+                    'modelData' => '',
+                ]]])];
+            }
+            if ($method === 'GET' && ! str_contains($url, 'manualModeling')) {
+                return ['status' => 200, 'body' => "\xFF\xD8\xFF\xD9"];
+            }
+            if (str_contains($url, 'FaceDataRecord') || str_contains($url, 'FDSetUp')) {
+                $posts++;
+                if ($posts < 4) {
+                    return ['status' => 400, 'body' => json_encode(['statusCode' => 6, 'subStatusCode' => 'saveFacePic'])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.biometrics.sync', $employee))
+            ->assertOk();
+
+        $this->assertTrue($deleted);
+        $this->assertGreaterThanOrEqual(4, $posts);
+    }
+
     private function postScan(string $ip, string $at, int $serial): \Illuminate\Testing\TestResponse
     {
         return $this->postJson('/hikvision-events/secrettoken', [

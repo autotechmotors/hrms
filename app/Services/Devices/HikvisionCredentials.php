@@ -8,6 +8,7 @@ use App\Models\Employee;
 use App\Models\EmployeeCredential;
 use App\Support\StoredImage;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 class HikvisionCredentials
@@ -147,7 +148,7 @@ class HikvisionCredentials
             throw new RuntimeException('Add the IN and OUT terminals before syncing a face or fingerprint.');
         }
 
-        $jpeg = $this->storedFaceBytes($employee);
+        $jpeg = $this->faceBytes($employee);
         $prints = $this->storedFingers($employee);
         $states = [];
         foreach ($devices as $device) {
@@ -205,17 +206,24 @@ class HikvisionCredentials
 
         $enroll = app(HikvisionEnroll::class);
         $notes = [];
+        $failures = [];
         foreach ($devices as $device) {
             $person = $states[$device->id] ?? null;
             $password = $device->terminalPassword();
+            $label = $device->punch_role === Device::ROLE_IN ? 'IN' : 'OUT';
             if ($person === null) {
-                $enroll->setUserType($device, $code, $name, 'normal');
+                $enroll->ensureUser($device, $code, $name, null, false);
                 $person = ['faces' => 0, 'fingers' => 0];
             }
             $gave = [];
             if ((int) $person['faces'] < 1 && $jpeg !== null) {
-                $enroll->replaceFace($device, $code, $jpeg, '');
-                $gave[] = 'the face';
+                try {
+                    $enroll->ensureUser($device, $code, $name, null, false);
+                    $enroll->replaceFace($device, $code, $jpeg, '');
+                    $gave[] = 'the face';
+                } catch (\Throwable $exception) {
+                    $failures[] = $label.' face: '.$exception->getMessage();
+                }
             }
             $have = [];
             if ((int) $person['fingers'] > 0) {
@@ -228,16 +236,23 @@ class HikvisionCredentials
                 if (isset($have[$id])) {
                     continue;
                 }
-                $enroll->putFinger($device, $code, (int) $id, $data);
-                $added++;
+                try {
+                    $enroll->putFinger($device, $code, (int) $id, $data);
+                    $added++;
+                } catch (\Throwable $exception) {
+                    $failures[] = $label.' finger '.$id.': '.$exception->getMessage();
+                }
             }
             if ($added > 0) {
                 $gave[] = $added.' fingerprint'.($added === 1 ? '' : 's');
             }
-            $label = $device->punch_role === Device::ROLE_IN ? 'IN' : 'OUT';
             $notes[] = $gave === []
                 ? $label.' already had them'
                 : $label.' received '.implode(' and ', $gave);
+        }
+
+        if ($failures !== []) {
+            throw new RuntimeException(implode(' ', $failures));
         }
 
         $record = [];
@@ -406,6 +421,22 @@ class HikvisionCredentials
             ->where('user_id', $code)
             ->whereNotNull('dismissed_at')
             ->exists();
+    }
+
+    private function faceBytes(Employee $employee): ?string
+    {
+        $stored = $this->storedFaceBytes($employee);
+        if ($stored !== null) {
+            return $stored;
+        }
+
+        $path = trim((string) $employee->photograph_path);
+        if ($path === '' || ! Storage::disk('local')->exists($path)) {
+            return null;
+        }
+        $bytes = Storage::disk('local')->get($path);
+
+        return is_string($bytes) && str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null;
     }
 
     private function storedFaceBytes(Employee $employee): ?string
