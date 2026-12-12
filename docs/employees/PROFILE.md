@@ -16,7 +16,13 @@ These are on the employee form and are saved with the employee.
 - `confirmation_date`
 - `address`, `city`, `state`, `postal_code`
 - `salary_type` — `hours` (Hours based) or `piece` (Piece based). Required on create and edit. Piece based people stay on attendance only and are not put on salary sheets. Hours based people need a monthly amount on Hours & pay before generate.
+- `employee_code` and `login_password` — Editable in Identity on both create and edit (`employees/check-code` checks uniqueness live via jQuery AJAX without page reload). Leaving them blank on create auto-generates them; leaving `login_password` blank on edit keeps the existing password. Changing `employee_code` also updates device terminal links and drops the old ID from active terminals before pushing the updated code.
 - Bank account — beneficiary, bank, account number, IFSC, branch, effective from. Optional on create and edit. Saving a changed account keeps the previous row as history. Also editable from the profile when `employees.edit` or `bank_accounts.manage` is allowed.
+
+## List & Search
+
+- Employee list search (`Employee::scopeSearch`) splits multi-word queries by spaces so full name combinations (`first_name`, `middle_name`, `last_name`), `employee_code`, `email`, and phone/alternate phone match consistently across Employees and related modules.
+- In the Employees list (`employees/_list.blade.php`), `employee_code` and `generated_password` display masked as `****xyz` (last 3 characters visible via `Employee::maskCredential`) while the Copy button copies the full unmasked credential (`partials/copy-field.blade.php`).
 
 ## Code
 

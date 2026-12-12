@@ -205,15 +205,11 @@ class GatePass extends Model
     {
         $like = '%'.$term.'%';
 
-        return $query->where(function (Builder $inner) use ($like) {
+        return $query->where(function (Builder $inner) use ($like, $term) {
             $inner->where('number', 'like', $like)
                 ->orWhere('reason', 'like', $like)
                 ->orWhere('work_type', 'like', $like)
-                ->orWhereHas('employee', fn (Builder $employee) => $employee
-                    ->where('employee_code', 'like', $like)
-                    ->orWhere('first_name', 'like', $like)
-                    ->orWhere('middle_name', 'like', $like)
-                    ->orWhere('last_name', 'like', $like));
+                ->orWhereHas('employee', fn (Builder $employee) => $employee->search($term));
         });
     }
 

@@ -1,0 +1,340 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Advance;
+use App\Models\CompanySetting;
+use App\Models\Device;
+use App\Models\DeviceTerminalUser;
+use App\Models\Employee;
+use App\Models\GatePass;
+use App\Models\LeaveRequest;
+use App\Models\LeaveType;
+use App\Models\Role;
+use App\Models\SalarySheet;
+use App\Models\SalarySheetLine;
+use App\Services\Employees\EmployeeLoginService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\BuildsOrganization;
+use Tests\TestCase;
+
+class EmployeeSearchAndCredentialsTest extends TestCase
+{
+    use BuildsOrganization, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedAccess();
+        Storage::fake('local');
+    }
+
+    public function test_full_name_middle_name_email_phone_and_code_search_across_modules(): void
+    {
+        $org = $this->makeCompany('AUT');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $target = Employee::query()->create([
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'employee_code' => 'AT0269',
+            'first_name' => 'JITENDRA',
+            'middle_name' => 'RAJESH',
+            'last_name' => 'CHATURVEDI',
+            'email' => 'jitendra.rc@autotech.local',
+            'phone' => '9876543210',
+            'alternate_phone' => '9123456780',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+        ]);
+
+        Employee::query()->create([
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'employee_code' => 'AT0999',
+            'first_name' => 'RAMESH',
+            'last_name' => 'PATEL',
+            'email' => 'ramesh@autotech.local',
+            'phone' => '9000000001',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+        ]);
+
+        $leaveType = LeaveType::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Paid Leave',
+            'code' => 'PL',
+            'is_paid' => true,
+            'annual_days' => 12,
+            'is_active' => true,
+        ]);
+        LeaveRequest::query()->create([
+            'employee_id' => $target->id,
+            'leave_type_id' => $leaveType->id,
+            'starts_on' => now()->toDateString(),
+            'ends_on' => now()->toDateString(),
+            'days' => 1,
+            'reason' => 'Personal work',
+            'status' => 'pending',
+        ]);
+        GatePass::query()->create([
+            'company_id' => $org['company']->id,
+            'number' => 'GP-001',
+            'employee_id' => $target->id,
+            'created_by' => $hr->id,
+            'date' => now()->toDateString(),
+            'out_time' => '11:00',
+            'duration_minutes' => 60,
+            'work_type' => GatePass::WORK_PERSONAL,
+            'reason' => 'Bank visit',
+            'status' => GatePass::STATUS_PENDING,
+        ]);
+        Advance::query()->create([
+            'employee_id' => $target->id,
+            'created_by' => $hr->id,
+            'title' => 'Festival advance',
+            'amount' => 1000,
+            'emi' => 500,
+            'balance' => 1000,
+            'starts_on' => now()->toDateString(),
+            'status' => 'approved',
+        ]);
+        $sheet = SalarySheet::query()->create([
+            'company_id' => $org['company']->id,
+            'created_by' => $hr->id,
+            'title' => 'Monthly Sheet',
+            'starts_on' => now()->startOfMonth()->toDateString(),
+            'ends_on' => now()->endOfMonth()->toDateString(),
+            'status' => 'approved',
+        ]);
+        SalarySheetLine::query()->create([
+            'salary_sheet_id' => $sheet->id,
+            'employee_id' => $target->id,
+            'monthly_salary' => 10000,
+            'hours_per_day' => 8,
+            'hourly_rate' => 50,
+            'attended_minutes' => 480,
+            'paid_minutes' => 480,
+            'ot_minutes' => 0,
+            'late_minutes' => 0,
+            'early_minutes' => 0,
+            'break_minutes' => 0,
+            'absence_days' => 0,
+            'paid_leave_days' => 0,
+            'unpaid_leave_days' => 0,
+            'earned' => 10000,
+            'advance' => 0,
+            'deductions' => 0,
+            'net' => 10000,
+            'days' => [],
+            'breakdown' => [],
+        ]);
+
+        foreach ([
+            'JITENDRA CHATURVEDI',
+            'RAJESH',
+            'jitendra.rc@autotech.local',
+            '9123456780',
+            'AT0269',
+        ] as $term) {
+            $this->actingAsScoped($hr)
+                ->get(route('employees.index', ['q' => $term]))
+                ->assertOk()
+                ->assertSee('data-copy="AT0269"', false)
+                ->assertDontSee('RAMESH PATEL');
+        }
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', ['q' => 'JITENDRA CHATURVEDI', 'partial' => 1]))
+            ->assertOk()
+            ->assertSee('JITENDRA RAJESH CHATURVEDI')
+            ->assertDontSee('RAMESH PATEL');
+
+        $this->actingAsScoped($hr)
+            ->get(route('shifts.index', ['q' => 'JITENDRA CHATURVEDI', 'partial' => 1]))
+            ->assertOk()
+            ->assertSee('JITENDRA RAJESH CHATURVEDI')
+            ->assertDontSee('RAMESH PATEL');
+
+        $this->actingAsScoped($hr)
+            ->get(route('leave.index', ['q' => 'JITENDRA CHATURVEDI']))
+            ->assertOk()
+            ->assertSee('JITENDRA RAJESH CHATURVEDI');
+
+        $this->actingAsScoped($hr)
+            ->get(route('advances.index', ['q' => 'JITENDRA CHATURVEDI']))
+            ->assertOk()
+            ->assertSee('JITENDRA RAJESH CHATURVEDI');
+
+        $this->actingAsScoped($hr)
+            ->get(route('gate-passes.index', ['q' => 'JITENDRA CHATURVEDI']))
+            ->assertOk()
+            ->assertSee('JITENDRA RAJESH CHATURVEDI');
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.index', ['q' => 'JITENDRA CHATURVEDI']))
+            ->assertOk()
+            ->assertSee('Monthly Sheet');
+    }
+
+    public function test_employee_list_masks_id_and_password_while_copy_button_preserves_full_values(): void
+    {
+        $org = $this->makeCompany('AUT');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $employee = $this->makeEmployee($org, 'AT0269');
+        $employee->forceFill(['generated_password' => 'jiten0269'])->save();
+
+        $this->assertSame('****269', Employee::maskCredential('AT0269'));
+        $this->assertSame('****269', Employee::maskCredential('jiten0269'));
+        $this->assertSame('****A12', Employee::maskCredential('A12'));
+        $this->assertSame('', Employee::maskCredential(''));
+
+        $response = $this->actingAsScoped($hr)->get(route('employees.index'));
+        $response->assertOk();
+        $response->assertSee('****269');
+        $response->assertSee('data-copy="AT0269"', false);
+        $response->assertSee('data-copy="jiten0269"', false);
+        $response->assertDontSee('>AT0269<', false);
+        $response->assertDontSee('>jiten0269<', false);
+    }
+
+    public function test_create_and_edit_employee_custom_id_and_password_and_live_check(): void
+    {
+        $org = $this->makeCompany('AUT');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $directorRoleId = Role::query()->where('slug', 'director')->value('id');
+        $employeeRoleId = Role::query()->where('slug', 'employee')->value('id');
+
+        $manager = $this->makeEmployee($org, 'DIR001');
+        $manager->forceFill(['role_id' => $directorRoleId])->save();
+        $existing = $this->makeEmployee($org, 'AT0999');
+
+        $this->actingAsScoped($hr)->post(route('employees.store'), [
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'role_id' => $employeeRoleId,
+            'reporting_manager_id' => $manager->id,
+            'employee_code' => 'CUSTOM77',
+            'login_password' => 'MySecret77',
+            'first_name' => 'Custom',
+            'last_name' => 'Person',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $created = Employee::query()->where('employee_code', 'CUSTOM77')->firstOrFail();
+        $created->load('user');
+        $this->assertNotNull($created->user);
+        $this->assertSame('custom77@employees.local', $created->user->email);
+        $this->assertSame('MySecret77', $created->generated_password);
+        $this->assertTrue(Hash::check('MySecret77', $created->user->password));
+
+        $this->actingAsScoped($hr)
+            ->getJson(route('employees.check-code', ['code' => 'custom77']))
+            ->assertOk()
+            ->assertJson(['available' => false]);
+
+        $this->actingAsScoped($hr)
+            ->getJson(route('employees.check-code', ['code' => 'custom77', 'ignore' => $created->id]))
+            ->assertOk()
+            ->assertJson(['available' => true]);
+
+        $this->actingAsScoped($hr)
+            ->getJson(route('employees.check-code', ['code' => 'NEW888']))
+            ->assertOk()
+            ->assertJson(['available' => true]);
+
+        $device = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'IN Door',
+            'code' => 'IN-1',
+            'direction' => 'in',
+            'connection' => 'push',
+            'is_active' => true,
+        ]);
+        $terminalRow = DeviceTerminalUser::query()->create([
+            'device_id' => $device->id,
+            'employee_id' => $created->id,
+            'user_id' => 'CUSTOM77',
+            'name' => $created->full_name,
+        ]);
+
+        // Duplicate employee_code on update must fail validation.
+        $this->actingAsScoped($hr)->put(route('employees.update', $created), [
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'role_id' => $employeeRoleId,
+            'reporting_manager_id' => $manager->id,
+            'employee_code' => $existing->employee_code,
+            'first_name' => 'Custom',
+            'last_name' => 'Person',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+        ])->assertSessionHasErrors('employee_code');
+
+        // Updating to a unique code & new password updates User, synthetic email, and DeviceTerminalUser.
+        $this->actingAsScoped($hr)->put(route('employees.update', $created), [
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'role_id' => $employeeRoleId,
+            'reporting_manager_id' => $manager->id,
+            'employee_code' => 'NEW888',
+            'login_password' => 'Updated99',
+            'first_name' => 'Custom',
+            'last_name' => 'Person',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+        ])->assertRedirect(route('employees.show', $created));
+
+        $created->refresh()->load('user');
+        $terminalRow->refresh();
+        $this->assertSame('NEW888', $created->employee_code);
+        $this->assertSame('NEW888', $terminalRow->user_id);
+        $this->assertSame('new888@employees.local', $created->user->email);
+        $this->assertSame('Updated99', $created->generated_password);
+        $this->assertTrue(Hash::check('Updated99', $created->user->password));
+    }
+
+    public function test_settings_generate_missing_passwords_only_populates_missing_employees(): void
+    {
+        $org = $this->makeCompany('AUT');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        CompanySetting::forCompany($org['company']->id);
+
+        $missing = $this->makeEmployee($org, 'AT0001');
+        $already = $this->makeEmployee($org, 'AT0002');
+        app(EmployeeLoginService::class)->ensure($already, false, $admin, null, 'KeepMe123');
+
+        $this->actingAsScoped($admin)
+            ->get(route('settings.edit'))
+            ->assertOk()
+            ->assertSee('id="stMissingPasswordsCount">1<', false);
+
+        $this->actingAsScoped($admin)
+            ->postJson(route('settings.generate-passwords'))
+            ->assertOk()
+            ->assertJson([
+                'generated' => 1,
+                'remaining' => 0,
+            ]);
+
+        $missing->refresh();
+        $already->refresh();
+        $this->assertNotNull($missing->user_id);
+        $this->assertNotEmpty($missing->generated_password);
+        $this->assertSame('KeepMe123', $already->generated_password);
+    }
+}

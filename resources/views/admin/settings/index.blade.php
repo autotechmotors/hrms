@@ -88,6 +88,20 @@
                     <b>{{ $overdueTotal }}</b>
                     <span>{{ $setting->block_inactive_enabled ? 'Suspended on the IN device on save, and once each day by the scheduled job.' : 'Shown for review. The rule is off.' }}</span>
                 </section>
+                <section class="card st-stat" id="stGenPasswordsCard">
+                    <small>{{ __('Missing login passwords') }}</small>
+                    <b id="stMissingPasswordsCount">{{ $missingPasswordsCount }}</b>
+                    <span>{{ __('Auto-generate ID logins & passwords for employees whose password is not generated yet. Existing passwords stay untouched.') }}</span>
+                    <div class="st-act" style="margin-top:12px">
+                        <button
+                            class="btn pr"
+                            type="button"
+                            id="stGenPasswordsBtn"
+                            data-url="{{ route('settings.generate-passwords') }}"
+                            @disabled($missingPasswordsCount === 0)
+                        >{{ $missingPasswordsCount > 0 ? __('Generate missing passwords') : __('All passwords generated') }}</button>
+                    </div>
+                </section>
             </aside>
         </div>
 
@@ -196,6 +210,38 @@
                     form.requestSubmit ? form.requestSubmit() : form.submit();
                 });
             });
+
+            const genBtn = document.getElementById('stGenPasswordsBtn');
+            const genCount = document.getElementById('stMissingPasswordsCount');
+            if (genBtn && window.jQuery) {
+                const $btn = window.jQuery(genBtn);
+                $btn.on('click', function () {
+                    if ($btn.prop('disabled')) return;
+                    const original = $btn.text();
+                    $btn.prop('disabled', true).text(@json(__('Generating...')));
+                    window.jQuery.ajax({
+                        url: $btn.data('url'),
+                        type: 'POST',
+                        dataType: 'json',
+                        headers: {
+                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                            'Accept': 'application/json'
+                        },
+                        success(res) {
+                            const remaining = Number(res?.remaining ?? 0);
+                            if (genCount) genCount.textContent = String(remaining);
+                            $btn.prop('disabled', remaining === 0)
+                                .text(remaining > 0 ? original : @json(__('All passwords generated')));
+                            if (window.toast) window.toast(res?.message || @json(__('Missing passwords generated.')), 'ok');
+                        },
+                        error(xhr) {
+                            $btn.prop('disabled', false).text(original);
+                            const msg = xhr?.responseJSON?.message || @json(__('Could not generate missing passwords.'));
+                            if (window.toast) window.toast(msg, 'er');
+                        }
+                    });
+                });
+            }
         })();
     </script>
 @endpush

@@ -5,8 +5,11 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\CompanySetting;
+use App\Models\Employee;
 use App\Services\Devices\FaceAccess;
+use App\Services\Employees\EmployeeLoginService;
 use App\Services\Employees\InactivePunchBlocker;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -23,12 +26,18 @@ class SettingController extends Controller
         $setting = CompanySetting::forCompany($this->companyId());
         $people = $blocker->candidates($setting);
         $term = trim((string) $request->query('overdue', ''));
-        $matched = $term === ''
+        $tokens = preg_split('/\s+/u', mb_strtolower($term), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $matched = $tokens === []
             ? $people
-            : $people->filter(function ($person) use ($term): bool {
-                $haystack = mb_strtolower($person->full_name.' '.$person->employee_code);
+            : $people->filter(function ($person) use ($tokens): bool {
+                $haystack = mb_strtolower($person->full_name.' '.$person->employee_code.' '.($person->email ?? ''));
+                foreach ($tokens as $token) {
+                    if (! str_contains($haystack, $token)) {
+                        return false;
+                    }
+                }
 
-                return str_contains($haystack, mb_strtolower($term));
+                return true;
             })->values();
 
         $perPage = \App\Support\PageSize::resolve($request, 12);
@@ -42,12 +51,15 @@ class SettingController extends Controller
         );
         $idle->appends($request->except('page', 'partial'))->onEachSide(1);
 
+        $missingPasswordsCount = $this->missingPasswordsQuery($this->companyId())->count();
+
         $data = [
             'setting' => $setting,
             'idle' => $idle,
             'blocker' => $blocker,
             'overdueTotal' => $people->count(),
             'overdueTerm' => $term,
+            'missingPasswordsCount' => $missingPasswordsCount,
         ];
 
         if ($request->boolean('partial')) {
@@ -95,5 +107,50 @@ class SettingController extends Controller
         }
 
         return redirect()->route('settings.edit')->with('success', $message);
+    }
+
+    public function generateMissingPasswords(Request $request, EmployeeLoginService $logins): JsonResponse|RedirectResponse
+    {
+        abort_unless($request->user()->hasPermission('settings.manage'), 403);
+
+        $companyId = $this->companyId();
+        $targets = $this->missingPasswordsQuery($companyId)
+            ->orderBy('id')
+            ->get();
+
+        $generated = 0;
+        foreach ($targets as $employee) {
+            if ($employee->user_id !== null && filled($employee->generated_password)) {
+                continue;
+            }
+            $logins->ensure($employee, false, $request->user());
+            $generated++;
+        }
+
+        $remaining = $this->missingPasswordsQuery($companyId)->count();
+        $message = $generated > 0
+            ? trans_choice('{1} Generated login & password for :count employee.|[2,*] Generated logins & passwords for :count employees.', $generated, ['count' => $generated])
+            : __('All employees already have a generated password.');
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'generated' => $generated,
+                'remaining' => $remaining,
+                'message' => $message,
+            ]);
+        }
+
+        return redirect()->route('settings.edit')->with('success', $message);
+    }
+
+    private function missingPasswordsQuery(int $companyId)
+    {
+        return Employee::query()
+            ->where('company_id', $companyId)
+            ->where(function ($query): void {
+                $query->whereNull('user_id')
+                    ->orWhereNull('generated_password')
+                    ->orWhere('generated_password', '');
+            });
     }
 }

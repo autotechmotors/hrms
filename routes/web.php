@@ -205,6 +205,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     // Route::put('branding/{company}', [BrandingController::class, 'update'])->name('branding.update');
 
     Route::get('employees/org-chart', [OrgChartController::class, 'index'])->name('employees.org-chart');
+    Route::get('employees/check-code', [EmployeeController::class, 'checkCode'])->name('employees.check-code');
     Route::get('employees/export', [EmployeeController::class, 'export'])->name('employees.export');
     Route::get('employees/import', [EmployeeController::class, 'importForm'])->name('employees.import');
     Route::post('employees/import', [EmployeeController::class, 'import'])->name('employees.import.store');
@@ -232,6 +233,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
 
     Route::get('settings', [SettingController::class, 'edit'])->name('settings.edit');
     Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
+    Route::post('settings/generate-passwords', [SettingController::class, 'generateMissingPasswords'])->name('settings.generate-passwords');
 
     Route::redirect('users', '/employees', 301);
     Route::redirect('users/{any}', '/employees', 301)->where('any', '.*');

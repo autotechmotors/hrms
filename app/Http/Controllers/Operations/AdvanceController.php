@@ -255,14 +255,9 @@ class AdvanceController extends Controller
         }
 
         $like = '%'.$q.'%';
-        $query->where(function (Builder $inner) use ($like): void {
+        $query->where(function (Builder $inner) use ($like, $q): void {
             $inner->where('title', 'like', $like)
-                ->orWhereHas('employee', function (Builder $employee) use ($like): void {
-                    $employee->where('employee_code', 'like', $like)
-                        ->orWhere('first_name', 'like', $like)
-                        ->orWhere('middle_name', 'like', $like)
-                        ->orWhere('last_name', 'like', $like);
-                });
+                ->orWhereHas('employee', fn (Builder $employee) => $employee->search($q));
         });
     }
 }

@@ -16,7 +16,7 @@ class EmployeeLoginService
      *
      * @return array{employee_id: string, password: string}
      */
-    public function ensure(Employee $employee, bool $resetPassword = false, ?User $actor = null, ?int $fallbackRoleId = null): array
+    public function ensure(Employee $employee, bool $resetPassword = false, ?User $actor = null, ?int $fallbackRoleId = null, ?string $explicitPassword = null): array
     {
         $employee->loadMissing(['role', 'user']);
 
@@ -28,14 +28,18 @@ class EmployeeLoginService
         }
 
         $role = $employee->role;
+        $explicitPassword = is_string($explicitPassword) ? trim($explicitPassword) : null;
+        if ($explicitPassword === '') {
+            $explicitPassword = null;
+        }
 
-        return DB::transaction(function () use ($employee, $role, $resetPassword, $actor): array {
+        return DB::transaction(function () use ($employee, $role, $resetPassword, $actor, $explicitPassword): array {
             $employee->refresh();
             $user = $employee->user;
             $email = $this->loginEmail($employee);
 
             if (! $user) {
-                $user = $this->claimOrCreateUser($employee, $email, $resetPassword);
+                $user = $this->claimOrCreateUser($employee, $email, $resetPassword, $explicitPassword);
                 $employee->forceFill(['user_id' => $user->id])->save();
                 $employee->setRelation('user', $user);
             }
@@ -45,7 +49,14 @@ class EmployeeLoginService
             }
 
             $plain = $employee->generated_password;
-            if ($resetPassword || blank($plain)) {
+            if ($explicitPassword !== null) {
+                $user->forceFill([
+                    'name' => $employee->full_name,
+                    'password' => $explicitPassword,
+                    'is_active' => true,
+                ])->save();
+                $employee->forceFill(['generated_password' => $explicitPassword])->save();
+            } elseif ($resetPassword || blank($plain)) {
                 $plain = $this->plainPassword($employee);
                 $user->forceFill([
                     'name' => $employee->full_name,
@@ -60,7 +71,8 @@ class EmployeeLoginService
                 ])->save();
             }
 
-            if ($user->email !== $email && filled($employee->email)) {
+            $shouldSyncSyntheticEmail = blank($employee->email) && str_ends_with(strtolower((string) $user->email), '@employees.local');
+            if (($user->email !== $email && filled($employee->email)) || ($shouldSyncSyntheticEmail && $user->email !== $email)) {
                 $taken = User::query()->where('email', $email)->whereKeyNot($user->id)->exists();
                 if (! $taken) {
                     $user->forceFill(['email' => $email])->save();
@@ -114,7 +126,7 @@ class EmployeeLoginService
         return $employee?->user;
     }
 
-    private function claimOrCreateUser(Employee $employee, string $email, bool &$resetPassword): User
+    private function claimOrCreateUser(Employee $employee, string $email, bool &$resetPassword, ?string $explicitPassword = null): User
     {
         $user = User::query()->where('email', $email)->first();
 
@@ -135,13 +147,16 @@ class EmployeeLoginService
         }
 
         if (! $user) {
+            $initial = $explicitPassword ?? ($employee->generated_password ?: $this->plainPassword($employee));
             $user = User::query()->create([
                 'name' => $employee->full_name,
                 'email' => $email,
-                'password' => $this->plainPassword($employee),
+                'password' => $initial,
                 'is_active' => true,
             ]);
-            $resetPassword = true;
+            if ($explicitPassword === null && blank($employee->generated_password)) {
+                $resetPassword = true;
+            }
         }
 
         return $user;

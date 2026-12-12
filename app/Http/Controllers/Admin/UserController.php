@@ -27,8 +27,11 @@ class UserController extends Controller
             ->with('roles')
             ->visibleTo($request->user())
             ->when($request->filled('q'), function ($query) use ($request): void {
-                $term = '%'.trim((string) $request->query('q')).'%';
-                $query->where(fn ($inner) => $inner->where('name', 'like', $term)->orWhere('email', 'like', $term));
+                $raw = trim((string) $request->query('q'));
+                $term = '%'.$raw.'%';
+                $query->where(fn ($inner) => $inner->where('name', 'like', $term)
+                    ->orWhere('email', 'like', $term)
+                    ->orWhereHas('employee', fn ($employee) => $employee->search($raw)));
             })
             ->orderBy('name')
             ->paginate(\App\Support\PageSize::resolve($request, 15))

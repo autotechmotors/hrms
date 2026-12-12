@@ -217,14 +217,7 @@ class ShiftController extends Controller
     {
         $q = trim((string) $request->input('q', ''));
         if ($q !== '') {
-            $like = '%'.$q.'%';
-            $query->where(function (Builder $inner) use ($like) {
-                $inner->where('employee_code', 'like', $like)
-                    ->orWhere('first_name', 'like', $like)
-                    ->orWhere('middle_name', 'like', $like)
-                    ->orWhere('last_name', 'like', $like)
-                    ->orWhere('email', 'like', $like);
-            });
+            $query->search($q);
         }
 
         if ($request->filled('department_id')) {

@@ -35,15 +35,55 @@
                         </div>
                     </header>
                     <div class="cb">
-                        @if($employee)
-                            <div class="ef-code">
-                                <span class="form-label">Employee code</span>
-                                <strong>{{ $employee->employee_code }}</strong>
-                                <small>Assigned once and cannot be changed</small>
+                        <div class="ef-code">
+                            <div class="g c2">
+                                <div>
+                                    <label class="form-label" for="employee_code">{{ __('Employee ID / Code') }}</label>
+                                    <input
+                                        type="text"
+                                        name="employee_code"
+                                        id="employee_code"
+                                        value="{{ old('employee_code', $employee->employee_code ?? '') }}"
+                                        class="form-control @error('employee_code') is-invalid @enderror"
+                                        maxlength="40"
+                                        autocomplete="off"
+                                        placeholder="{{ $employee ? __('Employee ID') : __('Auto-generated if left blank (e.g. AT0001)') }}"
+                                    >
+                                    <div id="employeeCodeStatus" class="form-text" aria-live="polite">
+                                        @if($employee)
+                                            {{ __('Editable — changing this also updates device IDs on save.') }}
+                                        @else
+                                            {{ __('Set a custom ID or leave blank to auto-generate.') }}
+                                        @endif
+                                    </div>
+                                    @error('employee_code')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                                </div>
+                                <div>
+                                    <label class="form-label" for="login_password">{{ __('Login password') }}</label>
+                                    <div class="password-wrap">
+                                        <input
+                                            type="password"
+                                            name="login_password"
+                                            id="login_password"
+                                            value="{{ old('login_password', '') }}"
+                                            class="form-control @error('login_password') is-invalid @enderror"
+                                            maxlength="64"
+                                            autocomplete="new-password"
+                                            placeholder="{{ $employee && $employee->generated_password ? __('Leave blank to keep current password') : __('Auto-generated if left blank') }}"
+                                        >
+                                        <button type="button" class="toggle-password" data-toggle-pass="#login_password">{{ __('Show') }}</button>
+                                    </div>
+                                    <div class="form-text">
+                                        @if($employee && $employee->generated_password)
+                                            {{ __('Current:') }} <code>{{ \App\Models\Employee::maskCredential($employee->generated_password) }}</code> · {{ __('Enter a new password to change it.') }}
+                                        @else
+                                            {{ __('Set manually or leave blank to auto-generate (first name + last digits).') }}
+                                        @endif
+                                    </div>
+                                    @error('login_password')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                                </div>
                             </div>
-                        @else
-                            <p class="ef-code-note">Employee code is assigned automatically from the company name (6 characters, e.g. AT0001 for Autotech).</p>
-                        @endif
+                        </div>
                         <div class="g c3">
                             <x-text-field name="first_name" :label="__('First name')" :value="$employee->first_name ?? ''" required />
                             <x-text-field name="middle_name" :label="__('Middle name')" :value="$employee->middle_name ?? ''" />
@@ -140,7 +180,7 @@
                                     >{{ $role->name }}{{ $roleNote }}</option>
                                 @endforeach
                             </x-select-field>
-                            <p class="form-text">Role is assigned here on the employee. Employee ID and password are generated automatically (first name + last digits of the ID, same as Gate Pass). Copy them from the employees list after saving.</p>
+                            <p class="form-text">Role is assigned here on the employee. Employee ID and login password can be set in Identity above or left blank to auto-generate, and copied securely from the employees list.</p>
                         </div>
                         <div class="ef-parent" data-parent-wrap{!! $showParent ? '' : ' hidden' !!}>
                             <x-select-field name="reporting_manager_id" :label="__('Parent')" :required="$showParent" data-parent-list data-search>
@@ -455,6 +495,126 @@
 
     $(syncParentFromRole);
     $(document).on('change', '#role_id', syncParentFromRole);
+
+    $(document).on('click', '[data-toggle-pass]', function () {
+        const btn = $(this);
+        const input = $(btn.data('toggle-pass'));
+        if (!input.length) return;
+        const show = input.attr('type') === 'password';
+        input.attr('type', show ? 'text' : 'password');
+        btn.text(show ? @json(__('Hide')) : @json(__('Show')));
+    });
+
+    const codeInput = $('#employee_code');
+    const codeStatus = $('#employeeCodeStatus');
+    const form = $('#employeeForm');
+    const checkUrl = @json(route('employees.check-code'));
+    const ignoreId = @json((int) ($employee->id ?? 0));
+    const initialCode = codeInput.val() ? String(codeInput.val()).trim() : '';
+    let codeTimer = null;
+    let codeRequest = null;
+    let codeBlocked = false;
+    let verifiedCode = initialCode;
+
+    function setCodeStatus(state, text) {
+        codeStatus.text(text || '');
+        if (state === 'error') {
+            codeInput.addClass('is-invalid');
+            codeStatus.css('color', '#dc2626');
+            codeBlocked = true;
+        } else if (state === 'ok') {
+            codeInput.removeClass('is-invalid');
+            codeStatus.css('color', '#15803d');
+            codeBlocked = false;
+        } else {
+            codeInput.removeClass('is-invalid');
+            codeStatus.css('color', '');
+            codeBlocked = false;
+        }
+    }
+
+    function runCodeCheck(onDone) {
+        if (!codeInput.length) {
+            if (onDone) onDone(true);
+            return;
+        }
+        const raw = String(codeInput.val() || '').trim();
+        if (raw === '' && initialCode === '') {
+            verifiedCode = '';
+            setCodeStatus('neutral', @json(__('Set a custom ID or leave blank to auto-generate.')));
+            if (onDone) onDone(true);
+            return;
+        }
+        if (raw === '' && initialCode !== '') {
+            verifiedCode = '';
+            setCodeStatus('neutral', @json(__('Current ID will remain unchanged unless a new code is entered.')));
+            if (onDone) onDone(true);
+            return;
+        }
+        if (codeRequest && codeRequest.readyState !== 4) {
+            codeRequest.abort();
+        }
+        codeRequest = $.getJSON(checkUrl, { code: raw, ignore: ignoreId })
+            .done(function (res) {
+                verifiedCode = raw;
+                if (res && res.available === false) {
+                    setCodeStatus('error', res.message || @json(__('Employee ID is already in use.')));
+                    if (onDone) onDone(false);
+                } else {
+                    setCodeStatus('ok', (res && res.message) || @json(__('Employee ID is available.')));
+                    if (onDone) onDone(true);
+                }
+            })
+            .fail(function (xhr) {
+                if (xhr && xhr.statusText === 'abort') return;
+                if (onDone) onDone(true);
+            });
+    }
+
+    codeInput.on('input', function () {
+        window.clearTimeout(codeTimer);
+        const raw = String(codeInput.val() || '').trim();
+        if (raw === initialCode && initialCode !== '') {
+            verifiedCode = raw;
+            setCodeStatus('neutral', @json(__('Editable — changing this also updates device IDs on save.')));
+            return;
+        }
+        codeTimer = window.setTimeout(function () {
+            runCodeCheck();
+        }, 220);
+    });
+
+    codeInput.on('blur', function () {
+        window.clearTimeout(codeTimer);
+        const raw = String(codeInput.val() || '').trim();
+        if (raw !== verifiedCode) {
+            runCodeCheck();
+        }
+    });
+
+    form.on('submit', function (e) {
+        if (form.data('code-verified-submit')) return;
+        const raw = String(codeInput.val() || '').trim();
+        if (codeBlocked) {
+            e.preventDefault();
+            codeInput.trigger('focus');
+            if (window.toast) window.toast(codeStatus.text() || @json(__('Employee ID is already assigned to another employee.')), 'er');
+            return;
+        }
+        if (raw !== '' && raw !== verifiedCode) {
+            e.preventDefault();
+            window.clearTimeout(codeTimer);
+            runCodeCheck(function (ok) {
+                if (!ok) {
+                    codeInput.trigger('focus');
+                    if (window.toast) window.toast(codeStatus.text() || @json(__('Employee ID is already assigned to another employee.')), 'er');
+                    return;
+                }
+                form.data('code-verified-submit', true);
+                form.trigger('submit');
+            });
+        }
+    });
 })(jQuery);
 </script>
 @endpush

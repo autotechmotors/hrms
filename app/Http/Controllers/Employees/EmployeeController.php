@@ -108,16 +108,8 @@ class EmployeeController extends Controller
             $request->file('photograph'),
         );
         $employee->refresh();
-        if ($request->hasFile('photograph') && filled($employee->photograph_path) && Storage::disk('local')->exists($employee->photograph_path)) {
-            $bytes = Storage::disk('local')->get($employee->photograph_path);
-            $jpeg = is_string($bytes) ? app(\App\Services\Devices\HikvisionEnroll::class)->toJpeg($bytes) : null;
-            if (is_string($jpeg) && $jpeg !== '' && EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->exists()) {
-                EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->where('slot', '!=', '0')->delete();
-                EmployeeCredential::query()->updateOrCreate(
-                    ['employee_id' => $employee->id, 'kind' => 'face', 'slot' => '0'],
-                    ['content' => base64_encode($jpeg)],
-                );
-            }
+        if ($request->hasFile('photograph')) {
+            $this->refreshFaceCredentialFromPhoto($employee);
         }
         if ($times) {
             $this->hours->saveForEmployee($employee, $times);
@@ -318,6 +310,7 @@ class EmployeeController extends Controller
     {
         $this->authorize('update', $employee);
         $times = $this->validateTimes($request);
+        $oldCode = (string) $employee->employee_code;
         $this->employees->update(
             $employee,
             $request->safe()->except(['photograph', 'remove_photo']),
@@ -325,16 +318,14 @@ class EmployeeController extends Controller
             $request->file('photograph'),
         );
         $employee->refresh();
-        if ($request->hasFile('photograph') && filled($employee->photograph_path) && Storage::disk('local')->exists($employee->photograph_path)) {
-            $bytes = Storage::disk('local')->get($employee->photograph_path);
-            $jpeg = is_string($bytes) ? app(\App\Services\Devices\HikvisionEnroll::class)->toJpeg($bytes) : null;
-            if (is_string($jpeg) && $jpeg !== '' && EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->exists()) {
-                EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->where('slot', '!=', '0')->delete();
-                EmployeeCredential::query()->updateOrCreate(
-                    ['employee_id' => $employee->id, 'kind' => 'face', 'slot' => '0'],
-                    ['content' => base64_encode($jpeg)],
-                );
+        if ($oldCode !== '' && strcasecmp($oldCode, (string) $employee->employee_code) !== 0) {
+            $push = app(EmployeePush::class);
+            foreach (Device::query()->where('company_id', $employee->company_id)->where('is_active', true)->get() as $device) {
+                $push->dropUser($device, $oldCode);
             }
+        }
+        if ($request->hasFile('photograph')) {
+            $this->refreshFaceCredentialFromPhoto($employee);
         }
         if ($times) {
             $this->hours->saveForEmployee($employee, $times);
@@ -343,6 +334,77 @@ class EmployeeController extends Controller
         [$flash, $message] = $this->terminalMessage($employee, true);
 
         return redirect()->route('employees.show', $employee)->with($flash, $message);
+    }
+
+    public function checkCode(Request $request): JsonResponse
+    {
+        abort_unless(
+            $request->user()->hasPermission('employees.create') || $request->user()->hasPermission('employees.edit'),
+            403,
+        );
+
+        $raw = trim((string) $request->query('code', ''));
+        $ignoreId = $request->integer('ignore');
+        $workspaceCompanyId = app(Workspace::class)->company($request->user())?->id;
+        $companyId = $ignoreId > 0
+            ? (Employee::query()->whereKey($ignoreId)->value('company_id') ?? $workspaceCompanyId)
+            : $workspaceCompanyId;
+
+        if ($raw === '') {
+            return response()->json([
+                'available' => true,
+                'message' => $ignoreId > 0
+                    ? __('Current ID will remain unchanged unless a new code is entered.')
+                    : __('Leave blank to auto-generate an employee ID.'),
+            ]);
+        }
+
+        if (! preg_match('/^[A-Za-z0-9_-]{1,40}$/', $raw)) {
+            return response()->json([
+                'available' => false,
+                'message' => __('Employee ID may only contain letters, numbers, hyphens, and underscores (max 40 characters).'),
+            ]);
+        }
+
+        $conflict = Employee::query()
+            ->when($companyId, fn ($q) => $q->where('company_id', (int) $companyId))
+            ->whereRaw('LOWER(employee_code) = ?', [mb_strtolower($raw)])
+            ->when($ignoreId > 0, fn ($q) => $q->where('id', '!=', $ignoreId))
+            ->first(['id', 'first_name', 'middle_name', 'last_name', 'employee_code']);
+
+        if ($conflict) {
+            return response()->json([
+                'available' => false,
+                'message' => __('Employee ID ":code" is already assigned to :name.', [
+                    'code' => $conflict->employee_code,
+                    'name' => $conflict->full_name,
+                ]),
+            ]);
+        }
+
+        return response()->json([
+            'available' => true,
+            'message' => __('Employee ID is available.'),
+        ]);
+    }
+
+    private function refreshFaceCredentialFromPhoto(Employee $employee): void
+    {
+        if (! filled($employee->photograph_path) || ! Storage::disk('local')->exists($employee->photograph_path)) {
+            return;
+        }
+
+        $bytes = Storage::disk('local')->get($employee->photograph_path);
+        $jpeg = is_string($bytes) ? app(\App\Services\Devices\HikvisionEnroll::class)->toJpeg($bytes) : null;
+        if (! is_string($jpeg) || $jpeg === '' || ! EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->exists()) {
+            return;
+        }
+
+        EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->where('slot', '!=', '0')->delete();
+        EmployeeCredential::query()->updateOrCreate(
+            ['employee_id' => $employee->id, 'kind' => 'face', 'slot' => '0'],
+            ['content' => base64_encode($jpeg)],
+        );
     }
 
     public function toggleBlocked(Request $request, Employee $employee): JsonResponse|RedirectResponse
@@ -735,15 +797,7 @@ class EmployeeController extends Controller
             ->visibleTo($request->user())
             ->when($request->filled('department_id'), fn ($query) => $query->where('department_id', $request->integer('department_id')))
             ->when($request->filled('employment_status_id'), fn ($query) => $query->where('employment_status_id', $request->integer('employment_status_id')))
-            ->when($request->filled('q'), function ($query) use ($request): void {
-                $term = '%'.trim((string) $request->input('q')).'%';
-                $query->where(function ($inner) use ($term): void {
-                    $inner->where('employee_code', 'like', $term)
-                        ->orWhere('first_name', 'like', $term)
-                        ->orWhere('last_name', 'like', $term)
-                        ->orWhere('email', 'like', $term);
-                });
-            });
+            ->when($request->filled('q'), fn ($query) => $query->search((string) $request->input('q')));
     }
 
     private function filteredEmployees(Request $request): LengthAwarePaginator

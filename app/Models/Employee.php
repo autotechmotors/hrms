@@ -346,4 +346,52 @@ class Employee extends Model
     {
         return app(AccessScope::class)->applyToEmployees($query, $user);
     }
+
+    /**
+     * Match employee code, email, phone, or multi-word full names across first/middle/last name.
+     */
+    public function scopeSearch(Builder $query, string $term): Builder
+    {
+        $clean = trim((string) preg_replace('/\s+/', ' ', $term));
+        if ($clean === '') {
+            return $query;
+        }
+
+        $tokens = array_values(array_filter(explode(' ', $clean), fn (string $word) => $word !== ''));
+        $fullLike = '%'.$clean.'%';
+
+        return $query->where(function (Builder $outer) use ($fullLike, $tokens): void {
+            $outer->where('employee_code', 'like', $fullLike)
+                ->orWhere('email', 'like', $fullLike)
+                ->orWhere('phone', 'like', $fullLike)
+                ->orWhere('alternate_phone', 'like', $fullLike)
+                ->orWhere(function (Builder $wordMatch) use ($tokens): void {
+                    foreach ($tokens as $token) {
+                        $part = '%'.$token.'%';
+                        $wordMatch->where(function (Builder $word) use ($part): void {
+                            $word->where('first_name', 'like', $part)
+                                ->orWhere('middle_name', 'like', $part)
+                                ->orWhere('last_name', 'like', $part)
+                                ->orWhere('employee_code', 'like', $part)
+                                ->orWhere('email', 'like', $part);
+                        });
+                    }
+                });
+        });
+    }
+
+    /**
+     * Mask an employee code or password for list display while keeping the last 3 characters visible (****xyz).
+     */
+    public static function maskCredential(?string $value): string
+    {
+        $text = trim((string) $value);
+        if ($text === '') {
+            return '';
+        }
+
+        $tail = mb_strlen($text) <= 3 ? $text : mb_substr($text, -3);
+
+        return '****'.$tail;
+    }
 }

@@ -455,7 +455,6 @@
     }
 
     function load(extra, append) {
-        if (!phone()) return;
         if (req) req.abort();
         const params = query(extra);
         const url = form.attr('action') + '?' + params.toString();
@@ -535,18 +534,17 @@
     }
 
     form.on('submit', function (event) {
-        if (!phone()) return;
         event.preventDefault();
         closeSheet(false);
         load();
     });
     form.on('change', '[data-filter]', function () {
         if (phone()) return;
-        form.trigger('submit');
+        load();
     });
     form.on('input', 'input[name="q"]', function () {
         clearTimeout(timer);
-        timer = setTimeout(function () { form.trigger('submit'); }, 350);
+        timer = setTimeout(function () { load(); }, 350);
     });
     if (filterOpen) filterOpen.addEventListener('click', openSheet);
     $('#attFilterClose, #attFilterBg').on('click', function () { closeSheet(true); });

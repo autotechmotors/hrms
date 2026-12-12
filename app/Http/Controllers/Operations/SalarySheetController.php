@@ -432,11 +432,7 @@ class SalarySheetController extends Controller
         if ($search = trim((string) $request->input('q', ''))) {
             $query->where(function ($inner) use ($search) {
                 $inner->where('title', 'like', '%'.$search.'%')
-                    ->orWhereHas('lines.employee', function ($people) use ($search) {
-                        $people->where('employee_code', 'like', '%'.$search.'%')
-                            ->orWhere('first_name', 'like', '%'.$search.'%')
-                            ->orWhere('last_name', 'like', '%'.$search.'%');
-                    });
+                    ->orWhereHas('lines.employee', fn ($people) => $people->search($search));
             });
         }
         $status = (string) $request->input('status', '');

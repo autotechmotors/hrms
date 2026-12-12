@@ -4,6 +4,7 @@ namespace App\Services\Employees;
 
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\DeviceTerminalUser;
 use App\Models\Employee;
 use App\Models\EmployeeBankAccount;
 use App\Models\EmployeeCustomField;
@@ -45,8 +46,12 @@ class EmployeeService
             }
             $data['company_id'] = $company->id;
             $this->assertPlacement($actor, $data, null);
+            $loginPassword = trim((string) ($data['login_password'] ?? ''));
+            unset($data['login_password']);
             if (blank($data['employee_code'] ?? null)) {
                 $data['employee_code'] = $this->sequences->nextEmployeeCode($company);
+            } else {
+                $data['employee_code'] = strtoupper(trim((string) $data['employee_code']));
             }
             $data = $this->nullBlanks($data);
 
@@ -59,7 +64,7 @@ class EmployeeService
                 $this->storePhoto($employee, $photo);
             }
 
-            $this->syncStaffFromRole($employee->fresh(), $actor);
+            $this->syncStaffFromRole($employee->fresh(), $actor, $loginPassword !== '' ? $loginPassword : null);
 
             return $employee->fresh(['role', 'user.roles']);
         });
@@ -73,7 +78,14 @@ class EmployeeService
         return DB::transaction(function () use ($employee, $data, $actor, $photo): Employee {
             $data['company_id'] = $employee->company_id;
             $this->assertPlacement($actor, $data, $employee);
-            unset($data['employee_code']);
+            $loginPassword = trim((string) ($data['login_password'] ?? ''));
+            unset($data['login_password']);
+            $oldCode = (string) $employee->employee_code;
+            if (blank($data['employee_code'] ?? null)) {
+                unset($data['employee_code']);
+            } else {
+                $data['employee_code'] = strtoupper(trim((string) $data['employee_code']));
+            }
             $data = $this->nullBlanks($data);
             $fieldValues = $data['field_values'] ?? [];
 
@@ -113,7 +125,15 @@ class EmployeeService
                 $employee->update(['photograph_path' => null]);
             }
 
-            $this->syncStaffFromRole($employee->fresh(), $actor);
+            $fresh = $employee->fresh();
+            if ($fresh && $oldCode !== (string) $fresh->employee_code) {
+                DeviceTerminalUser::query()
+                    ->where('employee_id', $fresh->id)
+                    ->where('user_id', $oldCode)
+                    ->update(['user_id' => $fresh->employee_code]);
+            }
+
+            $this->syncStaffFromRole($fresh, $actor, $loginPassword !== '' ? $loginPassword : null);
 
             return $employee->fresh(['role', 'user.roles']);
         });
@@ -289,14 +309,15 @@ class EmployeeService
         }
 
         if (! empty($data['employee_code'])) {
+            $normalizedCode = strtolower(trim((string) $data['employee_code']));
             $exists = Employee::query()
                 ->where('company_id', $companyId)
-                ->where('employee_code', strtoupper((string) $data['employee_code']))
+                ->whereRaw('LOWER(employee_code) = ?', [$normalizedCode])
                 ->when($employee, fn ($query) => $query->whereKeyNot($employee->id))
                 ->exists();
 
             if ($exists) {
-                throw ValidationException::withMessages(['employee_code' => 'This employee code is already used in the company.']);
+                throw ValidationException::withMessages(['employee_code' => 'This Employee ID is already assigned to another employee.']);
             }
         }
     }
@@ -392,8 +413,8 @@ class EmployeeService
         return $data;
     }
 
-    private function syncStaffFromRole(Employee $employee, User $actor): void
+    private function syncStaffFromRole(Employee $employee, User $actor, ?string $explicitPassword = null): void
     {
-        $this->logins->ensure($employee, false, $actor);
+        $this->logins->ensure($employee, false, $actor, null, $explicitPassword);
     }
 }

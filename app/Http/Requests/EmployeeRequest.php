@@ -17,6 +17,8 @@ class EmployeeRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'employee_code' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
+            'login_password' => ['nullable', 'string', 'min:4', 'max:64'],
             'department_id' => ['required', 'integer', 'exists:departments,id'],
             'employee_type_id' => ['required', 'integer', 'exists:employee_types,id'],
             'employment_status_id' => ['required', 'integer', 'exists:employment_statuses,id'],
@@ -56,6 +58,16 @@ class EmployeeRequest extends FormRequest
             'ifsc' => ['nullable', 'required_with:beneficiary_name,bank_name,account_number', 'string', 'size:11'],
             'branch_name' => ['nullable', 'string', 'max:160'],
             'effective_from' => ['nullable', 'required_with:beneficiary_name,bank_name,account_number,ifsc', 'date'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'employee_code.regex' => 'Employee ID may only contain letters, numbers, hyphens, and underscores.',
         ];
     }
 

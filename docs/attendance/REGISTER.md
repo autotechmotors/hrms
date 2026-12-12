@@ -1,6 +1,6 @@
 # Attendance register
 
-Past and current days use this same register. Default day is today. Date back, date forward, and Today stay. Department and status filters stay. Do not add a second attendance engine.
+Past and current days use this same register. Default day is today. Date back, date forward, and Today stay. Department, status, and search filters (`Employee::scopeSearch` across full/middle/first/last name, employee code, email, and phone, loaded via AJAX on both desktop and mobile) stay. Do not add a second attendance engine.
 
 ## Already on the day row
 

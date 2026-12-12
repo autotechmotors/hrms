@@ -97,13 +97,24 @@ class FoundationAccessTest extends TestCase
         $this->assertTrue(collect($codes)->every(fn (string $code) => strlen($code) === 6));
 
         $employee = Employee::query()->where('employee_code', 'AT0001')->firstOrFail();
+        $other = Employee::query()->where('employee_code', 'AT0002')->firstOrFail();
+
+        // Duplicate employee_code is rejected on update
         $this->actingAsScoped($hr)->put(route('employees.update', $employee), array_merge($payload, [
-            'employee_code' => 'HACK01',
+            'employee_code' => $other->employee_code,
+            'first_name' => 'Asha',
+            'movement_reason' => null,
+        ]))->assertSessionHasErrors('employee_code');
+        $this->assertSame('AT0001', $employee->fresh()->employee_code);
+
+        // Unique custom employee_code updates cleanly
+        $this->actingAsScoped($hr)->put(route('employees.update', $employee), array_merge($payload, [
+            'employee_code' => 'CUSTOM01',
             'first_name' => 'Asha',
             'movement_reason' => null,
         ]))->assertRedirect();
 
-        $this->assertSame('AT0001', $employee->fresh()->employee_code);
+        $this->assertSame('CUSTOM01', $employee->fresh()->employee_code);
     }
 
     public function test_super_admin_can_see_every_company(): void

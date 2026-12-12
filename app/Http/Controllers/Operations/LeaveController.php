@@ -256,15 +256,7 @@ class LeaveController extends Controller
             ->when($status !== '', fn ($query) => $query->where('status', $status))
             ->when($typeId, fn ($query) => $query->where('leave_type_id', (int) $typeId))
             ->when($departmentId, fn ($query) => $query->whereHas('employee', fn ($employee) => $employee->where('department_id', (int) $departmentId)))
-            ->when($q !== '', function ($query) use ($q) {
-                $like = '%'.$q.'%';
-                $query->whereHas('employee', function ($employee) use ($like) {
-                    $employee->where('employee_code', 'like', $like)
-                        ->orWhere('first_name', 'like', $like)
-                        ->orWhere('middle_name', 'like', $like)
-                        ->orWhere('last_name', 'like', $like);
-                });
-            })
+            ->when($q !== '', fn ($query) => $query->whereHas('employee', fn ($employee) => $employee->search($q)))
             ->latest()
             ->paginate(\App\Support\PageSize::resolve($request, 20))
             ->withQueryString();
