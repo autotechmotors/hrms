@@ -34,7 +34,7 @@
     $formatTime = fn ($time) => \App\Support\Clock::time($time);
     $formatInput = fn ($time) => \App\Support\Clock::input($time);
 @endphp
-<div id="attendanceResults" data-live-list="attendance" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" data-total="{{ $employees->total() }}" data-working="{{ $stats['working'] }}" data-late="{{ $stats['late'] }}" data-half="{{ $stats['half_day'] }}" data-absent="{{ $stats['absent'] }}" data-leave="{{ $stats['on_leave'] }}" data-holiday="{{ $stats['holiday'] }}" data-off="{{ $stats['weekly_off'] }}" data-pending="{{ $stats['pending'] }}" data-unmarked="{{ $stats['unmarked'] }}">
+<div id="attendanceResults" data-live-list="attendance" data-date="{{ $date->toDateString() }}" data-date-label="{{ $date->format('D, d M Y') }}" data-prev="{{ $date->copy()->subDay()->toDateString() }}" data-next="{{ $date->copy()->addDay()->toDateString() }}" data-today="{{ now()->toDateString() }}" data-stamp="{{ $stamp }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" data-total="{{ $employees->total() }}" data-working="{{ $stats['working'] }}" data-late="{{ $stats['late'] }}" data-half="{{ $stats['half_day'] }}" data-absent="{{ $stats['absent'] }}" data-leave="{{ $stats['on_leave'] }}" data-holiday="{{ $stats['holiday'] }}" data-off="{{ $stats['weekly_off'] }}" data-pending="{{ $stats['pending'] }}" data-unmarked="{{ $stats['unmarked'] }}">
         <div class="att-cards" data-list-rows>
             @forelse($employees as $employee)
                 @php

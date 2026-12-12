@@ -85,4 +85,40 @@ class AttendancePageLoadTest extends TestCase
             ->first();
         $this->assertNotSame(7, (int) $rebuilt->minutes_worked);
     }
+
+    public function test_attendance_date_navigation_and_partial_switch_preserve_search_filters(): void
+    {
+        $org = $this->makeCompany('ATD');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $target = $this->makeEmployee($org, 'AT0269');
+        $target->update(['first_name' => 'Jitendra', 'last_name' => 'Chaturvedi']);
+        $other = $this->makeEmployee($org, 'AT0999');
+        $other->update(['first_name' => 'Ramesh', 'last_name' => 'Patel']);
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', [
+                'date' => '2026-12-10',
+                'q' => 'Jitendra',
+            ]))
+            ->assertOk()
+            ->assertSee('data-date-nav="prev"', false)
+            ->assertSee('data-date="2026-12-09"', false)
+            ->assertSee('data-date-nav="next"', false)
+            ->assertSee('data-date="2026-12-11"', false)
+            ->assertSee('q=Jitendra');
+
+        // AJAX date change to 2026-12-09 with existing search q=Jitendra returns filtered rows + updated date metadata.
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', [
+                'date' => '2026-12-09',
+                'q' => 'Jitendra Chaturvedi',
+                'partial' => 1,
+            ]))
+            ->assertOk()
+            ->assertSee('data-date="2026-12-09"', false)
+            ->assertSee('data-prev="2026-12-08"', false)
+            ->assertSee('data-next="2026-12-10"', false)
+            ->assertSee('Jitendra Chaturvedi')
+            ->assertDontSee('Ramesh Patel');
+    }
 };

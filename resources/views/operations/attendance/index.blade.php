@@ -54,8 +54,8 @@
             <p>{{ __('A is a machine punch. M is a time saved by HR Admin or Super Admin. A manual day stays if the terminal was off.') }}</p>
         </div>
         <div class="ac">
-            <div class="att-nav">
-                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $prev]) }}" title="{{ __('Previous day') }}">
+            <div class="att-nav" id="attDateNav">
+                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $prev]) }}" data-date-nav="prev" data-date="{{ $prev }}" title="{{ __('Previous day') }}">
                     <x-i name="back" :size="14" />
                 </a>
                 <button
@@ -76,15 +76,13 @@
                     aria-hidden="true"
                     autocomplete="off"
                 >
-                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $next]) }}" title="{{ __('Next day') }}">→</a>
-                @unless($isToday)
-                    <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $today]) }}">{{ __('Today') }}</a>
-                @endunless
+                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $next]) }}" data-date-nav="next" data-date="{{ $next }}" title="{{ __('Next day') }}">→</a>
+                <a class="btn" href="{{ route('attendance.index', $queryBase + ['date' => $today]) }}" data-date-nav="today" data-date="{{ $today }}"@if($isToday) hidden @endif>{{ __('Today') }}</a>
             </div>
             @if($canEdit)
-                <form method="post" action="{{ route('attendance.recalculate') }}" class="att-inline">
+                <form method="post" action="{{ route('attendance.recalculate') }}" class="att-inline" id="attRecalcForm">
                     @csrf
-                    <input type="hidden" name="work_date" value="{{ $date->toDateString() }}">
+                    <input type="hidden" name="work_date" id="attRecalcDate" value="{{ $date->toDateString() }}">
                     <button class="btn" type="submit" title="{{ __('Recalculate this day') }}">
                         <x-i name="reset" :size="14" />{{ __('Calculate') }}
                     </button>
@@ -154,7 +152,7 @@
                     @endforeach
                 </select>
                 <div class="att-sheet-actions">
-                    <a class="btn att-reset" href="{{ route('attendance.index', ['date' => $date->toDateString()]) }}" title="Reset filters">
+                    <a class="btn att-reset" id="attResetFilters" href="{{ route('attendance.index', ['date' => $date->toDateString()]) }}" title="Reset filters">
                         <x-i name="reset" :size="14" />{{ __('Reset') }}
                     </a>
                     <button class="btn pr" id="attFilterApply" type="button">{{ __('Apply') }}</button>
@@ -272,8 +270,9 @@
 (function ($) {
     const dateBtn = document.getElementById('attDateBtn');
     const datePick = document.getElementById('attDatePick');
+    let datePicker = null;
     if (dateBtn && datePick && typeof flatpickr === 'function') {
-        const datePicker = flatpickr(datePick, {
+        datePicker = flatpickr(datePick, {
             dateFormat: 'Y-m-d',
             defaultDate: datePick.value || undefined,
             allowInput: false,
@@ -282,15 +281,12 @@
             monthSelectorType: 'static',
             positionElement: dateBtn,
             onChange: function (selectedDates, dateStr) {
-                if (!dateStr || dateStr === @json($date->toDateString())) return;
-                const url = new URL(@json(route('attendance.index')), window.location.origin);
-                const current = new URLSearchParams(window.location.search);
-                ['q', 'department_id', 'status', 'per_page'].forEach(function (key) {
-                    const value = current.get(key);
-                    if (value) url.searchParams.set(key, value);
-                });
-                url.searchParams.set('date', dateStr);
-                window.location.assign(url.toString());
+                const currentInput = document.querySelector('#attendanceFilters input[name="date"]');
+                const currentDate = currentInput ? currentInput.value : '';
+                if (!dateStr || dateStr === currentDate) return;
+                if (typeof window.__hrmsAttendanceSwitchDate === 'function') {
+                    window.__hrmsAttendanceSwitchDate(dateStr);
+                }
             },
         });
         dateBtn.addEventListener('click', function () {
@@ -322,9 +318,9 @@
 
     const form = $('#attendanceFilters');
     const list = document.getElementById('attendanceList');
+    let since = list ? (list.getAttribute('data-since') || '') : '';
     if (list) {
         const feed = @json(route('attendance.feed'));
-        let since = list.getAttribute('data-since') || '';
         function setClock(cell, time, photo) {
             if (!cell) return;
             let clock = cell.querySelector('.js-clock');
@@ -390,12 +386,12 @@
             });
         }
         setInterval(function () {
-            const params = new URLSearchParams(window.location.search);
+            const current = new URLSearchParams(window.location.search);
             $.getJSON(feed, {
-                date: params.get('date') || @json($date->toDateString()),
-                q: params.get('q') || '',
-                department_id: params.get('department_id') || '',
-                status: params.get('status') || '',
+                date: current.get('date') || (field('date') ? field('date').value : @json($date->toDateString())),
+                q: current.get('q') || '',
+                department_id: current.get('department_id') || '',
+                status: current.get('status') || '',
                 since: since
             }).done(paintFeed);
         }, 1500);
@@ -420,11 +416,64 @@
         form.serializeArray().forEach(function (item) {
             if (String(item.value || '').trim() !== '') params.set(item.name, item.value);
         });
+        const sizeEl = document.querySelector('#attendanceResults [data-page-size]');
+        const currentPerPage = (sizeEl && sizeEl.value) || new URLSearchParams(window.location.search).get('per_page');
+        if (currentPerPage && !params.has('per_page')) {
+            params.set('per_page', currentPerPage);
+        }
         if (extra) {
             Object.keys(extra).forEach(function (key) { params.set(key, extra[key]); });
         }
         params.delete('partial');
         return params;
+    }
+
+    function buildDateHref(targetDate) {
+        const params = query({ date: targetDate });
+        params.delete('page');
+        return form.attr('action') + '?' + params.toString();
+    }
+
+    function syncDateControls(resultsNode) {
+        if (!resultsNode) return;
+        const activeDate = resultsNode.getAttribute('data-date') || (field('date') ? field('date').value : '');
+        const dateLabel = resultsNode.getAttribute('data-date-label') || '';
+        const prevDate = resultsNode.getAttribute('data-prev') || '';
+        const nextDate = resultsNode.getAttribute('data-next') || '';
+        const todayDate = resultsNode.getAttribute('data-today') || '';
+        const nextStamp = resultsNode.getAttribute('data-stamp') || '';
+
+        if (field('date') && activeDate) field('date').value = activeDate;
+        if (dateBtn && dateLabel) dateBtn.textContent = dateLabel;
+        if (datePick && activeDate) datePick.value = activeDate;
+        if (datePicker && activeDate) datePicker.setDate(activeDate, false);
+        const recalcInput = document.getElementById('attRecalcDate');
+        if (recalcInput && activeDate) recalcInput.value = activeDate;
+        if (nextStamp && list) {
+            list.setAttribute('data-since', nextStamp);
+            since = nextStamp;
+        }
+
+        const prevLink = document.querySelector('#attDateNav [data-date-nav="prev"]');
+        const nextLink = document.querySelector('#attDateNav [data-date-nav="next"]');
+        const todayLink = document.querySelector('#attDateNav [data-date-nav="today"]');
+        if (prevLink && prevDate) {
+            prevLink.setAttribute('data-date', prevDate);
+            prevLink.setAttribute('href', buildDateHref(prevDate));
+        }
+        if (nextLink && nextDate) {
+            nextLink.setAttribute('data-date', nextDate);
+            nextLink.setAttribute('href', buildDateHref(nextDate));
+        }
+        if (todayLink && todayDate) {
+            todayLink.setAttribute('data-date', todayDate);
+            todayLink.setAttribute('href', buildDateHref(todayDate));
+            todayLink.hidden = activeDate === todayDate;
+        }
+        const resetLink = document.getElementById('attResetFilters');
+        if (resetLink && activeDate) {
+            resetLink.setAttribute('href', form.attr('action') + '?date=' + encodeURIComponent(activeDate));
+        }
     }
 
     function paintStats(node) {
@@ -485,6 +534,7 @@
             } else {
                 host.replaceWith(next);
                 paintStats(next);
+                syncDateControls(next);
                 if (window.history.replaceState) window.history.replaceState({}, '', url);
             }
         }).always(function () {
@@ -493,6 +543,34 @@
             req = null;
         });
     }
+
+    window.__hrmsAttendanceSwitchDate = function (nextDate) {
+        if (!nextDate || !field('date')) return;
+        field('date').value = nextDate;
+        clearTimeout(timer);
+        load();
+    };
+
+    $('#attDateNav').on('click', '[data-date-nav]', function (event) {
+        event.preventDefault();
+        const nextDate = this.getAttribute('data-date');
+        if (!nextDate) return;
+        window.__hrmsAttendanceSwitchDate(nextDate);
+    });
+
+    $('#attResetFilters').on('click', function (event) {
+        event.preventDefault();
+        const qInput = field('q');
+        if (qInput) qInput.value = '';
+        ['department_id', 'status'].forEach(function (name) {
+            const input = field(name);
+            if (!input) return;
+            input.value = '';
+            $(input).trigger('change.select2');
+        });
+        closeSheet(false);
+        load();
+    });
 
     function placeSheet() {
         if (!sheet || !sheetBg) return;
