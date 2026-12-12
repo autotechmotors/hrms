@@ -25,6 +25,14 @@ The month filter and the department filter stay on the page. Counts are for peop
 
 View uses `reports.view`. HR Admin and Director keep it inside their current scope. Manager does not gain it unless `docs/roles/NAV-PERMISSIONS.md` is changed first.
 
+## Dashboard Scope & Multi-Chart Analytics
+
+- `app/Http/Controllers/DashboardController.php` + `resources/views/dashboard/_panel.blade.php` power the home dashboard via AJAX (`partial=1`).
+- **Role-Based Scope & Switcher**:
+  - Users linked to an Employee record with zero assigned subordinates (`managedEmployeeIds` empty) only see their own personal **Self** metrics and **My Daily Attendance Log** — the `Self` / `Assign Employees` buttons next to the date filter stay hidden.
+  - Users with assigned subordinates (`managedEmployeeIds` non-empty, or linked HR/Super Admins with company staff) see the **`Self` | `Assign Employees`** switcher beside the date filter and default to **`Assign Employees`** (covering strictly their assigned reporting tree for non-admins, or company-wide visible scope for HR/Super Admin).
+- **Analytics Panels**: Date filter presets (`Today`, `7 days`, `30 days`, `Month`, Flatpickr custom range) + optional Department filter drive live KPI cards, day-wise multi-mode SVG charts (`Wave Area` cubic splines, `Stem Lollipops`, `Intensity Grid` via `App\Support\DashboardCharts`), rounded-cap SVG radial ring Attendance Mix, diverging butterfly Leave & Gate Pass comparison, semicircle SVG Day/Night + Machine/Manual gauge, clickable circular Department score tiles, and Role lollipop lanes.
+
 ## Visual
 
 Charts and tables sit on solid cards. Under 700px, tables scroll inside `.tw`. Chrome follows `docs/prompts/HRMS-LIQUID-GLASS.md`.

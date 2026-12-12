@@ -31,39 +31,94 @@
                 const start = instance.formatDate(selected[0], 'Y-m-d');
                 const end = instance.formatDate(selected[1], 'Y-m-d');
                 if (start === from.value && end === to.value) return;
-                loadDash(start, end);
+                loadDash({ from: start, to: end });
             }
         });
     }
 
-    function loadDash(from, to) {
+    function loadDash(overrides) {
+        const opts = overrides || {};
+        const fromEl = document.getElementById('dashFrom');
+        const toEl = document.getElementById('dashTo');
+        const scopeEl = document.getElementById('dashScopeInput');
+        const deptEl = document.getElementById('dashDeptFilter');
+
+        const from = opts.from ?? (fromEl ? fromEl.value : '');
+        const to = opts.to ?? (toEl ? toEl.value : '');
+        const scope = opts.scope ?? (scopeEl ? scopeEl.value : '');
+        const dept = Object.prototype.hasOwnProperty.call(opts, 'department_id')
+            ? opts.department_id
+            : (deptEl ? deptEl.value : '');
+
         const url = new URL(@json(route('dashboard')), window.location.origin);
-        url.searchParams.set('from', from);
-        url.searchParams.set('to', to);
+        if (from) url.searchParams.set('from', from);
+        if (to) url.searchParams.set('to', to);
+        if (scope) url.searchParams.set('scope', scope);
+        if (dept) url.searchParams.set('department_id', dept);
         url.searchParams.set('partial', '1');
+
         if (req) req.abort();
         const panel = document.getElementById('dashPanel');
         if (panel) panel.classList.add('is-loading');
+
         req = $.ajax({
             url: url.toString(),
-            headers: {'X-Requested-With': 'XMLHttpRequest'}
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).done(function (html) {
+            const activeTab = $('#dpMainChart').attr('data-mode') || 'wave';
             $('#dashPanel').replaceWith(html);
             const clean = new URL(url);
             clean.searchParams.delete('partial');
             history.replaceState(null, '', clean.pathname + clean.search);
+            setChartMode(activeTab);
             bindPicker();
         }).fail(function (xhr) {
             if (xhr.statusText === 'abort') return;
             if (panel) panel.classList.remove('is-loading');
-            window.toast(@json(__('Could not load this range.')), 'er');
+            if (window.toast) window.toast(@json(__('Could not load this view.')), 'er');
+        });
+    }
+
+    function setChartMode(mode) {
+        const chart = $('#dpMainChart');
+        if (!chart.length) return;
+        const target = chart.find('[data-mode-panel="' + mode + '"]').length ? mode : 'wave';
+        chart.attr('data-mode', target);
+        chart.find('[data-chart-mode]').each(function () {
+            $(this).toggleClass('on', $(this).data('chart-mode') === target);
+        });
+        chart.find('[data-mode-panel]').each(function () {
+            $(this).prop('hidden', $(this).data('mode-panel') !== target);
         });
     }
 
     $(document).on('click', '#dashPanel [data-dash-preset]', function (event) {
         event.preventDefault();
         const link = event.currentTarget;
-        loadDash(link.dataset.from, link.dataset.to);
+        loadDash({ from: link.dataset.from, to: link.dataset.to });
+    });
+
+    $(document).on('click', '#dashPanel [data-dash-scope]', function (event) {
+        event.preventDefault();
+        const targetScope = $(this).data('dash-scope');
+        const current = $('#dashScopeInput').val();
+        if (!targetScope || targetScope === current) return;
+        loadDash({ scope: targetScope, department_id: '' });
+    });
+
+    $(document).on('change', '#dashDeptFilter', function () {
+        loadDash({ department_id: String($(this).val() || '') });
+    });
+
+    $(document).on('click', '#dashPanel [data-dash-dept]', function () {
+        const deptId = String($(this).attr('data-dash-dept') || '');
+        const current = String($('#dashDeptFilter').val() || '');
+        const nextDept = (deptId !== '' && deptId === current) ? '' : deptId;
+        loadDash({ department_id: nextDept });
+    });
+
+    $(document).on('click', '#dashPanel [data-chart-mode]', function () {
+        setChartMode(String($(this).data('chart-mode') || 'stack'));
     });
 
     bindPicker();
