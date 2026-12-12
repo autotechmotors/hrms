@@ -153,6 +153,19 @@ class HikvisionEnroll
     }
 
     /**
+     * Force the same face picture onto a terminal (sync). Clears any old face first.
+     * OUT (FR7) needs a smaller crop than IN (FR8).
+     */
+    public function syncFace(Device $device, string $userId, string $jpeg): void
+    {
+        try {
+            $this->deleteFace($device, $userId);
+        } catch (\Throwable) {
+        }
+        $this->uploadJpeg($device, $userId, $jpeg, '', true);
+    }
+
+    /**
      * Write one existing face onto another terminal without rebuilding it.
      * The model from the terminal that already matches is sent unchanged.
      */
@@ -536,48 +549,99 @@ class HikvisionEnroll
         $this->uploadJpeg($device, $userId, $jpeg);
     }
 
-    private function uploadJpeg(Device $device, string $userId, string $jpeg, string $model = ''): void
+    private function uploadJpeg(Device $device, string $userId, string $jpeg, string $model = '', bool $sync = false): void
     {
         [$username, $password] = $this->login($device);
         $base = $this->base($device);
-        // Picture-only enroll needs a small face crop. Large staff photos often get saveFacePic.
-        $picture = $model === ''
-            ? ($this->shrinkFace($jpeg, 480, 100 * 1024) ?? $this->withinFaceLimit($jpeg))
-            : $jpeg;
-        if ($model !== '' && strlen($picture) > 200 * 1024) {
-            $picture = $this->withinFaceLimit($picture);
+        $recordUrl = $base.'/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json';
+        $setupUrl = $base.'/ISAPI/Intelligent/FDLib/FDSetUp?format=json';
+
+        if ($model !== '') {
+            $picture = strlen($jpeg) > 200 * 1024 ? $this->withinFaceLimit($jpeg) : $jpeg;
+            $response = $this->sendFace($device, $username, $password, 'POST', $recordUrl, $userId, $picture, $model);
+            if (! $this->ok($response) && $this->rejectedFace($response)) {
+                $response = $this->sendFace($device, $username, $password, 'PUT', $setupUrl, $userId, $picture, $model);
+            }
+            if (! $this->ok($response)) {
+                throw new RuntimeException($this->problem($response));
+            }
+
+            return;
         }
-        $response = $this->sendFace($device, $username, $password, 'POST', $base.'/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', $userId, $picture, $model);
-        if (! $this->ok($response) && $this->rejectedFace($response)) {
-            if ($model === '') {
-                $smaller = $this->shrinkFace($picture !== '' ? $picture : $jpeg, 400, 80 * 1024);
-                if (is_string($smaller) && $smaller !== '') {
-                    $picture = $smaller;
-                }
-                $response = $this->sendFace($device, $username, $password, 'POST', $base.'/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', $userId, $picture, '');
+
+        // OUT FR7 is stricter than IN FR8. Sync always starts from a small crop.
+        $outDoor = $device->punch_role === Device::ROLE_OUT;
+        $ladder = $sync || $outDoor
+            ? [[320, 48 * 1024], [260, 36 * 1024], [220, 28 * 1024], [180, 20 * 1024]]
+            : [[480, 100 * 1024], [400, 80 * 1024], [360, 60 * 1024], [280, 40 * 1024]];
+
+        $response = ['status' => 0, 'body' => ''];
+        $picture = $jpeg;
+        foreach ($ladder as [$edge, $limit]) {
+            $fitted = $this->shrinkFace($jpeg, $edge, $limit) ?? $this->shrinkFace($picture, $edge, $limit);
+            if (is_string($fitted) && $fitted !== '') {
+                $picture = $fitted;
+            } elseif ($picture === $jpeg) {
+                $picture = $this->withinFaceLimit($jpeg);
+            }
+
+            $response = $this->sendFace($device, $username, $password, 'POST', $recordUrl, $userId, $picture, '');
+            if ($this->ok($response)) {
+                break;
+            }
+            if (! $this->rejectedFace($response)) {
+                break;
+            }
+
+            $response = $this->sendFace($device, $username, $password, 'PUT', $setupUrl, $userId, $picture, '');
+            if ($this->ok($response)) {
+                break;
+            }
+            if (! $this->rejectedFace($response)) {
+                break;
+            }
+
+            $response = $this->sendFaceData($device, $username, $password, $recordUrl, $userId, $picture);
+            if ($this->ok($response)) {
+                break;
+            }
+            if (! $this->rejectedFace($response)) {
+                break;
             }
         }
+
         if (! $this->ok($response) && $this->rejectedFace($response)) {
-            $response = $this->sendFace($device, $username, $password, 'PUT', $base.'/ISAPI/Intelligent/FDLib/FDSetUp?format=json', $userId, $picture, $model);
-        }
-        if (! $this->ok($response) && $this->rejectedFace($response) && $model === '') {
             try {
                 $this->deleteFace($device, $userId);
             } catch (\Throwable) {
             }
-            $tight = $this->shrinkFace($jpeg, 360, 60 * 1024) ?? $picture;
-            $response = $this->sendFace($device, $username, $password, 'POST', $base.'/ISAPI/Intelligent/FDLib/FaceDataRecord?format=json', $userId, $tight, '');
+            $tight = $this->shrinkFace($jpeg, 160, 16 * 1024) ?? $picture;
+            $response = $this->sendFace($device, $username, $password, 'POST', $recordUrl, $userId, $tight, '');
             if (! $this->ok($response) && $this->rejectedFace($response)) {
-                $response = $this->sendFace($device, $username, $password, 'PUT', $base.'/ISAPI/Intelligent/FDLib/FDSetUp?format=json', $userId, $tight, '');
+                $response = $this->sendFace($device, $username, $password, 'PUT', $setupUrl, $userId, $tight, '');
             }
-            $picture = $tight;
+            if (! $this->ok($response) && $this->rejectedFace($response)) {
+                $response = $this->sendFaceData($device, $username, $password, $recordUrl, $userId, $tight);
+            }
         }
+
         if (! $this->ok($response)) {
             throw new RuntimeException($this->problem($response));
         }
-        if ($model === '') {
-            $this->learnFace($device, $userId);
-        }
+        $this->learnFace($device, $userId);
+    }
+
+    /**
+     * @return array{status: int, body: string}
+     */
+    private function sendFaceData(Device $device, string $username, string $password, string $url, string $userId, string $jpeg): array
+    {
+        return $this->client->call('POST', $url, $username, $password, [
+            'faceLibType' => 'blackFD',
+            'FDID' => '1',
+            'FPID' => $userId,
+            'faceData' => base64_encode($jpeg),
+        ], 20);
     }
 
     /**
@@ -694,6 +758,10 @@ class HikvisionEnroll
         if ($image === false) {
             return null;
         }
+        // Terminals want a baseline RGB JPEG, not progressive / palette.
+        if (function_exists('imagepalettetotruecolor')) {
+            @imagepalettetotruecolor($image);
+        }
         $width = imagesx($image);
         $height = imagesy($image);
         if ($width > $maxEdge || $height > $maxEdge) {
@@ -703,8 +771,11 @@ class HikvisionEnroll
             imagedestroy($image);
             $image = $scaled;
         }
+        if (function_exists('imageinterlace')) {
+            imageinterlace($image, false);
+        }
         $fitted = null;
-        foreach ([75, 60, 45, 30] as $quality) {
+        foreach ([70, 55, 40, 28] as $quality) {
             ob_start();
             imagejpeg($image, null, $quality);
             $fitted = (string) ob_get_clean();

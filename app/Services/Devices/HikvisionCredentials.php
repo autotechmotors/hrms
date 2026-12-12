@@ -220,10 +220,25 @@ class HikvisionCredentials
             }
             if ($jpeg !== null) {
                 try {
-                    $enroll->replaceFace($device, $code, $jpeg, '');
+                    $enroll->syncFace($device, $code, $jpeg);
                     $gave[] = 'the face';
                 } catch (\Throwable $exception) {
-                    $failures[] = $label.' face: '.$exception->getMessage();
+                    $retried = false;
+                    if ($label === 'OUT') {
+                        $fromIn = $this->faceFromRole($devices, $code, Device::ROLE_IN);
+                        if (is_string($fromIn) && $fromIn !== '' && $fromIn !== $jpeg) {
+                            try {
+                                $enroll->syncFace($device, $code, $fromIn);
+                                $jpeg = $fromIn;
+                                $gave[] = 'the face';
+                                $retried = true;
+                            } catch (\Throwable) {
+                            }
+                        }
+                    }
+                    if (! $retried) {
+                        $failures[] = $label.' face: '.$exception->getMessage();
+                    }
                 }
             }
             $added = 0;
@@ -429,6 +444,35 @@ class HikvisionCredentials
         $bytes = Storage::disk('local')->get($path);
 
         return is_string($bytes) && str_starts_with($bytes, "\xFF\xD8\xFF") ? $bytes : null;
+    }
+
+    /**
+     * @param  Collection<int, Device>  $devices
+     */
+    private function faceFromRole(Collection $devices, string $code, string $role): ?string
+    {
+        $device = $devices->first(fn (Device $row) => $row->punch_role === $role);
+        if (! $device instanceof Device) {
+            return null;
+        }
+        $password = $device->terminalPassword();
+        if ($password === '') {
+            return null;
+        }
+        try {
+            $template = $this->events->faceTemplate(
+                $device->terminalHost(),
+                $device->terminalUsername(),
+                $password,
+                $code,
+            );
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return is_string($template['jpeg']) && str_starts_with($template['jpeg'], "\xFF\xD8\xFF")
+            ? $template['jpeg']
+            : null;
     }
 
     private function storedFaceBytes(Employee $employee): ?string
