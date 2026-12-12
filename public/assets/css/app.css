@@ -2896,3 +2896,31 @@ html[data-theme="dark"] .el-assign-btn{background:rgba(59,130,246,.16);border-co
   .dp-ring-layout{grid-template-columns:1fr;justify-items:center}
   .dp-bf-row{grid-template-columns:1fr}
 }
+
+/* Smooth curved corners on every .card header and last child (tables/lists/bodies) without clipping popovers */
+.card > header,
+.card > .card-header{
+  border-top-left-radius:inherit;
+  border-top-right-radius:inherit;
+  overflow:hidden;
+}
+.card > header h3,
+.card > .card-header h3{
+  margin:0;
+}
+.card > :last-child{
+  border-bottom-left-radius:inherit;
+  border-bottom-right-radius:inherit;
+}
+.card > .tw:last-child table tbody tr:last-child td:first-child,
+.card > .tw:last-child table tfoot tr:last-child td:first-child{
+  border-bottom-left-radius:inherit;
+}
+.card > .tw:last-child table tbody tr:last-child td:last-child,
+.card > .tw:last-child table tfoot tr:last-child td:last-child{
+  border-bottom-right-radius:inherit;
+}
+.card > header + .tw th{
+  border-top-left-radius:0;
+  border-top-right-radius:0;
+}
