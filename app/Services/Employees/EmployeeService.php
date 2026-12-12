@@ -28,6 +28,7 @@ class EmployeeService
         private readonly NumberSequenceService $sequences,
         private readonly AccessScope $access,
         private readonly EmployeeLoginService $logins,
+        private readonly DepartmentAssignmentService $departments,
     ) {}
 
     /**
@@ -45,14 +46,28 @@ class EmployeeService
                 throw ValidationException::withMessages(['department_id' => 'No company is available for this account.']);
             }
             $data['company_id'] = $company->id;
-            $this->assertPlacement($actor, $data, null);
             $loginPassword = trim((string) ($data['login_password'] ?? ''));
             unset($data['login_password']);
             if (blank($data['employee_code'] ?? null)) {
                 $data['employee_code'] = $this->sequences->nextEmployeeCode($company);
             } else {
-                $data['employee_code'] = strtoupper(trim((string) $data['employee_code']));
+                $data['employee_code'] = $this->departments->normalizeCode((string) $data['employee_code']);
             }
+            $preferAuto = (bool) ($data['auto_assign_department'] ?? false);
+            unset($data['auto_assign_department']);
+            $submittedDeptId = filled($data['department_id'] ?? null) ? (int) $data['department_id'] : null;
+            $deptResolution = $this->departments->resolveForEmployeeSave(
+                $company->id,
+                $data['employee_code'],
+                $submittedDeptId,
+                true,
+                null,
+                $preferAuto,
+            );
+            $data['department_id'] = $deptResolution['department_id'];
+            $data['department_manually_assigned'] = $deptResolution['department_manually_assigned'];
+
+            $this->assertPlacement($actor, $data, null);
             $data = $this->nullBlanks($data);
 
             $bank = $this->pullBank($data);
@@ -77,15 +92,35 @@ class EmployeeService
     {
         return DB::transaction(function () use ($employee, $data, $actor, $photo): Employee {
             $data['company_id'] = $employee->company_id;
-            $this->assertPlacement($actor, $data, $employee);
             $loginPassword = trim((string) ($data['login_password'] ?? ''));
             unset($data['login_password']);
             $oldCode = (string) $employee->employee_code;
             if (blank($data['employee_code'] ?? null)) {
                 unset($data['employee_code']);
+                $effectiveCode = $oldCode;
             } else {
-                $data['employee_code'] = strtoupper(trim((string) $data['employee_code']));
+                $data['employee_code'] = $this->departments->normalizeCode((string) $data['employee_code']);
+                $effectiveCode = $data['employee_code'];
             }
+            $codeChanged = strcasecmp($oldCode, $effectiveCode) !== 0;
+            $preferAuto = (bool) ($data['auto_assign_department'] ?? false);
+            unset($data['auto_assign_department']);
+            $submittedDeptId = filled($data['department_id'] ?? null) ? (int) $data['department_id'] : null;
+            $deptResolution = $this->departments->resolveForEmployeeSave(
+                $employee->company_id,
+                $effectiveCode,
+                $submittedDeptId,
+                $codeChanged,
+                $employee,
+                $preferAuto,
+            );
+            $data['department_id'] = $deptResolution['department_id'];
+            $data['department_manually_assigned'] = $deptResolution['department_manually_assigned'];
+            if ($deptResolution['auto_assigned'] && (int) $employee->department_id !== (int) $data['department_id'] && blank($data['movement_reason'] ?? null)) {
+                $data['movement_reason'] = 'Auto-assigned from Employee ID ('.$effectiveCode.')';
+            }
+
+            $this->assertPlacement($actor, $data, $employee);
             $data = $this->nullBlanks($data);
             $fieldValues = $data['field_values'] ?? [];
 

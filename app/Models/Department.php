@@ -31,6 +31,11 @@ class Department extends Model
         return $this->hasOne(DepartmentWorkHour::class);
     }
 
+    public function assignmentRules(): HasMany
+    {
+        return $this->hasMany(DepartmentAssignmentRule::class);
+    }
+
     public function scopeVisibleTo(Builder $query, User $user): Builder
     {
         return app(AccessScope::class)->applyToDepartments($query, $user);

@@ -4,8 +4,11 @@ namespace App\Http\Requests;
 
 use App\Models\Employee;
 use App\Models\Role;
+use App\Services\Employees\DepartmentAssignmentService;
+use App\Services\Workspace;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class EmployeeRequest extends FormRequest
 {
@@ -19,7 +22,8 @@ class EmployeeRequest extends FormRequest
         return [
             'employee_code' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
             'login_password' => ['nullable', 'string', 'min:4', 'max:64'],
-            'department_id' => ['required', 'integer', 'exists:departments,id'],
+            'department_id' => ['nullable', 'integer', 'exists:departments,id'],
+            'auto_assign_department' => ['sometimes', 'boolean'],
             'employee_type_id' => ['required', 'integer', 'exists:employee_types,id'],
             'employment_status_id' => ['required', 'integer', 'exists:employment_statuses,id'],
             'role_id' => ['nullable', 'integer', 'exists:roles,id'],
@@ -59,6 +63,31 @@ class EmployeeRequest extends FormRequest
             'branch_name' => ['nullable', 'string', 'max:160'],
             'effective_from' => ['nullable', 'required_with:beneficiary_name,bank_name,account_number,ifsc', 'date'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            if (filled($this->input('department_id'))) {
+                return;
+            }
+
+            $existing = $this->route('employee');
+            $companyId = $existing instanceof Employee
+                ? (int) $existing->company_id
+                : (int) ($this->input('company_id') ?: app(Workspace::class)->company($this->user())?->id ?: 0);
+
+            if ($companyId <= 0) {
+                $validator->errors()->add('department_id', 'Please select a department.');
+
+                return;
+            }
+
+            $match = app(DepartmentAssignmentService::class)->resolveMatch($companyId, (string) $this->input('employee_code', ''));
+            if (! $match['department_id']) {
+                $validator->errors()->add('department_id', 'Select a department or enter an Employee ID matching an active assignment rule.');
+            }
+        });
     }
 
     /**

@@ -141,12 +141,21 @@
                     </header>
                     <div class="cb">
                         <div class="g c3">
-                            <x-select-field name="department_id" :label="__('Department')" required data-search>
-                                <option value="">{{ __('Select') }}</option>
-                                @foreach($departments as $department)
-                                    <option value="{{ $department->id }}" @selected(old('department_id', $employee->department_id ?? '') == $department->id)>{{ $department->name }}</option>
-                                @endforeach
-                            </x-select-field>
+                            <div>
+                                <x-select-field name="department_id" :label="__('Department')" data-search>
+                                    <option value="">{{ __('Auto from Employee ID / Select') }}</option>
+                                    @foreach($departments as $department)
+                                        <option value="{{ $department->id }}" @selected(old('department_id', $employee->department_id ?? '') == $department->id)>{{ $department->name }}</option>
+                                    @endforeach
+                                </x-select-field>
+                                <div id="departmentAutoHint" class="form-text mt-n2 mb-2">
+                                    @if($employee && $employee->department_manually_assigned)
+                                        {{ __('Manual override active for this employee.') }}
+                                    @else
+                                        {{ __('Auto-assigned from Employee ID when matched.') }}
+                                    @endif
+                                </div>
+                            </div>
                             <x-select-field name="employee_type_id" :label="__('Category')" required data-search>
                                 <option value="">{{ __('Select') }}</option>
                                 @foreach($types as $type)
@@ -507,14 +516,48 @@
 
     const codeInput = $('#employee_code');
     const codeStatus = $('#employeeCodeStatus');
+    const deptSelect = $('#department_id');
+    const deptHint = $('#departmentAutoHint');
     const form = $('#employeeForm');
     const checkUrl = @json(route('employees.check-code'));
     const ignoreId = @json((int) ($employee->id ?? 0));
     const initialCode = codeInput.val() ? String(codeInput.val()).trim() : '';
+    let manualDeptLocked = @json((bool) ($employee?->department_manually_assigned ?? false));
+    let suppressDeptChange = false;
     let codeTimer = null;
     let codeRequest = null;
     let codeBlocked = false;
     let verifiedCode = initialCode;
+
+    function applyDepartmentMatch(match) {
+        if (!deptSelect.length || !deptHint.length) return;
+        if (!match || !match.department_id) {
+            if (!manualDeptLocked) {
+                deptHint.text(@json(__('No pattern rule matched — please select a department.'))).css('color', '');
+            }
+            return;
+        }
+        const label = match.matched
+            ? @json(__('Auto-matched:')) + ' ' + match.pattern_label + ' \u2192 ' + match.department_name
+            : @json(__('Default fallback:')) + ' ' + match.department_name;
+
+        if (!manualDeptLocked && (match.matched || !deptSelect.val())) {
+            suppressDeptChange = true;
+            deptSelect.val(String(match.department_id)).trigger('change');
+            suppressDeptChange = false;
+            deptHint.text(label).css('color', match.matched ? '#15803d' : '');
+        } else {
+            deptHint.text(label + ' (' + @json(__('manual selection kept')) + ')').css('color', '');
+        }
+    }
+
+    deptSelect.on('change', function () {
+        if (suppressDeptChange) return;
+        manualDeptLocked = Boolean(deptSelect.val());
+        if (manualDeptLocked) {
+            deptHint.text(@json(__('Manual department selected.'))).css('color', '');
+        }
+    });
 
     function setCodeStatus(state, text) {
         codeStatus.text(text || '');
@@ -559,9 +602,11 @@
                 verifiedCode = raw;
                 if (res && res.available === false) {
                     setCodeStatus('error', res.message || @json(__('Employee ID is already in use.')));
+                    applyDepartmentMatch(res.department_match || null);
                     if (onDone) onDone(false);
                 } else {
                     setCodeStatus('ok', (res && res.message) || @json(__('Employee ID is available.')));
+                    applyDepartmentMatch(res ? res.department_match : null);
                     if (onDone) onDone(true);
                 }
             })

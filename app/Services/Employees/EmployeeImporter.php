@@ -33,6 +33,7 @@ class EmployeeImporter
     public function __construct(
         private readonly EmployeeService $employees,
         private readonly AccessScope $access,
+        private readonly DepartmentAssignmentService $departmentRules,
     ) {
     }
 
@@ -68,7 +69,16 @@ class EmployeeImporter
             $read = fn (string $column) => trim((string) ($row[$indexes[$column]] ?? ''));
             $joining = $this->normalizeDate($row[$indexes['joining_date']] ?? null);
 
-            $department = Department::query()->where('company_id', $companyId)->where('code', strtoupper($read('department_code')))->first();
+            $departmentCode = strtoupper($read('department_code'));
+            $department = $departmentCode !== ''
+                ? Department::query()->where('company_id', $companyId)->where('code', $departmentCode)->first()
+                : null;
+            $employeeCode = $this->departmentRules->normalizeCode($read('employee_code'));
+            $resolvedMatch = $departmentCode === '' && $employeeCode !== ''
+                ? $this->departmentRules->resolveMatch($companyId, $employeeCode)
+                : null;
+            $resolvedDepartmentId = $department?->id ?? ($resolvedMatch['department_id'] ?? null);
+
             $type = $read('employee_type_code') === ''
                 ? null
                 : EmployeeType::query()->where('company_id', $companyId)->where('code', strtoupper($read('employee_type_code')))->first();
@@ -78,7 +88,7 @@ class EmployeeImporter
             if ($read('first_name') === '' || $read('last_name') === '') {
                 $rowErrors[] = 'first and last name are required';
             }
-            if (! $department) {
+            if (! $resolvedDepartmentId) {
                 $rowErrors[] = 'department code was not found';
             }
             if (! $type) {
@@ -111,13 +121,14 @@ class EmployeeImporter
 
             $payloads[] = [
                 'company_id' => $companyId,
-                'employee_code' => strtoupper($read('employee_code')),
+                'employee_code' => $employeeCode,
                 'first_name' => $read('first_name'),
                 'last_name' => $read('last_name'),
                 'email' => $read('email'),
                 'phone' => $read('phone'),
                 'joining_date' => $joining,
-                'department_id' => $department->id,
+                'department_id' => $resolvedDepartmentId,
+                'auto_assign_department' => $departmentCode === '',
                 'employee_type_id' => $type->id,
                 'employment_status_id' => $status->id,
                 'reporting_manager_id' => $managerId,

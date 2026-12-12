@@ -21,6 +21,7 @@ class Employee extends Model
     protected $fillable = [
         'company_id',
         'department_id',
+        'department_manually_assigned',
         'employee_type_id',
         'employment_status_id',
         'role_id',
@@ -61,6 +62,7 @@ class Employee extends Model
     protected function casts(): array
     {
         return [
+            'department_manually_assigned' => 'boolean',
             'date_of_birth' => 'date',
             'joining_date' => 'date',
             'confirmation_date' => 'date',

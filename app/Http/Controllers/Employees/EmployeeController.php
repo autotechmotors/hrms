@@ -20,6 +20,7 @@ use App\Support\PageSize;
 use App\Services\Devices\EmployeePush;
 use App\Services\Devices\FaceAccess;
 use App\Services\Devices\HikvisionCredentials;
+use App\Services\Employees\DepartmentAssignmentService;
 use App\Services\Employees\EmployeeExporter;
 use App\Services\Employees\EmployeeImporter;
 use App\Services\Employees\EmployeeRemover;
@@ -356,6 +357,7 @@ class EmployeeController extends Controller
                 'message' => $ignoreId > 0
                     ? __('Current ID will remain unchanged unless a new code is entered.')
                     : __('Leave blank to auto-generate an employee ID.'),
+                'department_match' => null,
             ]);
         }
 
@@ -363,6 +365,7 @@ class EmployeeController extends Controller
             return response()->json([
                 'available' => false,
                 'message' => __('Employee ID may only contain letters, numbers, hyphens, and underscores (max 40 characters).'),
+                'department_match' => null,
             ]);
         }
 
@@ -372,6 +375,8 @@ class EmployeeController extends Controller
             ->when($ignoreId > 0, fn ($q) => $q->where('id', '!=', $ignoreId))
             ->first(['id', 'first_name', 'middle_name', 'last_name', 'employee_code']);
 
+        $departmentMatch = $this->departmentPayload((int) ($companyId ?? 0), $raw);
+
         if ($conflict) {
             return response()->json([
                 'available' => false,
@@ -379,13 +384,56 @@ class EmployeeController extends Controller
                     'code' => $conflict->employee_code,
                     'name' => $conflict->full_name,
                 ]),
+                'department_match' => $departmentMatch,
             ]);
         }
 
         return response()->json([
             'available' => true,
             'message' => __('Employee ID is available.'),
+            'department_match' => $departmentMatch,
         ]);
+    }
+
+    public function resolveDepartment(Request $request): JsonResponse
+    {
+        abort_unless(
+            $request->user()->hasPermission('employees.create') || $request->user()->hasPermission('employees.edit'),
+            403,
+        );
+
+        $ignoreId = $request->integer('ignore');
+        $workspaceCompanyId = app(Workspace::class)->company($request->user())?->id;
+        $companyId = $ignoreId > 0
+            ? (Employee::query()->whereKey($ignoreId)->value('company_id') ?? $workspaceCompanyId)
+            : ($request->integer('company_id') ?: $workspaceCompanyId);
+
+        $raw = (string) $request->query('code', '');
+
+        return response()->json([
+            'department_match' => $this->departmentPayload((int) ($companyId ?? 0), $raw),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function departmentPayload(int $companyId, string $code): ?array
+    {
+        if ($companyId <= 0 || trim($code) === '') {
+            return null;
+        }
+
+        $match = app(DepartmentAssignmentService::class)->resolveMatch($companyId, $code);
+
+        return [
+            'normalized_code' => $match['normalized_code'],
+            'matched' => $match['matched'],
+            'is_fallback' => $match['is_fallback'],
+            'department_id' => $match['department_id'],
+            'department_name' => $match['department']?->name,
+            'pattern_label' => $match['pattern_label'],
+        ];
     }
 
     private function refreshFaceCredentialFromPhoto(Employee $employee): void

@@ -33,6 +33,7 @@ use App\Http\Controllers\Operations\ShiftController;
 use App\Http\Controllers\Organization\CompanyController;
 use App\Http\Controllers\Organization\CustomFieldController;
 use App\Http\Controllers\Organization\DepartmentController;
+use App\Http\Controllers\Organization\DepartmentSettingsController;
 use App\Http\Controllers\Organization\EmployeeTypeController;
 use App\Http\Controllers\Organization\EmploymentStatusController;
 // use App\Http\Controllers\Organization\FinancialYearController;
@@ -194,6 +195,18 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('bank/batches/{batch}/export', [BankController::class, 'export'])->name('bank.export');
 
     Route::resource('companies', CompanyController::class)->except(['show']);
+    Route::get('departments/settings', [DepartmentSettingsController::class, 'index'])->name('departments.settings');
+    Route::put('departments/settings', [DepartmentSettingsController::class, 'updateSettings'])->name('departments.settings.update');
+    Route::post('departments/settings/bootstrap', [DepartmentSettingsController::class, 'bootstrapDefaults'])->name('departments.settings.bootstrap');
+    Route::post('departments/settings/departments', [DepartmentSettingsController::class, 'storeDepartment'])->name('departments.settings.departments.store');
+    Route::put('departments/settings/departments/{department}', [DepartmentSettingsController::class, 'updateDepartment'])->name('departments.settings.departments.update');
+    Route::patch('departments/settings/departments/{department}/toggle', [DepartmentSettingsController::class, 'toggleDepartment'])->name('departments.settings.departments.toggle');
+    Route::post('departments/settings/rules', [DepartmentSettingsController::class, 'storeRule'])->name('departments.settings.rules.store');
+    Route::put('departments/settings/rules/{rule}', [DepartmentSettingsController::class, 'updateRule'])->name('departments.settings.rules.update');
+    Route::delete('departments/settings/rules/{rule}', [DepartmentSettingsController::class, 'destroyRule'])->name('departments.settings.rules.destroy');
+    Route::post('departments/settings/test-match', [DepartmentSettingsController::class, 'testMatch'])->name('departments.settings.test-match');
+    Route::get('departments/settings/sync-preview', [DepartmentSettingsController::class, 'previewSync'])->name('departments.settings.sync-preview');
+    Route::post('departments/settings/sync-apply', [DepartmentSettingsController::class, 'applySync'])->name('departments.settings.sync-apply');
     Route::resource('departments', DepartmentController::class)->except(['show']);
     Route::resource('employee-types', EmployeeTypeController::class)->except(['show']);
     Route::resource('employment-statuses', EmploymentStatusController::class)->except(['show']);
@@ -206,6 +219,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
 
     Route::get('employees/org-chart', [OrgChartController::class, 'index'])->name('employees.org-chart');
     Route::get('employees/check-code', [EmployeeController::class, 'checkCode'])->name('employees.check-code');
+    Route::get('employees/resolve-department', [EmployeeController::class, 'resolveDepartment'])->name('employees.resolve-department');
     Route::get('employees/export', [EmployeeController::class, 'export'])->name('employees.export');
     Route::get('employees/import', [EmployeeController::class, 'importForm'])->name('employees.import');
     Route::post('employees/import', [EmployeeController::class, 'import'])->name('employees.import.store');

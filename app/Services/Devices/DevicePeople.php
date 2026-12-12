@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\EmployeeCredential;
 use App\Models\EmployeeType;
 use App\Models\EmploymentStatus;
+use App\Services\Employees\DepartmentAssignmentService;
 use App\Support\StoredImage;
 use Illuminate\Support\Facades\Storage;
 
@@ -35,7 +36,9 @@ class DevicePeople
             return null;
         }
 
-        $department = Department::query()->where('company_id', $device->company_id)->where('is_active', true)->orderBy('id')->first();
+        $match = app(DepartmentAssignmentService::class)->resolveMatch((int) $device->company_id, $userId);
+        $department = $match['department']
+            ?? Department::query()->where('company_id', $device->company_id)->where('is_active', true)->orderBy('id')->first();
         $type = EmployeeType::query()->where('company_id', $device->company_id)->where('is_active', true)->orderBy('id')->first();
         $status = EmploymentStatus::query()->where('company_id', $device->company_id)->where('is_exit', false)->orderBy('id')->first();
         if (! $department || ! $type || ! $status) {
@@ -47,6 +50,7 @@ class DevicePeople
         return Employee::query()->create([
             'company_id' => $device->company_id,
             'department_id' => $department->id,
+            'department_manually_assigned' => false,
             'employee_type_id' => $type->id,
             'employment_status_id' => $status->id,
             'employee_code' => $userId,

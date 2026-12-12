@@ -7,6 +7,9 @@
             <p>{{ __($summary) }}</p>
         </div>
         <div class="ac">
+            @if($route === 'departments')
+                <a class="btn" href="{{ route('departments.settings') }}"><x-i name="set" :size="14" />{{ __('Department Settings') }}</a>
+            @endif
             @permission($permission.'.create')
                 <a class="btn pr" href="{{ route($route.'.create') }}"><x-i name="plus" :size="14" />{{ __('Add :item', ['item' => __($title)]) }}</a>
             @endpermission
