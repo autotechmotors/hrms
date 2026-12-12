@@ -792,7 +792,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const url = host.data('url');
     const storageKey = 'hrms.navEmpTreeOpen';
-    const expandedRolesKey = 'hrms.navEmpTreeRoles';
+    const expandedDeptsKey = 'hrms.navEmpTreeDepts';
     let loaded = false;
     let loading = false;
     let treeData = [];
@@ -804,18 +804,18 @@ document.addEventListener('DOMContentLoaded', () => {
         return $('<div>').text(text == null ? '' : String(text)).html();
     }
 
-    function readExpandedRoles() {
+    function readExpandedDepts() {
         try {
-            const raw = JSON.parse(localStorage.getItem(expandedRolesKey) || '[]');
+            const raw = JSON.parse(localStorage.getItem(expandedDeptsKey) || '[]');
             return Array.isArray(raw) ? raw.map(String) : [];
         } catch (_) {
             return [];
         }
     }
 
-    function saveExpandedRoles(list) {
+    function saveExpandedDepts(list) {
         try {
-            localStorage.setItem(expandedRolesKey, JSON.stringify(list));
+            localStorage.setItem(expandedDeptsKey, JSON.stringify(list));
         } catch (_) {}
     }
 
@@ -831,35 +831,35 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         toggle.removeClass('is-empty');
 
-        const openedRoles = new Set(readExpandedRoles());
-        if (curRole) openedRoles.add(curRole);
+        const openedDepts = new Set(readExpandedDepts());
+        if (curDept) openedDepts.add(curDept);
 
-        const rolesHtml = treeData.map((role) => {
-            const rid = String(role.role_id);
-            const hasDepts = Array.isArray(role.departments) && role.departments.length > 0;
-            const isRoleOpen = openedRoles.has(rid);
-            const isRoleActive = curRole === rid && !curDept;
+        const deptsHtml = treeData.map((dept) => {
+            const did = String(dept.department_id);
+            const hasRoles = Array.isArray(dept.roles) && dept.roles.length > 0;
+            const isDeptOpen = openedDepts.has(did);
+            const isDeptActive = curDept === did && !curRole;
 
-            const deptsHtml = hasDepts
-                ? '<div class="nv-depts"' + (isRoleOpen ? '' : ' hidden') + '>' + role.departments.map((dept) => {
-                    const did = String(dept.department_id);
-                    const isDeptActive = curRole === rid && curDept === did;
-                    return '<a class="nv-dept-link' + (isDeptActive ? ' on' : '') + '" href="' + esc(dept.url) + '" data-role-id="' + esc(rid) + '" data-dept-id="' + esc(did) + '">'
-                        + '<span class="nv-node-label" title="' + esc(dept.department_name) + '">' + esc(dept.department_name) + '</span>'
-                        + '<em class="nv-node-cnt">' + esc(dept.count) + '</em>'
+            const rolesHtml = hasRoles
+                ? '<div class="nv-depts"' + (isDeptOpen ? '' : ' hidden') + '>' + dept.roles.map((role) => {
+                    const rid = String(role.role_id);
+                    const isRoleActive = curDept === did && curRole === rid;
+                    return '<a class="nv-dept-link' + (isRoleActive ? ' on' : '') + '" href="' + esc(role.url) + '" data-dept-id="' + esc(did) + '" data-role-id="' + esc(rid) + '">'
+                        + '<span class="nv-node-label" title="' + esc(role.role_name) + '">' + esc(role.role_name) + '</span>'
+                        + '<em class="nv-node-cnt">' + esc(role.count) + '</em>'
                         + '</a>';
                 }).join('') + '</div>'
                 : '';
 
-            return '<div class="nv-role-group' + (isRoleOpen ? ' is-open' : '') + '" data-role-group="' + esc(rid) + '">'
+            return '<div class="nv-role-group' + (isDeptOpen ? ' is-open' : '') + '" data-dept-group="' + esc(did) + '">'
                 + '<div class="nv-role-row">'
-                + (hasDepts ? '<button type="button" class="nv-role-btn" data-role-toggle="' + esc(rid) + '" aria-expanded="' + (isRoleOpen ? 'true' : 'false') + '"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>' : '<span class="nv-role-spacer"></span>')
-                + '<a class="nv-role-link' + (isRoleActive ? ' on' : '') + '" href="' + esc(role.url) + '" data-role-id="' + esc(rid) + '" data-dept-id="">'
-                + '<span class="nv-node-label" title="' + esc(role.role_name) + '">' + esc(role.role_name) + '</span>'
-                + '<em class="nv-node-cnt">' + esc(role.total) + '</em>'
+                + (hasRoles ? '<button type="button" class="nv-role-btn" data-dept-toggle="' + esc(did) + '" aria-expanded="' + (isDeptOpen ? 'true' : 'false') + '"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>' : '<span class="nv-role-spacer"></span>')
+                + '<a class="nv-role-link' + (isDeptActive ? ' on' : '') + '" href="' + esc(dept.url) + '" data-dept-id="' + esc(did) + '" data-role-id="">'
+                + '<span class="nv-node-label" title="' + esc(dept.department_name) + '">' + esc(dept.department_name) + '</span>'
+                + '<em class="nv-node-cnt">' + esc(dept.total) + '</em>'
                 + '</a>'
                 + '</div>'
-                + deptsHtml
+                + rolesHtml
                 + '</div>';
         }).join('');
 
@@ -874,7 +874,7 @@ document.addEventListener('DOMContentLoaded', () => {
             + '</div>'
             + '</div>';
 
-        host.html(rolesHtml + allHtml);
+        host.html(deptsHtml + allHtml);
     }
 
     function loadTree(openAfter) {
@@ -884,7 +884,7 @@ document.addEventListener('DOMContentLoaded', () => {
             host.html('<div class="nv-tree-loading">Loading…</div>').prop('hidden', false);
         }
         $.getJSON(url).done((res) => {
-            treeData = Array.isArray(res && res.roles) ? res.roles : [];
+            treeData = Array.isArray(res && res.departments) ? res.departments : [];
             totalEmployees = Number((res && res.total_employees) || 0);
             if (res && res.all_employees_url) {
                 allEmployeesUrl = String(res.all_employees_url);
@@ -928,20 +928,20 @@ document.addEventListener('DOMContentLoaded', () => {
         setTreeOpen(!isOpen);
     });
 
-    host.on('click', '[data-role-toggle]', function (event) {
+    host.on('click', '[data-dept-toggle]', function (event) {
         event.preventDefault();
-        const rid = String($(this).attr('data-role-toggle') || '');
-        const group = host.find('[data-role-group="' + rid + '"]');
+        const did = String($(this).attr('data-dept-toggle') || '');
+        const group = host.find('[data-dept-group="' + did + '"]');
         const list = group.find('> .nv-depts');
         const nextOpen = list.prop('hidden');
         list.prop('hidden', !nextOpen);
         group.toggleClass('is-open', nextOpen);
         $(this).attr('aria-expanded', nextOpen ? 'true' : 'false');
 
-        const opened = new Set(readExpandedRoles());
-        if (nextOpen) opened.add(rid);
-        else opened.delete(rid);
-        saveExpandedRoles(Array.from(opened));
+        const opened = new Set(readExpandedDepts());
+        if (nextOpen) opened.add(did);
+        else opened.delete(did);
+        saveExpandedDepts(Array.from(opened));
     });
 
     host.on('click', 'a.nv-role-link, a.nv-dept-link', function (event) {

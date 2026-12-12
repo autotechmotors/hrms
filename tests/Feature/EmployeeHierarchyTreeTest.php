@@ -21,13 +21,19 @@ class EmployeeHierarchyTreeTest extends TestCase
         Storage::fake('local');
     }
 
-    public function test_sidebar_tree_only_includes_assigned_roles_and_their_departments(): void
+    public function test_sidebar_tree_only_includes_departments_with_assigned_roles(): void
     {
         $org = $this->makeCompany('AUT');
         $deptB = Department::query()->create([
             'company_id' => $org['company']->id,
             'name' => 'Bonding',
             'code' => 'BND',
+            'is_active' => true,
+        ]);
+        $deptEmptyRoles = Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Cutting',
+            'code' => 'CUT',
             'is_active' => true,
         ]);
 
@@ -37,7 +43,7 @@ class EmployeeHierarchyTreeTest extends TestCase
         $hr = $this->makeUser('hr-admin', $org['company']);
 
         $dir = $this->makeEmployee($org, 'ATDIR1');
-        $dir->forceFill(['role_id' => $directorRole->id])->save();
+        $dir->forceFill(['role_id' => $directorRole->id, 'department_id' => $org['department']->id])->save();
 
         $mgr1 = $this->makeEmployee($org, 'ATMGR1', $dir->id);
         $mgr1->forceFill(['role_id' => $managerRole->id, 'department_id' => $org['department']->id])->save();
@@ -45,28 +51,28 @@ class EmployeeHierarchyTreeTest extends TestCase
         $mgr2 = $this->makeEmployee($org, 'ATMGR2', $dir->id);
         $mgr2->forceFill(['role_id' => $managerRole->id, 'department_id' => $deptB->id])->save();
 
-        // Employee with NO role set -> must NOT appear in sidebar tree.
+        // Employee with NO role set in Cutting dept -> Cutting must NOT appear in sidebar tree.
         $noRole = $this->makeEmployee($org, 'ATNOR1');
-        $noRole->forceFill(['role_id' => null])->save();
+        $noRole->forceFill(['role_id' => null, 'department_id' => $deptEmptyRoles->id])->save();
 
         $payload = $this->actingAsScoped($hr)
             ->getJson(route('employees.sidebar-tree'))
             ->assertOk()
             ->json();
 
-        $roleNames = collect($payload['roles'])->pluck('role_name')->all();
-        $this->assertSame(['Director', 'Manager'], $roleNames);
+        $deptNames = collect($payload['departments'])->pluck('department_name')->all();
+        $this->assertSame(['Bonding', 'Dept'], $deptNames);
         $this->assertSame(4, $payload['total_employees']);
         $this->assertSame(route('employees.index'), $payload['all_employees_url']);
 
-        $managerNode = collect($payload['roles'])->firstWhere('role_name', 'Manager');
-        $this->assertSame(2, $managerNode['total']);
-        $this->assertSame(['Bonding', 'Dept'], collect($managerNode['departments'])->pluck('department_name')->all());
+        $deptNode = collect($payload['departments'])->firstWhere('department_name', 'Dept');
+        $this->assertSame(2, $deptNode['total']);
+        $this->assertSame(['Director', 'Manager'], collect($deptNode['roles'])->pluck('role_name')->all());
 
-        // Filtering employees.index by role_id and department_id returns only ATMGR2 (total = 1),
+        // Filtering employees.index by department_id and role_id returns only ATMGR2 (total = 1),
         // while ATDIR1 only appears inside ATMGR2's Parent column, not as an employee row.
         $this->actingAsScoped($hr)
-            ->get(route('employees.index', ['role_id' => $managerRole->id, 'department_id' => $deptB->id, 'partial' => 1]))
+            ->get(route('employees.index', ['department_id' => $deptB->id, 'role_id' => $managerRole->id, 'partial' => 1]))
             ->assertOk()
             ->assertSee('data-total="1"', false)
             ->assertSee('data-copy="ATMGR2"', false)

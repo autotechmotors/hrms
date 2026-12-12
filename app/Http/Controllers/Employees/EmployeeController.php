@@ -854,51 +854,54 @@ class EmployeeController extends Controller
         $rows = Employee::query()
             ->visibleTo($request->user())
             ->whereNotNull('role_id')
+            ->whereNotNull('department_id')
             ->with(['role:id,name,slug,has_parent,has_child,is_active', 'department:id,name,code'])
             ->get(['id', 'role_id', 'department_id']);
 
         $grouped = [];
         foreach ($rows as $row) {
             $role = $row->role;
-            if (! $role || ! $role->is_active) {
+            $department = $row->department;
+            if (! $role || ! $role->is_active || ! $department) {
                 continue;
             }
+            $deptId = (int) $department->id;
+            if (! isset($grouped[$deptId])) {
+                $grouped[$deptId] = [
+                    'department_id' => $deptId,
+                    'department_name' => $department->name,
+                    'department_code' => $department->code,
+                    'total' => 0,
+                    'url' => route('employees.index', ['department_id' => $deptId]),
+                    'roles' => [],
+                ];
+            }
+            $grouped[$deptId]['total']++;
+
             $roleId = (int) $role->id;
-            if (! isset($grouped[$roleId])) {
-                $grouped[$roleId] = [
+            if (! isset($grouped[$deptId]['roles'][$roleId])) {
+                $grouped[$deptId]['roles'][$roleId] = [
                     'role_id' => $roleId,
                     'role_name' => $role->name,
                     'role_slug' => $role->slug,
                     'tier' => $this->roleHierarchyTier($role),
-                    'total' => 0,
-                    'url' => route('employees.index', ['role_id' => $roleId]),
-                    'departments' => [],
+                    'count' => 0,
+                    'url' => route('employees.index', ['department_id' => $deptId, 'role_id' => $roleId]),
                 ];
             }
-            $grouped[$roleId]['total']++;
-
-            if ($row->department) {
-                $deptId = (int) $row->department->id;
-                if (! isset($grouped[$roleId]['departments'][$deptId])) {
-                    $grouped[$roleId]['departments'][$deptId] = [
-                        'department_id' => $deptId,
-                        'department_name' => $row->department->name,
-                        'department_code' => $row->department->code,
-                        'count' => 0,
-                        'url' => route('employees.index', ['role_id' => $roleId, 'department_id' => $deptId]),
-                    ];
-                }
-                $grouped[$roleId]['departments'][$deptId]['count']++;
-            }
+            $grouped[$deptId]['roles'][$roleId]['count']++;
         }
 
-        usort($grouped, fn (array $a, array $b) => ($a['tier'] <=> $b['tier']) ?: strcasecmp($a['role_name'], $b['role_name']));
+        usort($grouped, fn (array $a, array $b) => strcasecmp($a['department_name'], $b['department_name']));
 
-        $roles = array_map(function (array $entry): array {
-            $depts = array_values($entry['departments']);
-            usort($depts, fn (array $a, array $b) => strcasecmp($a['department_name'], $b['department_name']));
-            unset($entry['tier']);
-            $entry['departments'] = $depts;
+        $departments = array_map(function (array $entry): array {
+            $roles = array_values($entry['roles']);
+            usort($roles, fn (array $a, array $b) => ($a['tier'] <=> $b['tier']) ?: strcasecmp($a['role_name'], $b['role_name']));
+            $entry['roles'] = array_map(function (array $roleEntry): array {
+                unset($roleEntry['tier']);
+
+                return $roleEntry;
+            }, $roles);
 
             return $entry;
         }, $grouped);
@@ -906,7 +909,7 @@ class EmployeeController extends Controller
         $totalEmployees = Employee::query()->visibleTo($request->user())->count();
 
         return response()->json([
-            'roles' => $roles,
+            'departments' => $departments,
             'total_employees' => $totalEmployees,
             'all_employees_url' => route('employees.index'),
         ]);
