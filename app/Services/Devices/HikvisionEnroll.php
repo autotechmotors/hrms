@@ -580,43 +580,94 @@ class HikvisionEnroll
 
         $jpeg = $this->prepareFaceJpeg($jpeg);
         $outDoor = $device->punch_role === Device::ROLE_OUT;
-        $initial = $outDoor
-            ? ($this->shrinkFace($jpeg, 400, 70 * 1024) ?? $this->withinFaceLimit($jpeg))
-            : (strlen($jpeg) <= 150 * 1024
-                ? $jpeg
-                : ($this->shrinkFace($jpeg, 480, 100 * 1024) ?? $this->withinFaceLimit($jpeg)));
+        $initial = strlen($jpeg) <= 150 * 1024
+            ? $jpeg
+            : ($this->shrinkFace($jpeg, 480, 100 * 1024) ?? $this->withinFaceLimit($jpeg));
 
         $response = $this->tryFaceWrite($device, $username, $password, $recordUrl, $setupUrl, $userId, $initial);
 
         if (! $this->ok($response) && $this->rejectedFace($response)) {
-            try {
-                $this->deleteFace($device, $userId);
-            } catch (\Throwable) {
-            }
-
-            $ladder = $outDoor || $sync
-                ? [[320, 48 * 1024], [260, 36 * 1024], [220, 28 * 1024], [180, 20 * 1024], [160, 16 * 1024]]
-                : [[400, 80 * 1024], [320, 48 * 1024], [240, 32 * 1024], [180, 20 * 1024], [160, 16 * 1024]];
-
-            $lastPicture = '';
-            foreach ($ladder as $index => [$edge, $limit]) {
-                $fitted = $this->shrinkFace($jpeg, $edge, $limit);
-                $picture = is_string($fitted) && $fitted !== '' ? $fitted : $initial;
-                if ($index > 0 && ($fitted === null || $picture === $lastPicture)) {
-                    continue;
+            $response = $this->withoutStrictFaceScore($base, $username, $password, function (bool $relaxed) use ($device, $username, $password, $recordUrl, $setupUrl, $userId, $jpeg, $initial, $outDoor, $sync, $response): array {
+                if ($relaxed) {
+                    $response = $this->tryFaceWrite($device, $username, $password, $recordUrl, $setupUrl, $userId, $initial);
+                    if ($this->ok($response) || ! $this->rejectedFace($response)) {
+                        return $response;
+                    }
                 }
-                $lastPicture = $picture;
-                $response = $this->tryFaceWrite($device, $username, $password, $recordUrl, $setupUrl, $userId, $picture);
-                if ($this->ok($response) || ! $this->rejectedFace($response)) {
-                    break;
+
+                try {
+                    $this->deleteFace($device, $userId);
+                } catch (\Throwable) {
                 }
-            }
+
+                $ladder = $outDoor || $sync
+                    ? [[320, 48 * 1024], [260, 36 * 1024], [220, 28 * 1024], [180, 20 * 1024], [160, 16 * 1024]]
+                    : [[400, 80 * 1024], [320, 48 * 1024], [240, 32 * 1024], [180, 20 * 1024], [160, 16 * 1024]];
+
+                $lastPicture = '';
+                foreach ($ladder as $index => [$edge, $limit]) {
+                    $fitted = $this->shrinkFace($jpeg, $edge, $limit);
+                    $picture = is_string($fitted) && $fitted !== '' ? $fitted : $initial;
+                    if ($index > 0 && ($fitted === null || $picture === $lastPicture)) {
+                        continue;
+                    }
+                    $lastPicture = $picture;
+                    $response = $this->tryFaceWrite($device, $username, $password, $recordUrl, $setupUrl, $userId, $picture);
+                    if ($this->ok($response) || ! $this->rejectedFace($response)) {
+                        break;
+                    }
+                }
+
+                return $response;
+            });
         }
 
         if (! $this->ok($response)) {
             throw new RuntimeException($this->problem($response));
         }
         $this->learnFace($device, $userId);
+    }
+
+    /**
+     * Temporarily relax FaceCompareCond.faceScore to 0 when the terminal rejects
+     * a valid face picture with faceLowQulity / saveFacePic, then restore it.
+     *
+     * @param  callable(bool): array{status: int, body: string}  $callback
+     * @return array{status: int, body: string}
+     */
+    private function withoutStrictFaceScore(string $base, string $username, string $password, callable $callback): array
+    {
+        $url = $base.'/ISAPI/AccessControl/FaceCompareCond';
+        $original = null;
+        $relaxed = false;
+        try {
+            $current = $this->client->call('GET', $url, $username, $password);
+            if ($current['status'] === 200
+                && preg_match('/<faceScore>\s*(\d+)\s*<\/faceScore>/i', $current['body'], $match) === 1
+                && (int) $match[1] > 0
+            ) {
+                $updated = preg_replace('/<faceScore>\s*\d+\s*<\/faceScore>/i', '<faceScore>0</faceScore>', $current['body']);
+                if (is_string($updated) && $updated !== $current['body']) {
+                    $applied = $this->client->call('PUT', $url, $username, $password, $updated);
+                    if ($this->ok($applied)) {
+                        $original = $current['body'];
+                        $relaxed = true;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        try {
+            return $callback($relaxed);
+        } finally {
+            if (is_string($original)) {
+                try {
+                    $this->client->call('PUT', $url, $username, $password, $original);
+                } catch (\Throwable) {
+                }
+            }
+        }
     }
 
     /**
@@ -1019,7 +1070,14 @@ class HikvisionEnroll
     private function problem(array $response): string
     {
         $json = json_decode($response['body'], true);
-        $detail = is_array($json) ? (string) ($json['errorMsg'] ?? $json['subStatusCode'] ?? $json['statusString'] ?? '') : '';
+        $detail = '';
+        if (is_array($json)) {
+            $primary = trim((string) ($json['errorMsg'] ?? $json['subStatusCode'] ?? $json['statusString'] ?? ''));
+            $sub = trim((string) ($json['subStatusCode'] ?? ''));
+            $detail = $primary !== '' && $sub !== '' && $primary !== $sub
+                ? $primary.' ('.$sub.')'
+                : $primary;
+        }
         if ($detail === '' && preg_match('/<statusString>([^<]+)</', $response['body'], $match) === 1) {
             $detail = $match[1];
         }

@@ -2134,6 +2134,107 @@ class HikvisionAttendanceTest extends TestCase
             ->assertJsonPath('message', 'IN got the face. OUT got the face. This record saved the face.');
     }
 
+    public function test_sync_relaxes_strict_out_face_score_when_face_low_quality_occurs_and_restores_it(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        $org = $this->makeCompany('HIK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'ATS014');
+
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+
+        $outFaceScore = 47;
+        $faceScoreHistory = [];
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url, array|string|null $body = null) use (&$outFaceScore, &$faceScoreHistory) {
+            if (str_contains($url, 'UserInfo/Search')) {
+                if (str_contains($url, '192.168.1.156')) {
+                    return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => [[
+                        'employeeNo' => 'ATS014',
+                        'name' => 'Jitendra Chaturvedi',
+                        'numOfFace' => 1,
+                        'numOfFP' => 0,
+                        'userType' => 'normal',
+                    ]]]])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => [[
+                    'employeeNo' => 'ATS014',
+                    'name' => 'Jitendra Chaturvedi',
+                    'numOfFace' => 0,
+                    'numOfFP' => 0,
+                    'userType' => 'normal',
+                ]]]])];
+            }
+            if (str_contains($url, 'FDSearch') && ! str_contains($url, 'Delete')) {
+                return ['status' => 200, 'body' => json_encode(['MatchList' => [[
+                    'faceURL' => 'http://192.168.1.156/face.jpg',
+                    'modelData' => '',
+                ]]])];
+            }
+            if (str_contains($url, 'FaceCompareCond')) {
+                if ($method === 'GET') {
+                    return ['status' => 200, 'body' => '<FaceCompareCond><faceScore>'.$outFaceScore.'</faceScore></FaceCompareCond>'];
+                }
+                if ($method === 'PUT' && is_string($body) && preg_match('/<faceScore>(\d+)<\/faceScore>/', $body, $m) === 1) {
+                    $outFaceScore = (int) $m[1];
+                    $faceScoreHistory[] = $outFaceScore;
+
+                    return ['status' => 200, 'body' => '<ResponseStatus><statusCode>1</statusCode></ResponseStatus>'];
+                }
+            }
+            if ($method === 'GET' && ! str_contains($url, 'manualModeling')) {
+                return ['status' => 200, 'body' => "\xFF\xD8\xFF\xD9"];
+            }
+            if ((str_contains($url, 'FaceDataRecord') || str_contains($url, 'FDSetUp')) && str_contains($url, '192.168.1.160')) {
+                if ($outFaceScore > 0) {
+                    return ['status' => 400, 'body' => json_encode([
+                        'statusCode' => 4,
+                        'statusString' => 'faceLowQulity',
+                        'subStatusCode' => 'faceLowQulity',
+                        'errorMsg' => 'saveFacePic',
+                    ])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.biometrics.sync', $employee))
+            ->assertOk()
+            ->assertJsonPath('message', 'IN got the face. OUT got the face. This record saved the face.');
+
+        $this->assertSame([0, 47], $faceScoreHistory);
+        $this->assertSame(47, $outFaceScore);
+    }
+
     private function postScan(string $ip, string $at, int $serial): TestResponse
     {
         return $this->postJson('/hikvision-events/secrettoken', [
