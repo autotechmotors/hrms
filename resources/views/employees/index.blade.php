@@ -35,6 +35,12 @@
                     <b>{{ __('Filters') }}</b>
                     <button class="ib" id="elFilterClose" type="button" aria-label="{{ __('Close filters') }}">×</button>
                 </div>
+                <select class="in" name="role_id" data-filter form="employeeFilters">
+                    <option value="">{{ __('All roles') }}</option>
+                    @foreach($roles as $roleOption)
+                        <option value="{{ $roleOption->id }}" @selected(request('role_id') == $roleOption->id)>{{ $roleOption->name }}</option>
+                    @endforeach
+                </select>
                 <select class="in" name="department_id" data-filter form="employeeFilters">
                     <option value="">{{ __('All departments') }}</option>
                     @foreach($departments as $department)
@@ -72,9 +78,30 @@
         </form>
 
         <div class="el-wrap" id="employeeResults" data-view="list">
-            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'deviceParity' => $deviceParity ?? []])
+            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? []])
         </div>
     </section>
+
+    <div class="modal fade" id="assignedTeamModal" tabindex="-1" aria-labelledby="assignedTeamTitle" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title" id="assignedTeamTitle">{{ __('Assigned Team') }}</h5>
+                        <small class="text-muted" id="assignedTeamSubtitle"></small>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="assignedTeamSummary" class="at-summary"></div>
+                    <div class="mb-2">
+                        <input type="search" class="form-control form-control-sm" id="assignedTeamSearch" placeholder="{{ __('Filter assigned employees by name, ID, role or department...') }}" autocomplete="off">
+                    </div>
+                    <div id="assignedTeamBody" class="at-tree"></div>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <div class="modal fade" id="credentialMachineModal" tabindex="-1" aria-labelledby="credentialMachineTitle" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
@@ -188,6 +215,12 @@
             }
             bindRowActions();
             paintFilterMark();
+            if (typeof window.__hrmsSyncSidebarEmployeeTree === 'function') {
+                window.__hrmsSyncSidebarEmployeeTree(
+                    form.find('[name="role_id"]').val(),
+                    form.find('[name="department_id"]').val()
+                );
+            }
         }).fail(function (xhr) {
             if (xhr.statusText === 'abort') return;
             meta.text('Could not refresh the list');
@@ -554,7 +587,9 @@
         load();
     });
     function paintFilterMark() {
-        const active = String($(form.get(0).elements.department_id).val() || '') !== '' || String($(form.get(0).elements.employment_status_id).val() || '') !== '';
+        const active = String($(form.get(0).elements.role_id).val() || '') !== ''
+            || String($(form.get(0).elements.department_id).val() || '') !== ''
+            || String($(form.get(0).elements.employment_status_id).val() || '') !== '';
         $('#elFilterOpen').toggleClass('on', active);
     }
     paintFilterMark();
@@ -789,6 +824,120 @@
     }
 
     bindRowActions();
+
+    window.__hrmsApplyEmployeeTreeFilter = function (roleId, departmentId) {
+        const roleEl = form.find('[name="role_id"]');
+        const deptEl = form.find('[name="department_id"]');
+        roleEl.val(roleId || '');
+        deptEl.val(departmentId || '');
+        if (roleEl.data('select2')) roleEl.trigger('change.select2');
+        if (deptEl.data('select2')) deptEl.trigger('change.select2');
+        load();
+    };
+
+    const teamModalEl = document.getElementById('assignedTeamModal');
+    const teamModal = teamModalEl && window.bootstrap ? bootstrap.Modal.getOrCreateInstance(teamModalEl) : null;
+    const teamBody = $('#assignedTeamBody');
+    const teamSummary = $('#assignedTeamSummary');
+    const teamSubtitle = $('#assignedTeamSubtitle');
+    const teamSearch = $('#assignedTeamSearch');
+    let currentTeamPayload = null;
+
+    function escHtml(text) {
+        return $('<div>').text(text == null ? '' : String(text)).html();
+    }
+
+    function filterBranch(nodes, query) {
+        if (!query) return nodes;
+        const matched = [];
+        nodes.forEach(function (node) {
+            const hay = [node.full_name, node.employee_code, node.role_name, node.department_name].filter(Boolean).join(' ').toLowerCase();
+            const filteredChildren = filterBranch(node.children || [], query);
+            if (hay.includes(query) || filteredChildren.length > 0) {
+                matched.push(Object.assign({}, node, { children: filteredChildren }));
+            }
+        });
+        return matched;
+    }
+
+    function renderBranch(nodes) {
+        return nodes.map(function (node) {
+            const hasKids = Array.isArray(node.children) && node.children.length > 0;
+            const rolePill = node.role_name ? '<span class="b ok">' + escHtml(node.role_name) + '</span>' : '';
+            const deptPill = node.department_name ? '<span class="b">' + escHtml(node.department_name) + '</span>' : '';
+            const countPill = node.total_count > 0
+                ? '<span class="b wn" title="' + @json(__('Subordinates under this person')) + '">+' + escHtml(node.total_count) + '</span>'
+                : '';
+
+            return '<div class="at-node">'
+                + '<div class="at-card">'
+                + '<div class="at-card-main">'
+                + (hasKids
+                    ? '<button type="button" class="at-toggle" aria-expanded="true" title="' + @json(__('Toggle team')) + '"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>'
+                    : '<span class="at-spacer"></span>')
+                + '<div class="at-info">'
+                + '<a href="' + escHtml(node.url) + '"><b>' + escHtml(node.full_name) + '</b></a>'
+                + '<small>' + escHtml(node.employee_code) + '</small>'
+                + '</div>'
+                + '</div>'
+                + '<div class="at-meta">' + rolePill + deptPill + countPill + '</div>'
+                + '</div>'
+                + (hasKids ? '<div class="at-children">' + renderBranch(node.children) + '</div>' : '')
+                + '</div>';
+        }).join('');
+    }
+
+    function paintAssignedModal() {
+        if (!currentTeamPayload) return;
+        const summaryChips = (currentTeamPayload.role_summary || []).map(function (role) {
+            const deptText = (role.departments || []).map(function (d) { return d.name + ' (' + d.count + ')'; }).join(', ');
+            return '<span class="at-role-chip"><b>' + escHtml(role.role_name) + ' (' + escHtml(role.count) + ')</b>'
+                + (deptText ? '<small>' + escHtml(deptText) + '</small>' : '') + '</span>';
+        }).join('');
+        teamSummary.html(summaryChips);
+
+        const q = String(teamSearch.val() || '').trim().toLowerCase();
+        const filtered = filterBranch(currentTeamPayload.tree || [], q);
+        if (!filtered.length) {
+            teamBody.html('<div class="text-center text-muted py-4">' + @json(__('No assigned employees match.')) + '</div>');
+            return;
+        }
+        teamBody.html(renderBranch(filtered));
+    }
+
+    $(document).on('click', '[data-assigned-url]', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        const btn = $(this);
+        const targetUrl = btn.data('assigned-url');
+        const name = btn.data('assigned-name') || '';
+        const code = btn.data('assigned-code') || '';
+        currentTeamPayload = null;
+        teamSearch.val('');
+        teamSummary.empty();
+        $('#assignedTeamTitle').text(name + ' — ' + @json(__('Assigned Team')));
+        teamSubtitle.text(code);
+        teamBody.html('<div class="text-center text-muted py-4">' + @json(__('Loading assigned team...')) + '</div>');
+        if (teamModal) teamModal.show();
+
+        $.getJSON(targetUrl).done(function (res) {
+            currentTeamPayload = res;
+            const parentMeta = res.parent ? (res.parent.employee_code + (res.parent.role_name ? ' · ' + res.parent.role_name : '') + (res.parent.department_name ? ' · ' + res.parent.department_name : '')) : code;
+            teamSubtitle.text(parentMeta + ' · ' + @json(__('Direct:')) + ' ' + (res.direct_count || 0) + ' · ' + @json(__('Total assigned:')) + ' ' + (res.total_count || 0));
+            paintAssignedModal();
+        }).fail(function () {
+            teamBody.html('<div class="text-center text-danger py-4">' + @json(__('Could not load assigned employees.')) + '</div>');
+        });
+    });
+
+    teamSearch.on('input', paintAssignedModal);
+    teamBody.on('click', '.at-toggle', function () {
+        const btn = $(this);
+        const kids = btn.closest('.at-node').children('.at-children');
+        const open = btn.attr('aria-expanded') === 'true';
+        btn.attr('aria-expanded', open ? 'false' : 'true');
+        kids.prop('hidden', open);
+    });
 })(jQuery);
 </script>
 @endpush

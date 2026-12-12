@@ -783,3 +783,169 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 })();
+
+(function ($) {
+    if (!$) return;
+    const host = $('#navEmployeesTree');
+    const toggle = $('#navEmpTreeToggle');
+    if (!host.length || !toggle.length) return;
+
+    const url = host.data('url');
+    const storageKey = 'hrms.navEmpTreeOpen';
+    const expandedRolesKey = 'hrms.navEmpTreeRoles';
+    let loaded = false;
+    let loading = false;
+    let treeData = [];
+
+    function esc(text) {
+        return $('<div>').text(text == null ? '' : String(text)).html();
+    }
+
+    function readExpandedRoles() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(expandedRolesKey) || '[]');
+            return Array.isArray(raw) ? raw.map(String) : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function saveExpandedRoles(list) {
+        try {
+            localStorage.setItem(expandedRolesKey, JSON.stringify(list));
+        } catch (_) {}
+    }
+
+    function renderTree(activeRole, activeDept) {
+        const curRole = String(activeRole ?? (host.attr('data-active-role') || ''));
+        const curDept = String(activeDept ?? (host.attr('data-active-dept') || ''));
+
+        if (!treeData.length) {
+            host.empty().prop('hidden', true);
+            toggle.addClass('is-empty');
+            return;
+        }
+        toggle.removeClass('is-empty');
+
+        const openedRoles = new Set(readExpandedRoles());
+        if (curRole) openedRoles.add(curRole);
+
+        const html = treeData.map((role) => {
+            const rid = String(role.role_id);
+            const hasDepts = Array.isArray(role.departments) && role.departments.length > 0;
+            const isRoleOpen = openedRoles.has(rid);
+            const isRoleActive = curRole === rid && !curDept;
+
+            const deptsHtml = hasDepts
+                ? '<div class="nv-depts"' + (isRoleOpen ? '' : ' hidden') + '>' + role.departments.map((dept) => {
+                    const did = String(dept.department_id);
+                    const isDeptActive = curRole === rid && curDept === did;
+                    return '<a class="nv-dept-link' + (isDeptActive ? ' on' : '') + '" href="' + esc(dept.url) + '" data-role-id="' + esc(rid) + '" data-dept-id="' + esc(did) + '">'
+                        + '<span class="nv-node-label" title="' + esc(dept.department_name) + '">' + esc(dept.department_name) + '</span>'
+                        + '<em class="nv-node-cnt">' + esc(dept.count) + '</em>'
+                        + '</a>';
+                }).join('') + '</div>'
+                : '';
+
+            return '<div class="nv-role-group' + (isRoleOpen ? ' is-open' : '') + '" data-role-group="' + esc(rid) + '">'
+                + '<div class="nv-role-row">'
+                + (hasDepts ? '<button type="button" class="nv-role-btn" data-role-toggle="' + esc(rid) + '" aria-expanded="' + (isRoleOpen ? 'true' : 'false') + '"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>' : '<span class="nv-role-spacer"></span>')
+                + '<a class="nv-role-link' + (isRoleActive ? ' on' : '') + '" href="' + esc(role.url) + '" data-role-id="' + esc(rid) + '" data-dept-id="">'
+                + '<span class="nv-node-label" title="' + esc(role.role_name) + '">' + esc(role.role_name) + '</span>'
+                + '<em class="nv-node-cnt">' + esc(role.total) + '</em>'
+                + '</a>'
+                + '</div>'
+                + deptsHtml
+                + '</div>';
+        }).join('');
+
+        host.html(html);
+    }
+
+    function loadTree(openAfter) {
+        if (loading || !url) return;
+        loading = true;
+        if (!loaded) {
+            host.html('<div class="nv-tree-loading">Loading…</div>').prop('hidden', false);
+        }
+        $.getJSON(url).done((res) => {
+            treeData = Array.isArray(res && res.roles) ? res.roles : [];
+            loaded = true;
+            if (!treeData.length) {
+                host.empty().prop('hidden', true);
+                toggle.attr('aria-expanded', 'false');
+                return;
+            }
+            renderTree();
+            if (openAfter) {
+                host.prop('hidden', false);
+                toggle.attr('aria-expanded', 'true');
+            }
+        }).fail(() => {
+            if (!loaded) host.prop('hidden', true);
+        }).always(() => {
+            loading = false;
+        });
+    }
+
+    function setTreeOpen(open) {
+        toggle.attr('aria-expanded', open ? 'true' : 'false');
+        try { localStorage.setItem(storageKey, open ? '1' : '0'); } catch (_) {}
+        if (!open) {
+            host.prop('hidden', true);
+            return;
+        }
+        if (loaded) {
+            if (treeData.length) host.prop('hidden', false);
+            return;
+        }
+        loadTree(true);
+    }
+
+    toggle.on('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const isOpen = toggle.attr('aria-expanded') === 'true' && !host.prop('hidden');
+        setTreeOpen(!isOpen);
+    });
+
+    host.on('click', '[data-role-toggle]', function (event) {
+        event.preventDefault();
+        const rid = String($(this).attr('data-role-toggle') || '');
+        const group = host.find('[data-role-group="' + rid + '"]');
+        const list = group.find('> .nv-depts');
+        const nextOpen = list.prop('hidden');
+        list.prop('hidden', !nextOpen);
+        group.toggleClass('is-open', nextOpen);
+        $(this).attr('aria-expanded', nextOpen ? 'true' : 'false');
+
+        const opened = new Set(readExpandedRoles());
+        if (nextOpen) opened.add(rid);
+        else opened.delete(rid);
+        saveExpandedRoles(Array.from(opened));
+    });
+
+    host.on('click', 'a.nv-role-link, a.nv-dept-link', function (event) {
+        if (typeof window.__hrmsApplyEmployeeTreeFilter !== 'function') {
+            return;
+        }
+        event.preventDefault();
+        const rid = String($(this).attr('data-role-id') || '');
+        const did = String($(this).attr('data-dept-id') || '');
+        host.attr('data-active-role', rid).attr('data-active-dept', did);
+        renderTree(rid, did);
+        window.__hrmsApplyEmployeeTreeFilter(rid, did);
+    });
+
+    window.__hrmsSyncSidebarEmployeeTree = function (roleId, deptId) {
+        const rid = String(roleId || '');
+        const did = String(deptId || '');
+        host.attr('data-active-role', rid).attr('data-active-dept', did);
+        if (loaded) renderTree(rid, did);
+    };
+
+    const autoOpen = String(host.attr('data-auto-open')) === '1' || localStorage.getItem(storageKey) === '1';
+    if (autoOpen) {
+        setTreeOpen(true);
+    }
+})(window.jQuery);

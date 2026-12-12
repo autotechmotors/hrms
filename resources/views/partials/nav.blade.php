@@ -5,7 +5,25 @@
         <button class="gh" type="button"><span>{{ __($label) }}</span><x-i name="down" :size="12" /></button>
         <div class="ng">
             @foreach($links as $link)
-                <a class="ni {{ request()->routeIs(...$link['active']) ? 'on' : '' }}" href="{{ route($link['route']) }}" data-page="{{ $link['page'] }}"><x-i :name="$link['icon']" :size="17" /><span class="lb">{{ __($link['label']) }}</span></a>
+                @if($link['page'] === 'employees')
+                    <div class="nv-tree-wrap">
+                        <div class="nv-tree-head">
+                            <a class="ni {{ request()->routeIs(...$link['active']) ? 'on' : '' }}" href="{{ route($link['route']) }}" data-page="{{ $link['page'] }}"><x-i :name="$link['icon']" :size="17" /><span class="lb">{{ __($link['label']) }}</span></a>
+                            <button type="button" class="nv-tree-btn" id="navEmpTreeToggle" aria-expanded="{{ request()->routeIs('employees.*') ? 'true' : 'false' }}" aria-label="{{ __('Toggle role tree') }}" title="{{ __('Roles & Departments') }}"><x-i name="down" :size="12" /></button>
+                        </div>
+                        <div
+                            class="nv-tree"
+                            id="navEmployeesTree"
+                            data-url="{{ route('employees.sidebar-tree') }}"
+                            data-active-role="{{ request()->routeIs('employees.*') ? (string) request('role_id') : '' }}"
+                            data-active-dept="{{ request()->routeIs('employees.*') ? (string) request('department_id') : '' }}"
+                            data-auto-open="{{ request()->routeIs('employees.*') ? '1' : '0' }}"
+                            hidden
+                        ></div>
+                    </div>
+                @else
+                    <a class="ni {{ request()->routeIs(...$link['active']) ? 'on' : '' }}" href="{{ route($link['route']) }}" data-page="{{ $link['page'] }}"><x-i :name="$link['icon']" :size="17" /><span class="lb">{{ __($link['label']) }}</span></a>
+                @endif
             @endforeach
         </div>
     @endforeach

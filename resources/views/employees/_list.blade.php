@@ -3,8 +3,8 @@
     $canDelete = $canDelete ?? false;
     $canBlock = $canBlock ?? false;
     $canSalary = $canSalary ?? false;
-    $credentialCounts = $credentialCounts ?? [];
-    $deviceParity = $deviceParity ?? [];
+    $credentialSlots = $credentialSlots ?? [];
+    $assignedCounts = $assignedCounts ?? [];
 @endphp
 <div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
     @if($canBlock)
@@ -28,6 +28,8 @@
                         <th class="el-pick"></th>
                     @endif
                     <th>{{ __('Employee') }}</th>
+                    <th>{{ __('Parent') }}</th>
+                    <th class="el-assign-cell" title="{{ __('Assigned people under this parent') }}">{{ __('Assigned') }}</th>
                     <th>{{ __('Employee ID') }}</th>
                     <th>{{ __('Password') }}</th>
                     <th>{{ __('Status') }}</th>
@@ -56,6 +58,8 @@
                             && ($span->ends_on === null || $span->ends_on->toDateString() >= $today);
                     })?->kind;
                     $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
+                    $parentEmp = $employee->manager;
+                    $assignInfo = $assignedCounts[$employee->id] ?? ['direct' => 0, 'total' => 0];
                 @endphp
                 <tr class="{{ $pending ? 'el-pending' : '' }} {{ $blocked ? 'el-blocked' : '' }}" data-employee-row="{{ $employee->id }}">
                     @if($canBlock)
@@ -69,6 +73,30 @@
                                 <small>{{ $employee->department?->name ?? '—' }} · {{ $night ? __('Night') : __('Day') }}</small>
                             </div>
                         </a>
+                    </td>
+                    <td>
+                        @if($parentEmp)
+                            <div class="el-parent-cell" title="{{ $parentEmp->full_name }} ({{ $parentEmp->employee_code }})">
+                                <b>{{ $parentEmp->full_name }}</b>
+                                <small>{{ $parentEmp->employee_code }}</small>
+                            </div>
+                        @else
+                            <span class="el-parent-empty">-</span>
+                        @endif
+                    </td>
+                    <td class="el-assign-cell">
+                        @if($assignInfo['total'] > 0)
+                            <button
+                                type="button"
+                                class="el-assign-btn"
+                                data-assigned-url="{{ route('employees.assigned', $employee) }}"
+                                data-assigned-name="{{ $employee->full_name }}"
+                                data-assigned-code="{{ $employee->employee_code }}"
+                                title="{{ __(':total assigned (:direct direct) — click to view tree', ['total' => $assignInfo['total'], 'direct' => $assignInfo['direct']]) }}"
+                            >{{ $assignInfo['total'] }}</button>
+                        @else
+                            <span class="el-parent-empty">-</span>
+                        @endif
                     </td>
                     <td>@include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])</td>
                     <td>@include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])</td>
@@ -142,7 +170,7 @@
                 </tr>
             @empty
                 <tr data-list-empty>
-                    <td colspan="{{ $canBlock ? 11 : 10 }}" class="el-empty">{{ __('No employees match your filters') }}</td>
+                    <td colspan="{{ $canBlock ? 13 : 12 }}" class="el-empty">{{ __('No employees match your filters') }}</td>
                 </tr>
             @endforelse
             </tbody>
@@ -166,6 +194,8 @@
                         && ($span->ends_on === null || $span->ends_on->toDateString() >= $today);
                 })?->kind;
                 $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
+                $parentEmp = $employee->manager;
+                $assignInfo = $assignedCounts[$employee->id] ?? ['direct' => 0, 'total' => 0];
             @endphp
             <article class="el-card {{ $pending ? 'el-pending' : '' }} {{ $blocked ? 'el-blocked' : '' }}" data-employee-row="{{ $employee->id }}">
                 @if($canBlock)
@@ -179,7 +209,18 @@
                             <span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? __('Night') : __('Day') }}</span>
                             <span class="b {{ $badge }}">{{ $status }}</span>
                         </div>
-                        <small>{{ $employee->department?->name ?? '—' }}</small>
+                        <small>{{ $employee->department?->name ?? '—' }}@if($employee->role) · {{ $employee->role->name }}@endif</small>
+                        <small>
+                            {{ __('Parent:') }}
+                            @if($parentEmp)
+                                {{ $parentEmp->full_name }} ({{ $parentEmp->employee_code }})
+                            @else
+                                -
+                            @endif
+                            @if($assignInfo['total'] > 0)
+                                · <button type="button" class="el-assign-btn" data-assigned-url="{{ route('employees.assigned', $employee) }}" data-assigned-name="{{ $employee->full_name }}" data-assigned-code="{{ $employee->employee_code }}">{{ __(':count assigned', ['count' => $assignInfo['total']]) }}</button>
+                            @endif
+                        </small>
                     </div>
                 </a>
                 <div class="el-card-creds">

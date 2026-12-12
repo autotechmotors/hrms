@@ -2678,3 +2678,70 @@ html[data-theme="dark"] .oc-join,html[data-theme="dark"] .oc-depts::before,html[
 .sg-ops .ib:hover{border-color:var(--ac);color:var(--ac);background:var(--as)}
 .sg-ops .ib.er{color:#c62828}
 .sg-ops .ib.er:hover{border-color:#c62828;background:rgba(198,40,40,.08);color:#c62828}
+
+/* Sidebar Employee Role -> Department Tree */
+.nv-tree-wrap{display:flex;flex-direction:column}
+.nv-tree-head{display:flex;align-items:center;gap:2px}
+.nv-tree-head > .ni{flex:1;min-width:0}
+.nv-tree-btn{flex:0 0 24px;width:24px;height:24px;border:0;background:transparent;color:var(--mu);border-radius:6px;display:inline-grid;place-items:center;cursor:pointer;transition:transform .18s,background .15s,color .15s}
+.nv-tree-btn:hover{background:var(--bg);color:var(--tx)}
+.nv-tree-btn[aria-expanded="false"] svg{transform:rotate(-90deg)}
+.nv-tree-btn.is-empty{display:none}
+.nv-tree{margin:2px 0 4px 14px;padding-left:10px;border-left:1px dashed var(--bd);display:grid;gap:2px}
+.nv-tree[hidden]{display:none}
+.nv-tree-loading{padding:4px 8px;font-size:11.5px;color:var(--mu)}
+.nv-role-group{display:grid;gap:1px}
+.nv-role-row{display:flex;align-items:center;gap:2px;min-width:0}
+.nv-role-btn{flex:0 0 18px;width:18px;height:22px;border:0;background:transparent;color:var(--mu);border-radius:5px;display:inline-grid;place-items:center;cursor:pointer;padding:0}
+.nv-role-btn:hover{background:var(--bg);color:var(--tx)}
+.nv-role-btn[aria-expanded="false"] svg{transform:rotate(-90deg)}
+.nv-role-spacer{flex:0 0 18px;width:18px}
+.nv-role-link,.nv-dept-link{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:7px;font-size:12px;font-weight:550;color:var(--mu);transition:.14s}
+.nv-role-link:hover,.nv-dept-link:hover{background:var(--bg);color:var(--tx)}
+.nv-role-link.on,.nv-dept-link.on{background:var(--as);color:var(--ac);font-weight:650}
+.nv-depts{margin:1px 0 3px 16px;padding-left:8px;border-left:1px solid var(--bd);display:grid;gap:1px}
+.nv-depts[hidden]{display:none}
+.nv-dept-link{font-size:11.5px;padding:3px 7px}
+.nv-node-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nv-node-cnt{font-style:normal;font-size:10.5px;font-weight:700;padding:1px 5px;border-radius:999px;background:rgba(20,20,40,.06);color:var(--mu);flex:none}
+.nv-role-link.on .nv-node-cnt,.nv-dept-link.on .nv-node-cnt{background:rgba(225,6,19,.12);color:var(--ac)}
+.col .nv-tree,.col .nv-tree-btn{display:none!important}
+html[data-theme="dark"] .nv-role-link:hover,html[data-theme="dark"] .nv-dept-link:hover,html[data-theme="dark"] .nv-tree-btn:hover,html[data-theme="dark"] .nv-role-btn:hover{background:rgba(255,255,255,.06);color:var(--tx)}
+html[data-theme="dark"] .nv-node-cnt{background:rgba(255,255,255,.1)}
+
+/* Compact Employee List Table (no horizontal scroll on desktop) */
+.el-table table{width:100%;table-layout:auto}
+.el-table th,.el-table td{padding:6px 5px;font-size:12.5px}
+.el-table .el-name b{max-width:128px;font-size:12.5px}
+.el-table .who small{max-width:128px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.el-parent-cell{display:grid;gap:1px;min-width:0;max-width:124px}
+.el-parent-cell b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600;color:var(--tx)}
+.el-parent-cell small{display:block;font-size:10.5px;color:var(--mu);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em}
+.el-parent-empty{color:var(--mu)}
+.el-assign-cell{text-align:center;white-space:nowrap}
+.el-assign-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:30px;height:26px;padding:0 8px;border-radius:999px;border:1px solid #d5ddf5;background:#eef3ff;color:#1d4ed8;font-size:12px;font-weight:700;cursor:pointer;transition:.15s}
+.el-assign-btn:hover{background:#dbe6ff;border-color:#93b4fb;transform:translateY(-1px)}
+.el-table .copy-field.is-compact .copy-field-value{padding:4px 6px;font-size:11.5px}
+.el-table .copy-field.is-compact .copy-btn{flex-basis:24px;width:24px;height:24px;min-height:24px}
+.el-table .copy-field.is-compact .copy-field-box{min-height:28px;border-radius:8px}
+.el-table .el-ops .ib{width:25px;height:25px}
+
+/* Assigned Team Tree Modal */
+.at-summary{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.at-role-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid var(--bd);background:var(--bg);font-size:12px;color:var(--tx)}
+.at-role-chip b{color:var(--ac)}
+.at-tree{display:grid;gap:6px;max-height:52vh;overflow:auto;padding-right:4px}
+.at-node{display:grid;gap:5px}
+.at-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--bd);border-radius:12px;background:#fff}
+.at-card-main{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.at-toggle{flex:0 0 22px;width:22px;height:22px;border:0;border-radius:6px;background:var(--bg);color:var(--mu);display:inline-grid;place-items:center;cursor:pointer;padding:0}
+.at-toggle[aria-expanded="false"] svg{transform:rotate(-90deg)}
+.at-spacer{flex:0 0 22px;width:22px}
+.at-info{min-width:0;display:grid;gap:1px}
+.at-info b{font-size:13px;font-weight:650;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.at-info small{font-size:11.5px;color:var(--mu)}
+.at-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.at-children{margin-left:18px;padding-left:12px;border-left:1.5px solid var(--bd);display:grid;gap:5px}
+.at-children[hidden]{display:none}
+html[data-theme="dark"] .at-card{background:rgba(255,255,255,.03)}
+html[data-theme="dark"] .el-assign-btn{background:rgba(59,130,246,.16);border-color:rgba(96,165,250,.35);color:#93c5fd}

@@ -63,6 +63,7 @@ class EmployeeController extends Controller
         $canBlock = $canEdit;
         $canSalary = $request->user()->hasPermission('salary.view');
         $credentialSlots = $this->credentialSlots($employees->getCollection());
+        $assignedCounts = $this->assignedCounts($request->user(), $employees->getCollection());
 
         if ($request->ajax() || $request->boolean('partial')) {
             return view('employees._list', [
@@ -74,6 +75,7 @@ class EmployeeController extends Controller
                 'credentialCounts' => $credentialCounts,
                 'credentialSlots' => $credentialSlots,
                 'deviceParity' => $deviceParity,
+                'assignedCounts' => $assignedCounts,
             ]);
         }
 
@@ -84,10 +86,16 @@ class EmployeeController extends Controller
             'canBlock' => $canBlock,
             'canSalary' => $canSalary,
             'departments' => Department::query()->visibleTo($request->user())->orderBy('name')->get(),
+            'roles' => Role::query()
+                ->where('is_active', true)
+                ->whereHas('employees', fn ($query) => $query->visibleTo($request->user()))
+                ->orderBy('name')
+                ->get(['id', 'name', 'has_parent', 'has_child']),
             'statuses' => EmploymentStatus::query()->visibleTo($request->user())->orderBy('name')->get(),
             'credentialCounts' => $credentialCounts,
             'credentialSlots' => $credentialSlots,
             'deviceParity' => $deviceParity,
+            'assignedCounts' => $assignedCounts,
             'terminals' => Device::query()->visibleTo($request->user())->orderBy('name')->get()->filter->isHikvision()->values(),
         ]);
     }
@@ -839,19 +847,268 @@ class EmployeeController extends Controller
         return $slots;
     }
 
+    public function sidebarTree(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', Employee::class);
+
+        $rows = Employee::query()
+            ->visibleTo($request->user())
+            ->whereNotNull('role_id')
+            ->with(['role:id,name,slug,has_parent,has_child,is_active', 'department:id,name,code'])
+            ->get(['id', 'role_id', 'department_id']);
+
+        $grouped = [];
+        foreach ($rows as $row) {
+            $role = $row->role;
+            if (! $role || ! $role->is_active) {
+                continue;
+            }
+            $roleId = (int) $role->id;
+            if (! isset($grouped[$roleId])) {
+                $grouped[$roleId] = [
+                    'role_id' => $roleId,
+                    'role_name' => $role->name,
+                    'role_slug' => $role->slug,
+                    'tier' => $this->roleHierarchyTier($role),
+                    'total' => 0,
+                    'url' => route('employees.index', ['role_id' => $roleId]),
+                    'departments' => [],
+                ];
+            }
+            $grouped[$roleId]['total']++;
+
+            if ($row->department) {
+                $deptId = (int) $row->department->id;
+                if (! isset($grouped[$roleId]['departments'][$deptId])) {
+                    $grouped[$roleId]['departments'][$deptId] = [
+                        'department_id' => $deptId,
+                        'department_name' => $row->department->name,
+                        'department_code' => $row->department->code,
+                        'count' => 0,
+                        'url' => route('employees.index', ['role_id' => $roleId, 'department_id' => $deptId]),
+                    ];
+                }
+                $grouped[$roleId]['departments'][$deptId]['count']++;
+            }
+        }
+
+        usort($grouped, fn (array $a, array $b) => ($a['tier'] <=> $b['tier']) ?: strcasecmp($a['role_name'], $b['role_name']));
+
+        $roles = array_map(function (array $entry): array {
+            $depts = array_values($entry['departments']);
+            usort($depts, fn (array $a, array $b) => strcasecmp($a['department_name'], $b['department_name']));
+            unset($entry['tier']);
+            $entry['departments'] = $depts;
+
+            return $entry;
+        }, $grouped);
+
+        return response()->json(['roles' => $roles]);
+    }
+
+    public function assignedTeam(Request $request, Employee $employee): JsonResponse
+    {
+        $this->authorize('view', $employee);
+
+        $visibleIds = Employee::query()->visibleTo($request->user())->pluck('id');
+        $descendantIds = $employee->managedEmployeeIds()->intersect($visibleIds)->values();
+
+        $members = $descendantIds->isEmpty()
+            ? collect()
+            : Employee::query()
+                ->whereIn('id', $descendantIds)
+                ->with(['role:id,name,slug,has_parent,has_child', 'department:id,name,code'])
+                ->orderBy('first_name')
+                ->orderBy('last_name')
+                ->orderBy('employee_code')
+                ->get(['id', 'reporting_manager_id', 'role_id', 'department_id', 'employee_code', 'first_name', 'middle_name', 'last_name']);
+
+        $byParent = [];
+        $memberSet = [];
+        foreach ($members as $member) {
+            $memberSet[(int) $member->id] = true;
+            $parentId = (int) $member->reporting_manager_id;
+            $byParent[$parentId][] = $member;
+        }
+
+        // Attach any descendants whose intermediate parent was outside viewer's list cleanly under the root.
+        $rootParentId = (int) $employee->id;
+        foreach ($members as $member) {
+            $parentId = (int) $member->reporting_manager_id;
+            if ($parentId !== $rootParentId && ! isset($memberSet[$parentId])) {
+                $byParent[$rootParentId][] = $member;
+            }
+        }
+
+        $visited = [$rootParentId => true];
+        $buildBranch = function (int $parentId) use (&$buildBranch, &$byParent, &$visited): array {
+            $nodes = [];
+            foreach ($byParent[$parentId] ?? [] as $child) {
+                $childId = (int) $child->id;
+                if (isset($visited[$childId])) {
+                    continue;
+                }
+                $visited[$childId] = true;
+                $children = $buildBranch($childId);
+                $subtreeTotal = count($children);
+                foreach ($children as $sub) {
+                    $subtreeTotal += (int) $sub['total_count'];
+                }
+                $nodes[] = [
+                    'id' => $childId,
+                    'employee_code' => $child->employee_code,
+                    'full_name' => $child->full_name,
+                    'role_name' => $child->role?->name,
+                    'department_name' => $child->department?->name,
+                    'url' => route('employees.show', $child),
+                    'direct_count' => count($children),
+                    'total_count' => $subtreeTotal,
+                    'children' => $children,
+                ];
+            }
+
+            return $nodes;
+        };
+
+        $tree = $buildBranch($rootParentId);
+
+        // Role -> department summary strictly for the assigned descendants of this parent.
+        $roleGroups = [];
+        foreach ($members as $member) {
+            $roleName = $member->role?->name ?: __('No Role');
+            $roleTier = $member->role ? $this->roleHierarchyTier($member->role) : 99;
+            if (! isset($roleGroups[$roleName])) {
+                $roleGroups[$roleName] = ['role_name' => $roleName, 'tier' => $roleTier, 'count' => 0, 'departments' => []];
+            }
+            $roleGroups[$roleName]['count']++;
+            $deptName = $member->department?->name ?: __('Unassigned Dept');
+            $roleGroups[$roleName]['departments'][$deptName] = ($roleGroups[$roleName]['departments'][$deptName] ?? 0) + 1;
+        }
+        usort($roleGroups, fn (array $a, array $b) => ($a['tier'] <=> $b['tier']) ?: strcasecmp($a['role_name'], $b['role_name']));
+        $roleSummary = array_map(function (array $group): array {
+            ksort($group['departments']);
+            $depts = [];
+            foreach ($group['departments'] as $name => $cnt) {
+                $depts[] = ['name' => $name, 'count' => $cnt];
+            }
+            unset($group['tier']);
+            $group['departments'] = $depts;
+
+            return $group;
+        }, $roleGroups);
+
+        $employee->loadMissing(['role:id,name', 'department:id,name']);
+
+        return response()->json([
+            'parent' => [
+                'id' => (int) $employee->id,
+                'employee_code' => $employee->employee_code,
+                'full_name' => $employee->full_name,
+                'role_name' => $employee->role?->name,
+                'department_name' => $employee->department?->name,
+            ],
+            'direct_count' => count($tree),
+            'total_count' => $members->count(),
+            'role_summary' => $roleSummary,
+            'tree' => $tree,
+        ]);
+    }
+
     private function employeeListQuery(Request $request)
     {
         return Employee::query()
             ->visibleTo($request->user())
+            ->when($request->filled('role_id'), fn ($query) => $query->where('role_id', $request->integer('role_id')))
             ->when($request->filled('department_id'), fn ($query) => $query->where('department_id', $request->integer('department_id')))
             ->when($request->filled('employment_status_id'), fn ($query) => $query->where('employment_status_id', $request->integer('employment_status_id')))
             ->when($request->filled('q'), fn ($query) => $query->search((string) $request->input('q')));
     }
 
+    /**
+     * @return list<string>
+     */
+    private function employeeRowRelations(): array
+    {
+        return [
+            'department',
+            'employmentStatus',
+            'workHour',
+            'shiftSpans',
+            'manager:id,first_name,middle_name,last_name,employee_code',
+            'role:id,name',
+        ];
+    }
+
+    private function roleHierarchyTier(Role $role): int
+    {
+        if (! $role->has_parent && $role->has_child) {
+            return 0;
+        }
+        if ($role->has_parent && $role->has_child) {
+            return 1;
+        }
+        if ($role->has_parent && ! $role->has_child) {
+            return 2;
+        }
+
+        return 3;
+    }
+
+    /**
+     * @param  Collection<int, Employee>  $employees
+     * @return array<int, array{direct: int, total: int}>
+     */
+    private function assignedCounts(\App\Models\User $actor, Collection $employees): array
+    {
+        if ($employees->isEmpty()) {
+            return [];
+        }
+
+        $edges = Employee::query()
+            ->visibleTo($actor)
+            ->whereNotNull('reporting_manager_id')
+            ->get(['id', 'reporting_manager_id']);
+
+        $children = [];
+        foreach ($edges as $edge) {
+            $children[(int) $edge->reporting_manager_id][] = (int) $edge->id;
+        }
+
+        $counts = [];
+        foreach ($employees as $employee) {
+            $rootId = (int) $employee->id;
+            $directIds = $children[$rootId] ?? [];
+            $seen = [$rootId => true];
+            $queue = [];
+            foreach ($directIds as $cid) {
+                if (! isset($seen[$cid])) {
+                    $seen[$cid] = true;
+                    $queue[] = $cid;
+                }
+            }
+            $idx = 0;
+            while ($idx < count($queue)) {
+                $curr = $queue[$idx++];
+                foreach ($children[$curr] ?? [] as $subId) {
+                    if (! isset($seen[$subId])) {
+                        $seen[$subId] = true;
+                        $queue[] = $subId;
+                    }
+                }
+            }
+            $counts[$rootId] = [
+                'direct' => count($directIds),
+                'total' => count($queue),
+            ];
+        }
+
+        return $counts;
+    }
+
     private function filteredEmployees(Request $request): LengthAwarePaginator
     {
         return $this->employeeListQuery($request)
-            ->with(['department', 'employmentStatus', 'workHour', 'shiftSpans'])
+            ->with($this->employeeRowRelations())
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',
@@ -889,7 +1146,7 @@ class EmployeeController extends Controller
 
         $employees = $this->employeeListQuery($request)
             ->when($matchedIds === [], fn ($query) => $query->whereRaw('1 = 0'), fn ($query) => $query->whereIn('id', $matchedIds))
-            ->with(['department', 'employmentStatus', 'workHour', 'shiftSpans'])
+            ->with($this->employeeRowRelations())
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',

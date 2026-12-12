@@ -218,6 +218,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     // Route::put('branding/{company}', [BrandingController::class, 'update'])->name('branding.update');
 
     Route::get('employees/org-chart', [OrgChartController::class, 'index'])->name('employees.org-chart');
+    Route::get('employees/sidebar-tree', [EmployeeController::class, 'sidebarTree'])->name('employees.sidebar-tree');
     Route::get('employees/check-code', [EmployeeController::class, 'checkCode'])->name('employees.check-code');
     Route::get('employees/resolve-department', [EmployeeController::class, 'resolveDepartment'])->name('employees.resolve-department');
     Route::get('employees/export', [EmployeeController::class, 'export'])->name('employees.export');
@@ -225,6 +226,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::post('employees/import', [EmployeeController::class, 'import'])->name('employees.import.store');
     Route::get('employees/import/template', [EmployeeController::class, 'template'])->name('employees.import.template');
     Route::get('employees/{employee}/photo', [EmployeeController::class, 'photo'])->name('employees.photo');
+    Route::get('employees/{employee}/assigned', [EmployeeController::class, 'assignedTeam'])->name('employees.assigned');
     Route::post('employees/{employee}/credentials', [EmployeeController::class, 'collectCredential'])->name('employees.credentials.collect');
     Route::delete('employees/{employee}/credentials/{credential}', [EmployeeController::class, 'destroyCredential'])->name('employees.credentials.destroy');
     Route::get('employees/{employee}/credentials', [EmployeeController::class, 'credentialState'])->name('employees.credentials.state');
