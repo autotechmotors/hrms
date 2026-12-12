@@ -1772,18 +1772,18 @@ class HikvisionAttendanceTest extends TestCase
         $this->actingAsScoped($hr)
             ->postJson(route('employees.biometrics.sync', $employee))
             ->assertOk()
-            ->assertJsonPath('message', 'IN already had them. OUT received the face and 1 fingerprint. This record saved the face and 1 fingerprint.');
+            ->assertJsonPath('message', 'IN got the face and 1 fingerprint. OUT got the face and 1 fingerprint. This record saved the face and 1 fingerprint.');
 
-        $this->assertCount(1, $faces);
-        $this->assertStringContainsString('192.168.1.160', $faces[0]['url']);
+        $this->assertCount(2, $faces);
+        $this->assertTrue(collect($faces)->contains(fn (array $row) => str_contains($row['url'], '192.168.1.156')));
+        $this->assertTrue(collect($faces)->contains(fn (array $row) => str_contains($row['url'], '192.168.1.160')));
         $this->assertStringNotContainsString('modelData', $faces[0]['body']);
         $this->assertStringNotContainsString('FR800006', $faces[0]['body']);
+        $this->assertTrue(collect($urls)->contains(fn (string $url) => str_contains($url, '192.168.1.156') && str_contains($url, 'manualModeling')));
         $this->assertTrue(collect($urls)->contains(fn (string $url) => str_contains($url, '192.168.1.160') && str_contains($url, 'manualModeling')));
-        $this->assertCount(1, $fingers);
-        $this->assertStringContainsString('192.168.1.160', $fingers[0]['url']);
+        $this->assertCount(2, $fingers);
         $this->assertSame('QUJD', data_get($fingers[0]['body'], 'FingerPrintCfg.fingerData'));
         $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, 'UserInfo/Modify')));
-        $this->assertFalse(collect($urls)->contains(fn (string $url) => str_contains($url, '192.168.1.156') && str_contains($url, 'FaceDataRecord')));
         $this->assertSame(1, \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'face')->count());
         $this->assertSame(1, \App\Models\EmployeeCredential::query()->where('employee_id', $employee->id)->where('kind', 'finger')->where('slot', '1')->count());
     }

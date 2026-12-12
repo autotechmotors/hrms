@@ -120,8 +120,9 @@ class HikvisionCredentials
     }
 
     /**
-     * Fill this person's missing face and fingerprints on the IN terminal, the OUT terminal, and this record.
-     * A face model from one engine is never written onto the other. The picture is sent so that terminal can learn it.
+     * Copy this person's face and fingerprints onto both the IN and OUT terminals
+     * (and this record). Whatever image/finger exists is written to both devices —
+     * already-present slots are overwritten. No “missing only” skip.
      *
      * @return array{message: string}
      */
@@ -148,22 +149,20 @@ class HikvisionCredentials
             throw new RuntimeException('Add the IN and OUT terminals before syncing a face or fingerprint.');
         }
 
-        $jpeg = $this->faceBytes($employee);
+        $jpeg = null;
         $prints = $this->storedFingers($employee);
-        $states = [];
         foreach ($devices as $device) {
             $password = $device->terminalPassword();
             if ($password === '') {
                 throw new RuntimeException('Set the face terminal password in Devices before syncing.');
             }
             $person = $this->events->person($device->terminalHost(), $device->terminalUsername(), $password, $code);
-            $states[$device->id] = $person;
             if ($person === null) {
                 continue;
             }
-            if ($jpeg === null && $person['faces'] > 0) {
+            if ($person['faces'] > 0) {
                 $template = $this->events->faceTemplate($device->terminalHost(), $device->terminalUsername(), $password, $code);
-                if (is_string($template['jpeg']) && str_starts_with($template['jpeg'], "\xFF\xD8\xFF")) {
+                if ($jpeg === null && is_string($template['jpeg']) && str_starts_with($template['jpeg'], "\xFF\xD8\xFF")) {
                     $jpeg = $template['jpeg'];
                 }
             }
@@ -177,6 +176,9 @@ class HikvisionCredentials
                 }
             }
         }
+        if ($jpeg === null) {
+            $jpeg = $this->faceBytes($employee);
+        }
 
         if ($jpeg === null && $prints === []) {
             throw new RuntimeException('This person has no face or fingerprint on the terminals or on this record.');
@@ -184,58 +186,48 @@ class HikvisionCredentials
 
         $savedFace = false;
         $savedFingers = 0;
-        if ($jpeg !== null && $this->stored($employee, 'face') < 1) {
+        if ($jpeg !== null) {
             $this->people->storeItem($employee, ['PhotoData' => [base64_encode($jpeg)]]);
             $savedFace = $this->stored($employee, 'face') > 0;
         }
         foreach ($prints as $id => $data) {
-            $exists = EmployeeCredential::query()
+            $had = EmployeeCredential::query()
                 ->where('employee_id', $employee->id)
                 ->where('kind', 'finger')
                 ->where('slot', (string) $id)
                 ->exists();
-            if ($exists) {
-                continue;
-            }
             $this->people->storeItem($employee, ['FingerPrints' => [[
                 'FingerprintID' => $id,
                 'FingerprintData' => $data,
             ]]]);
-            $savedFingers++;
+            if (! $had) {
+                $savedFingers++;
+            }
         }
 
         $enroll = app(HikvisionEnroll::class);
         $notes = [];
         $failures = [];
         foreach ($devices as $device) {
-            $person = $states[$device->id] ?? null;
-            $password = $device->terminalPassword();
             $label = $device->punch_role === Device::ROLE_IN ? 'IN' : 'OUT';
-            if ($person === null) {
-                $enroll->ensureUser($device, $code, $name, null, false);
-                $person = ['faces' => 0, 'fingers' => 0];
-            }
             $gave = [];
-            if ((int) $person['faces'] < 1 && $jpeg !== null) {
+            try {
+                $enroll->ensureUser($device, $code, $name, null, false);
+            } catch (\Throwable $exception) {
+                $failures[] = $label.' user: '.$exception->getMessage();
+
+                continue;
+            }
+            if ($jpeg !== null) {
                 try {
-                    $enroll->ensureUser($device, $code, $name, null, false);
                     $enroll->replaceFace($device, $code, $jpeg, '');
                     $gave[] = 'the face';
                 } catch (\Throwable $exception) {
                     $failures[] = $label.' face: '.$exception->getMessage();
                 }
             }
-            $have = [];
-            if ((int) $person['fingers'] > 0) {
-                foreach ($this->events->fingerprints($device->terminalHost(), $device->terminalUsername(), $password, $code, (int) $person['fingers']) as $print) {
-                    $have[(int) $print['id']] = true;
-                }
-            }
             $added = 0;
             foreach ($prints as $id => $data) {
-                if (isset($have[$id])) {
-                    continue;
-                }
                 try {
                     $enroll->putFinger($device, $code, (int) $id, $data);
                     $added++;
@@ -247,8 +239,8 @@ class HikvisionCredentials
                 $gave[] = $added.' fingerprint'.($added === 1 ? '' : 's');
             }
             $notes[] = $gave === []
-                ? $label.' already had them'
-                : $label.' received '.implode(' and ', $gave);
+                ? $label.' had nothing to write'
+                : $label.' got '.implode(' and ', $gave);
         }
 
         if ($failures !== []) {
