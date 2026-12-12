@@ -15,6 +15,11 @@
             <p>{{ $employee->employee_code }} · {{ $employee->department?->name ?? '—' }}@if($category) · {{ $category }}@endif</p>
         </div>
         <div class="ac">
+            @if(!empty($deviceParity))
+                <div id="syncBiometricsParity">
+                    @include('employees._parity', ['parity' => $deviceParity])
+                </div>
+            @endif
             @if($canEdit)
                 <button class="btn" type="button" id="syncBiometrics" data-url="{{ route('employees.biometrics.sync', $employee) }}">{{ __('Sync face & finger') }}</button>
                 <a class="btn" href="{{ route('employees.edit', $employee) }}"><x-i name="pen" :size="14" />{{ __('Edit') }}</a>
@@ -753,6 +758,21 @@
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
         }).done(function (res) {
             if (window.toast) window.toast((res && res.message) || 'Face and fingerprint synced.', 'ok');
+            const parityBox = document.getElementById('syncBiometricsParity');
+            const p = res && res.parity;
+            if (parityBox && p && p.status && p.status !== 'unavailable') {
+                const inF = p.in ? p.in.face : 0;
+                const inP = p.in ? p.in.finger : 0;
+                const outF = p.out ? p.out.face : 0;
+                const outP = p.out ? p.out.finger : 0;
+                const cls = p.status === 'synced' ? 'ok' : (p.status === 'mismatch' ? 'er' : 'mu');
+                const txt = p.status === 'synced'
+                    ? 'IN = OUT · ' + inF + 'F ' + inP + 'P'
+                    : (p.status === 'mismatch'
+                        ? 'IN ' + inF + 'F ' + inP + 'P ≠ OUT ' + outF + 'F ' + outP + 'P'
+                        : 'IN 0F 0P · OUT 0F 0P');
+                parityBox.innerHTML = '<div class="ac-parity"><span class="el-pill ' + cls + '"><span class="el-dot"></span>' + txt + '</span></div>';
+            }
         }).fail(function (xhr) {
             const message = xhr.responseJSON && xhr.responseJSON.message;
             if (window.toast) window.toast(message || 'The face and fingerprint could not be synced.', 'er');

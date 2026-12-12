@@ -51,16 +51,16 @@ class EmployeeController extends Controller
         private readonly WorkHourResolver $hours,
     ) {}
 
-    public function index(Request $request): View
+    public function index(Request $request, HikvisionCredentials $credentials): View
     {
         $this->authorize('viewAny', Employee::class);
 
-        $employees = $this->filteredEmployees($request);
+        $fresh = $request->boolean('refresh_devices');
+        [$employees, $deviceParity, $credentialCounts] = $this->filteredEmployeesWithParity($request, $credentials, $fresh);
         $canEdit = $request->user()->hasPermission('employees.edit');
         $canDelete = $request->user()->hasPermission('employees.delete');
         $canBlock = $canEdit;
         $canSalary = $request->user()->hasPermission('salary.view');
-        $credentialCounts = $this->credentialCounts($employees->getCollection());
         $credentialSlots = $this->credentialSlots($employees->getCollection());
 
         if ($request->ajax() || $request->boolean('partial')) {
@@ -72,6 +72,7 @@ class EmployeeController extends Controller
                 'canSalary' => $canSalary,
                 'credentialCounts' => $credentialCounts,
                 'credentialSlots' => $credentialSlots,
+                'deviceParity' => $deviceParity,
             ]);
         }
 
@@ -85,6 +86,7 @@ class EmployeeController extends Controller
             'statuses' => EmploymentStatus::query()->visibleTo($request->user())->orderBy('name')->get(),
             'credentialCounts' => $credentialCounts,
             'credentialSlots' => $credentialSlots,
+            'deviceParity' => $deviceParity,
             'terminals' => Device::query()->visibleTo($request->user())->orderBy('name')->get()->filter->isHikvision()->values(),
         ]);
     }
@@ -123,7 +125,7 @@ class EmployeeController extends Controller
             ] : null);
     }
 
-    public function show(Employee $employee): View
+    public function show(Employee $employee, HikvisionCredentials $credentials): View
     {
         $this->authorize('view', $employee);
         $employee->load([
@@ -164,6 +166,7 @@ class EmployeeController extends Controller
             'activeBank' => $employee->activeBankAccount,
             'attendanceRows' => $attendanceRows,
             'times' => $this->hours->editor($employee),
+            'deviceParity' => $credentials->deviceParity([$employee], [$employee->id => $this->countsFor($employee)])[$employee->id] ?? null,
         ]);
     }
 
@@ -238,6 +241,7 @@ class EmployeeController extends Controller
         if ($result['devices'] === 0) {
             return response()->json(['message' => $result['message']], 422);
         }
+        app(HikvisionCredentials::class)->forgetParityCache($employee);
 
         return response()->json([
             'message' => $result['message'],
@@ -256,6 +260,7 @@ class EmployeeController extends Controller
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
+        app(HikvisionCredentials::class)->forgetParityCache($employee);
 
         return response()->json([
             'message' => $result['message'],
@@ -338,7 +343,7 @@ class EmployeeController extends Controller
         ]);
 
         if ($request->boolean('preview')) {
-            $ids = $this->employeeListQuery($request)
+            $ids = $this->scopedEmployeeListQuery($request, $credentials)
                 ->orderBy('employee_code')
                 ->limit(2000)
                 ->pluck('id')
@@ -374,7 +379,13 @@ class EmployeeController extends Controller
             return response()->json(['message' => 'The face and fingerprint could not be synced. Try again.'], 422);
         }
 
-        return response()->json(array_merge(['message' => $result['message']], $extra));
+        $counts = $this->countsFor($employee);
+
+        return response()->json(array_merge([
+            'message' => $result['message'],
+            'counts' => $counts,
+            'parity' => $credentials->deviceParity([$employee], [$employee->id => $counts], true)[$employee->id] ?? null,
+        ], $extra));
     }
 
     public function bulkDoors(Request $request, FaceAccess $faces): JsonResponse
@@ -714,7 +725,80 @@ class EmployeeController extends Controller
             ->orderBy('employee_code')
             ->paginate(PageSize::resolve($request, 12))
             ->onEachSide(1)
-            ->appends($request->except(['page', 'partial']));
+            ->appends($request->except(['page', 'partial', 'refresh_devices']));
+    }
+
+    /**
+     * @return array{0: LengthAwarePaginator, 1: array<int, array<string, mixed>>, 2: array<int, array<string, int>>}
+     */
+    private function filteredEmployeesWithParity(Request $request, HikvisionCredentials $credentials, bool $fresh = false): array
+    {
+        $syncFilter = trim((string) $request->input('biometric_sync', ''));
+        if (! in_array($syncFilter, ['mismatch', 'synced', 'missing'], true)) {
+            $employees = $this->filteredEmployees($request);
+            $counts = $this->credentialCounts($employees->getCollection());
+            $parity = $credentials->deviceParity($employees->getCollection(), $counts, $fresh);
+
+            return [$employees, $parity, $counts];
+        }
+
+        $candidates = $this->employeeListQuery($request)
+            ->orderBy('employee_code')
+            ->limit(2000)
+            ->get(['id', 'company_id', 'employee_code']);
+        $allCounts = $this->credentialCounts($candidates);
+        $allParity = $credentials->deviceParity($candidates, $allCounts, $fresh);
+        $matchedIds = $candidates
+            ->filter(fn (Employee $row) => ($allParity[$row->id]['status'] ?? null) === $syncFilter)
+            ->pluck('id')
+            ->all();
+
+        $employees = $this->employeeListQuery($request)
+            ->when($matchedIds === [], fn ($query) => $query->whereRaw('1 = 0'), fn ($query) => $query->whereIn('id', $matchedIds))
+            ->with(['department', 'employmentStatus', 'workHour', 'shiftSpans'])
+            ->withCount([
+                'documents',
+                'activeBankAccount as active_bank_accounts_count',
+            ])
+            ->orderBy('employee_code')
+            ->paginate(PageSize::resolve($request, 12))
+            ->onEachSide(1)
+            ->appends($request->except(['page', 'partial', 'refresh_devices']));
+
+        $pageCounts = [];
+        $pageParity = [];
+        foreach ($employees->getCollection() as $row) {
+            if (isset($allCounts[$row->id])) {
+                $pageCounts[$row->id] = $allCounts[$row->id];
+            }
+            if (isset($allParity[$row->id])) {
+                $pageParity[$row->id] = $allParity[$row->id];
+            }
+        }
+
+        return [$employees, $pageParity, $pageCounts];
+    }
+
+    private function scopedEmployeeListQuery(Request $request, HikvisionCredentials $credentials)
+    {
+        $base = $this->employeeListQuery($request);
+        $syncFilter = trim((string) $request->input('biometric_sync', ''));
+        if (! in_array($syncFilter, ['mismatch', 'synced', 'missing'], true)) {
+            return $base;
+        }
+
+        $candidates = (clone $base)
+            ->orderBy('employee_code')
+            ->limit(2000)
+            ->get(['id', 'company_id', 'employee_code']);
+        $counts = $this->credentialCounts($candidates);
+        $parity = $credentials->deviceParity($candidates, $counts);
+        $matchedIds = $candidates
+            ->filter(fn (Employee $row) => ($parity[$row->id]['status'] ?? null) === $syncFilter)
+            ->pluck('id')
+            ->all();
+
+        return $matchedIds === [] ? $base->whereRaw('1 = 0') : $base->whereIn('id', $matchedIds);
     }
 
     /**

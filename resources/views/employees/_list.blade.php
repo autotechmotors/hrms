@@ -4,6 +4,7 @@
     $canBlock = $canBlock ?? false;
     $canSalary = $canSalary ?? false;
     $credentialCounts = $credentialCounts ?? [];
+    $deviceParity = $deviceParity ?? [];
 @endphp
 <div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
     @if($canBlock)
@@ -83,7 +84,11 @@
                         </div>
                     </td>
                     <td>
+                        @php
+                            $rowParity = $deviceParity[$employee->id] ?? null;
+                        @endphp
                         @include('employees._credentials', ['employee' => $employee, 'counts' => $credentialCounts[$employee->id] ?? [], 'slots' => ($credentialSlots[$employee->id] ?? []), 'canAdd' => $canBlock])
+                        @include('employees._parity', ['parity' => $rowParity])
                     </td>
                     <td>
                         @if($canBlock)
@@ -120,7 +125,7 @@
                         <div class="el-ops">
                             <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                             @if($canEdit)
-                                <button class="ib" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
+                                <button class="ib {{ ($rowParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($rowParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
                                 <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                             @endif
                             @if($canSalary)
@@ -199,7 +204,11 @@
                     </div>
                     <div class="el-card-access">
                         <span>{{ __('Access') }}</span>
+                        @php
+                            $cardParity = $deviceParity[$employee->id] ?? null;
+                        @endphp
                         @include('employees._credentials', ['employee' => $employee, 'counts' => $credentialCounts[$employee->id] ?? [], 'slots' => ($credentialSlots[$employee->id] ?? []), 'canAdd' => $canBlock])
+                        @include('employees._parity', ['parity' => $cardParity])
                     </div>
                 </div>
                 <footer class="el-card-foot">
@@ -231,7 +240,7 @@
                     <div class="el-ops">
                         <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                         @if($canEdit)
-                            <button class="ib" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
+                            <button class="ib {{ ($cardParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($cardParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
                             <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                         @endif
                         @if($canSalary)

@@ -2235,6 +2235,78 @@ class HikvisionAttendanceTest extends TestCase
         $this->assertSame(47, $outFaceScore);
     }
 
+    public function test_employee_list_shows_in_out_biometric_parity_and_filters_mismatches(): void
+    {
+        config([
+            'hikvision.host' => '',
+            'hikvision.public_host' => '',
+            'hikvision.password' => 'secret',
+        ]);
+        $org = $this->makeCompany('HIK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $synced = $this->makeEmployee($org, 'SYNC01');
+        $mismatched = $this->makeEmployee($org, 'MISS01');
+
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(IN)',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+
+        $this->app->instance(HikvisionClient::class, new HikvisionClient(function (string $method, string $url) {
+            if (str_contains($url, 'UserInfo/Search')) {
+                if (str_contains($url, '192.168.1.156')) {
+                    return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => [
+                        ['employeeNo' => 'SYNC01', 'name' => 'Synced Worker', 'numOfFace' => 1, 'numOfFP' => 1, 'userType' => 'normal'],
+                        ['employeeNo' => 'MISS01', 'name' => 'Mismatch Worker', 'numOfFace' => 1, 'numOfFP' => 1, 'userType' => 'normal'],
+                    ]]])];
+                }
+
+                return ['status' => 200, 'body' => json_encode(['UserInfoSearch' => ['UserInfo' => [
+                    ['employeeNo' => 'SYNC01', 'name' => 'Synced Worker', 'numOfFace' => 1, 'numOfFP' => 1, 'userType' => 'normal'],
+                    ['employeeNo' => 'MISS01', 'name' => 'Mismatch Worker', 'numOfFace' => 0, 'numOfFP' => 1, 'userType' => 'normal'],
+                ]]])];
+            }
+
+            return ['status' => 200, 'body' => json_encode(['statusCode' => 1])];
+        }));
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('IN = OUT · 1F 1P')
+            ->assertSee('IN 1F 1P ≠ OUT 0F 1P');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['biometric_sync' => 'mismatch']))
+            ->assertOk()
+            ->assertSee($mismatched->employee_code)
+            ->assertDontSee($synced->employee_code);
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['biometric_sync' => 'synced']))
+            ->assertOk()
+            ->assertSee($synced->employee_code)
+            ->assertDontSee($mismatched->employee_code);
+    }
+
     private function postScan(string $ip, string $at, int $serial): TestResponse
     {
         return $this->postJson('/hikvision-events/secrettoken', [

@@ -261,7 +261,11 @@ body{overflow-x:clip;max-width:100%}
 .el-pill .el-dot{width:6px;height:6px;border-radius:99px;background:currentColor}
 .el-pill.ok{background:var(--oks);color:var(--ok);border-color:#cdeadc}
 .el-pill.wn{background:var(--wns);color:var(--wn);border-color:#f3dfb8}
+.el-pill.er{background:var(--ers);color:var(--er);border-color:#f5cfd5}
+.el-pill.mu{background:var(--bg);color:var(--mu);border-color:var(--bd)}
 .el-pill:hover{filter:brightness(.97)}
+.ac-parity{margin-top:4px;display:flex;align-items:center}
+.ph .ac .ac-parity{margin-top:0}
 tr.el-pending td:first-child{box-shadow:inset 3px 0 0 var(--wn)}
 tr.el-blocked td:first-child{box-shadow:inset 3px 0 0 var(--er)}
 .el-card.el-pending{box-shadow:inset 3px 0 0 var(--wn),var(--sh)}

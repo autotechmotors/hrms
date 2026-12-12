@@ -624,6 +624,70 @@ class HikvisionEvents
     }
 
     /**
+     * Face and finger counts for a batch of employee codes on one terminal.
+     * Returns null when the terminal cannot be reached or rejects the request.
+     *
+     * @param  list<string>  $codes
+     * @return array<string, array{faces: int, fingers: int}>|null
+     */
+    public function peopleBatch(string $host, string $username, string $password, array $codes): ?array
+    {
+        $codes = array_values(array_unique(array_filter(array_map(
+            fn ($code) => trim((string) $code),
+            $codes,
+        ), fn (string $code) => $code !== '')));
+        if ($codes === []) {
+            return [];
+        }
+
+        $base = $this->baseUrl($host);
+        $found = [];
+        foreach (array_chunk($codes, 30) as $chunk) {
+            try {
+                $response = $this->client->call('POST', $base.'/ISAPI/AccessControl/UserInfo/Search?format=json', $username, $password, [
+                    'UserInfoSearchCond' => [
+                        'searchID' => 'hrms'.substr(sha1(implode('|', $chunk)), 0, 8),
+                        'searchResultPosition' => 0,
+                        'maxResults' => count($chunk),
+                        'EmployeeNoList' => array_map(fn (string $code) => ['employeeNo' => $code], $chunk),
+                    ],
+                ], 8);
+            } catch (\Throwable) {
+                return null;
+            }
+            if ($response['status'] === 401) {
+                throw new HikvisionAuthException('Hikvision login was refused for '.$host.'.');
+            }
+            if ($response['status'] !== 200) {
+                return null;
+            }
+            $json = json_decode($response['body'], true);
+            $list = is_array($json) ? data_get($json, 'UserInfoSearch.UserInfo', []) : [];
+            if (isset($list['employeeNo'])) {
+                $list = [$list];
+            }
+            if (! is_array($list)) {
+                continue;
+            }
+            foreach ($list as $person) {
+                if (! is_array($person)) {
+                    continue;
+                }
+                $code = trim((string) ($person['employeeNo'] ?? ''));
+                if ($code === '') {
+                    continue;
+                }
+                $found[$code] = [
+                    'faces' => (int) ($person['numOfFace'] ?? 0),
+                    'fingers' => (int) ($person['numOfFP'] ?? 0),
+                ];
+            }
+        }
+
+        return $found;
+    }
+
+    /**
      * @return list<array{code: string, name: string, faces: int, fingers: int}>
      */
     public function biometrics(string $host, string $username, string $password): array

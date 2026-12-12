@@ -8,6 +8,7 @@ use App\Models\Employee;
 use App\Models\EmployeeCredential;
 use App\Support\StoredImage;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -314,6 +315,8 @@ class HikvisionCredentials
             throw new RuntimeException(implode(' ', $failures));
         }
 
+        $this->forgetParityCache($employee);
+
         $record = [];
         if ($savedFace) {
             $record[] = 'the face';
@@ -327,6 +330,190 @@ class HikvisionCredentials
         }
 
         return ['message' => $text.'.'];
+    }
+
+    /**
+     * Compare IN and OUT terminal face & finger counts for each employee.
+     *
+     * @param  iterable<Employee>  $employees
+     * @param  array<int, array<string, int>>  $storedCounts
+     * @return array<int, array{status: string, in: array{exists: bool, face: int, finger: int}, out: array{exists: bool, face: int, finger: int}, face_match: bool, finger_match: bool}>
+     */
+    public function deviceParity(iterable $employees, array $storedCounts = [], bool $fresh = false): array
+    {
+        $list = collect($employees)->filter(fn ($row) => $row instanceof Employee)->values();
+        if ($list->isEmpty()) {
+            return [];
+        }
+
+        $companyIds = $list->pluck('company_id')->filter()->unique()->values()->all();
+        $devices = Device::query()
+            ->whereIn('company_id', $companyIds)
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Device $device) => $device->isHikvision()
+                && in_array($device->punch_role, [Device::ROLE_IN, Device::ROLE_OUT], true)
+                && $device->terminalPassword() !== '');
+
+        if ($devices->isEmpty()) {
+            return [];
+        }
+
+        $byCompany = [];
+        foreach ($list as $employee) {
+            $byCompany[(int) $employee->company_id][] = $employee;
+        }
+
+        $enroll = app(HikvisionEnroll::class);
+        $result = [];
+        foreach ($byCompany as $companyId => $rows) {
+            $inDevice = $devices->first(fn (Device $device) => (int) $device->company_id === $companyId && $device->punch_role === Device::ROLE_IN);
+            $outDevice = $devices->first(fn (Device $device) => (int) $device->company_id === $companyId && $device->punch_role === Device::ROLE_OUT);
+            if (! $inDevice instanceof Device || ! $outDevice instanceof Device) {
+                continue;
+            }
+
+            $codes = array_values(array_unique(array_filter(array_map(
+                fn (Employee $employee) => trim((string) $employee->employee_code),
+                $rows,
+            ), fn (string $code) => $code !== '')));
+            if ($codes === []) {
+                continue;
+            }
+
+            $inMap = $this->terminalPeopleMap($inDevice, $codes, $enroll, $fresh);
+            $outMap = $this->terminalPeopleMap($outDevice, $codes, $enroll, $fresh);
+
+            foreach ($rows as $employee) {
+                $code = trim((string) $employee->employee_code);
+                if ($code === '' || $inMap === null || $outMap === null) {
+                    $result[$employee->id] = [
+                        'status' => 'unavailable',
+                        'in' => ['exists' => false, 'face' => 0, 'finger' => 0],
+                        'out' => ['exists' => false, 'face' => 0, 'finger' => 0],
+                        'face_match' => false,
+                        'finger_match' => false,
+                    ];
+
+                    continue;
+                }
+
+                $inRow = $inMap[$code] ?? ['exists' => false, 'face' => 0, 'finger' => 0];
+                $outRow = $outMap[$code] ?? ['exists' => false, 'face' => 0, 'finger' => 0];
+                $recFace = (int) ($storedCounts[$employee->id]['face'] ?? 0);
+                $recFinger = (int) ($storedCounts[$employee->id]['finger'] ?? 0);
+
+                $any = $inRow['face'] > 0
+                    || $outRow['face'] > 0
+                    || $inRow['finger'] > 0
+                    || $outRow['finger'] > 0
+                    || $recFace > 0
+                    || $recFinger > 0;
+                $faceMatch = $inRow['face'] === $outRow['face'] && ($recFace === 0 || $inRow['face'] >= 1);
+                $fingerMatch = $inRow['finger'] === $outRow['finger'] && ($recFinger === 0 || $inRow['finger'] >= $recFinger);
+
+                $status = ! $any
+                    ? 'missing'
+                    : ($faceMatch && $fingerMatch ? 'synced' : 'mismatch');
+
+                $result[$employee->id] = [
+                    'status' => $status,
+                    'in' => $inRow,
+                    'out' => $outRow,
+                    'face_match' => $inRow['face'] > 0 && $faceMatch,
+                    'finger_match' => $inRow['finger'] > 0 && $fingerMatch,
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    public function forgetParityCache(Employee $employee): void
+    {
+        $code = trim((string) $employee->employee_code);
+        if ($code === '') {
+            return;
+        }
+        $devices = Device::query()
+            ->where('company_id', $employee->company_id)
+            ->get(['id', 'model', 'register_id', 'punch_role'])
+            ->filter(fn (Device $device) => $device->isHikvision()
+                && in_array($device->punch_role, [Device::ROLE_IN, Device::ROLE_OUT], true));
+        foreach ($devices as $device) {
+            Cache::forget($this->parityCacheKey($device->id, $code));
+        }
+    }
+
+    /**
+     * @param  list<string>  $codes
+     * @return array<string, array{exists: bool, face: int, finger: int}>|null
+     */
+    private function terminalPeopleMap(Device $device, array $codes, HikvisionEnroll $enroll, bool $fresh): ?array
+    {
+        $offlineKey = 'hikvision.parity.offline.'.$device->id;
+        if (! $fresh && ! app()->runningUnitTests() && Cache::get($offlineKey)) {
+            return null;
+        }
+
+        $map = [];
+        $missing = [];
+        foreach ($codes as $code) {
+            $cached = $fresh ? null : Cache::get($this->parityCacheKey($device->id, $code));
+            if (is_array($cached)) {
+                $map[$code] = $cached;
+            } else {
+                $missing[] = $code;
+            }
+        }
+
+        if ($missing === []) {
+            return $map;
+        }
+
+        if (! $enroll->reachable($device)) {
+            if (! app()->runningUnitTests()) {
+                Cache::put($offlineKey, true, now()->addSeconds(20));
+            }
+
+            return null;
+        }
+
+        try {
+            $batch = $this->events->peopleBatch(
+                $device->terminalHost(),
+                $device->terminalUsername(),
+                $device->terminalPassword(),
+                $missing,
+            );
+        } catch (HikvisionAuthException) {
+            return null;
+        }
+
+        if ($batch === null) {
+            if (! app()->runningUnitTests()) {
+                Cache::put($offlineKey, true, now()->addSeconds(20));
+            }
+
+            return null;
+        }
+
+        Cache::forget($offlineKey);
+        foreach ($missing as $code) {
+            $row = $batch[$code] ?? null;
+            $entry = $row === null
+                ? ['exists' => false, 'face' => 0, 'finger' => 0]
+                : ['exists' => true, 'face' => (int) $row['faces'], 'finger' => (int) $row['fingers']];
+            $map[$code] = $entry;
+            Cache::put($this->parityCacheKey($device->id, $code), $entry, now()->addSeconds(90));
+        }
+
+        return $map;
+    }
+
+    private function parityCacheKey(int $deviceId, string $code): string
+    {
+        return 'hikvision.parity.user.'.$deviceId.'.'.sha1($code);
     }
 
     /**

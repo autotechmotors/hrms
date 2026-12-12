@@ -47,6 +47,12 @@
                         <option value="{{ $status->id }}" @selected(request('employment_status_id') == $status->id)>{{ $status->name }}</option>
                     @endforeach
                 </select>
+                <select class="in" name="biometric_sync" data-filter form="employeeFilters">
+                    <option value="">{{ __('All IN/OUT sync') }}</option>
+                    <option value="mismatch" @selected(request('biometric_sync') === 'mismatch')>{{ __('IN ≠ OUT (Needs sync)') }}</option>
+                    <option value="synced" @selected(request('biometric_sync') === 'synced')>{{ __('IN = OUT (Synced)') }}</option>
+                    <option value="missing" @selected(request('biometric_sync') === 'missing')>{{ __('No face & finger') }}</option>
+                </select>
                 <div class="el-sheet-actions">
                     <button class="btn el-reset" type="button" id="employeeReset" title="Reset filters">
                         <x-i name="reset" :size="14" />{{ __('Reset') }}
@@ -56,6 +62,9 @@
             </div>
             <div class="el-sheet-bg" id="elFilterBg"></div>
             <div class="sp"></div>
+            <button class="btn" type="button" id="refreshDeviceParity" title="{{ __('Refresh IN & OUT device status') }}">
+                <x-i name="reset" :size="15" />{{ __('Check IN/OUT') }}
+            </button>
             <div class="el-toggle" role="group" aria-label="{{ __('View mode') }}">
                 <button class="ib on" type="button" data-view="list" title="List view" aria-pressed="true"><x-i name="list" :size="16" /></button>
                 <button class="ib" type="button" data-view="block" title="Block view" aria-pressed="false"><x-i name="grid" :size="16" /></button>
@@ -63,7 +72,7 @@
         </form>
 
         <div class="el-wrap" id="employeeResults" data-view="list">
-            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock])
+            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'deviceParity' => $deviceParity ?? []])
         </div>
     </section>
 
@@ -389,6 +398,10 @@
         });
     });
 
+    $('#refreshDeviceParity').on('click', function () {
+        load({ refresh_devices: 1 });
+    });
+
     results.on('click', '[data-sync]', function () {
         const button = $(this);
         if (button.prop('disabled')) return;
@@ -401,6 +414,7 @@
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
         }).done(function (res) {
             if (window.toast) toast((res && res.message) || 'Face and fingerprint synced.', 'ok');
+            load();
         }).fail(function (xhr) {
             if (window.toast) toast(doorError(xhr), 'er');
         }).always(function () {
