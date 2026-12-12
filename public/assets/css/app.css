@@ -2704,6 +2704,7 @@ html[data-theme="dark"] .oc-join,html[data-theme="dark"] .oc-depts::before,html[
 .nv-dept-link{font-size:11.5px;padding:3px 7px}
 .nv-node-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nv-node-cnt{font-style:normal;font-size:10.5px;font-weight:700;padding:1px 5px;border-radius:999px;background:rgba(20,20,40,.06);color:var(--mu);flex:none}
+.nv-all-group{margin-top:3px;padding-top:3px;border-top:1px dashed var(--bd)}
 .nv-role-link.on .nv-node-cnt,.nv-dept-link.on .nv-node-cnt{background:rgba(225,6,19,.12);color:var(--ac)}
 .col .nv-tree,.col .nv-tree-btn{display:none!important}
 html[data-theme="dark"] .nv-role-link:hover,html[data-theme="dark"] .nv-dept-link:hover,html[data-theme="dark"] .nv-tree-btn:hover,html[data-theme="dark"] .nv-role-btn:hover{background:rgba(255,255,255,.06);color:var(--tx)}

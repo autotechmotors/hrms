@@ -56,6 +56,8 @@ class EmployeeHierarchyTreeTest extends TestCase
 
         $roleNames = collect($payload['roles'])->pluck('role_name')->all();
         $this->assertSame(['Director', 'Manager'], $roleNames);
+        $this->assertSame(4, $payload['total_employees']);
+        $this->assertSame(route('employees.index'), $payload['all_employees_url']);
 
         $managerNode = collect($payload['roles'])->firstWhere('role_name', 'Manager');
         $this->assertSame(2, $managerNode['total']);

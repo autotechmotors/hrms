@@ -903,7 +903,13 @@ class EmployeeController extends Controller
             return $entry;
         }, $grouped);
 
-        return response()->json(['roles' => $roles]);
+        $totalEmployees = Employee::query()->visibleTo($request->user())->count();
+
+        return response()->json([
+            'roles' => $roles,
+            'total_employees' => $totalEmployees,
+            'all_employees_url' => route('employees.index'),
+        ]);
     }
 
     public function assignedTeam(Request $request, Employee $employee): JsonResponse

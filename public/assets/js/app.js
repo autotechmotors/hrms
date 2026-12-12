@@ -796,6 +796,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let loaded = false;
     let loading = false;
     let treeData = [];
+    let totalEmployees = 0;
+    let allEmployeesUrl = String(host.attr('data-all-url') || '/employees');
+    const allEmployeesLabel = String(host.attr('data-all-label') || 'All Employees');
 
     function esc(text) {
         return $('<div>').text(text == null ? '' : String(text)).html();
@@ -819,8 +822,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderTree(activeRole, activeDept) {
         const curRole = String(activeRole ?? (host.attr('data-active-role') || ''));
         const curDept = String(activeDept ?? (host.attr('data-active-dept') || ''));
+        const onEmployees = String(host.attr('data-on-employees')) === '1';
 
-        if (!treeData.length) {
+        if (!treeData.length && totalEmployees <= 0) {
             host.empty().prop('hidden', true);
             toggle.addClass('is-empty');
             return;
@@ -830,7 +834,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const openedRoles = new Set(readExpandedRoles());
         if (curRole) openedRoles.add(curRole);
 
-        const html = treeData.map((role) => {
+        const rolesHtml = treeData.map((role) => {
             const rid = String(role.role_id);
             const hasDepts = Array.isArray(role.departments) && role.departments.length > 0;
             const isRoleOpen = openedRoles.has(rid);
@@ -859,7 +863,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 + '</div>';
         }).join('');
 
-        host.html(html);
+        const isAllActive = onEmployees && !curRole && !curDept;
+        const allHtml = '<div class="nv-role-group nv-all-group">'
+            + '<div class="nv-role-row">'
+            + '<span class="nv-role-spacer"></span>'
+            + '<a class="nv-role-link nv-all-emp-link' + (isAllActive ? ' on' : '') + '" href="' + esc(allEmployeesUrl) + '" data-role-id="" data-dept-id="">'
+            + '<span class="nv-node-label" title="' + esc(allEmployeesLabel) + '">' + esc(allEmployeesLabel) + '</span>'
+            + '<em class="nv-node-cnt">' + esc(totalEmployees) + '</em>'
+            + '</a>'
+            + '</div>'
+            + '</div>';
+
+        host.html(rolesHtml + allHtml);
     }
 
     function loadTree(openAfter) {
@@ -870,8 +885,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         $.getJSON(url).done((res) => {
             treeData = Array.isArray(res && res.roles) ? res.roles : [];
+            totalEmployees = Number((res && res.total_employees) || 0);
+            if (res && res.all_employees_url) {
+                allEmployeesUrl = String(res.all_employees_url);
+            }
             loaded = true;
-            if (!treeData.length) {
+            if (!treeData.length && totalEmployees <= 0) {
                 host.empty().prop('hidden', true);
                 toggle.attr('aria-expanded', 'false');
                 return;
@@ -896,7 +915,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (loaded) {
-            if (treeData.length) host.prop('hidden', false);
+            if (treeData.length || totalEmployees > 0) host.prop('hidden', false);
             return;
         }
         loadTree(true);
