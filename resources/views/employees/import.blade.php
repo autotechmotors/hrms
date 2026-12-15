@@ -143,7 +143,7 @@
                             <span class="ei-chip is-opt">department_code <em>full name</em></span>
                             <span class="ei-chip is-opt">employee_type_code <em>full name</em></span>
                             <span class="ei-chip is-opt">employment_status_code <em>full name</em></span>
-                            <span class="ei-chip is-opt">role</span>
+                            <span class="ei-chip is-opt">role <em>full name</em></span>
                             <span class="ei-chip is-opt">reporting_manager_id</span>
                         </div>
                     </div>
@@ -163,9 +163,9 @@
                         </div>
                     </div>
 
-                    @if($departments->isNotEmpty() || $types->isNotEmpty() || $statuses->isNotEmpty())
+                    @if($departments->isNotEmpty() || $types->isNotEmpty() || $statuses->isNotEmpty() || ($roles ?? collect())->isNotEmpty())
                         <div class="ei-col-group">
-                            <small>{{ __('Valid Full Names (Departments, Categories & Statuses)') }}</small>
+                            <small>{{ __('Valid Full Names (Departments, Categories, Statuses & Roles)') }}</small>
                             <div class="ei-quick-list">
                                 @if($departments->isNotEmpty())
                                     <div><b>{{ __('Departments:') }}</b> {{ $departments->map(fn ($d) => $d->name)->implode(', ') }}</div>
@@ -175,6 +175,9 @@
                                 @endif
                                 @if($statuses->isNotEmpty())
                                     <div><b>{{ __('Statuses:') }}</b> {{ $statuses->map(fn ($s) => $s->name)->implode(', ') }}</div>
+                                @endif
+                                @if(($roles ?? collect())->isNotEmpty())
+                                    <div><b>{{ __('Roles:') }}</b> {{ $roles->map(fn ($r) => $r->name)->implode(', ') }}</div>
                                 @endif
                             </div>
                         </div>

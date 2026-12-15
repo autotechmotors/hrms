@@ -215,11 +215,7 @@ class EmployeeImporter
             ?? $statuses->first();
 
         $roles = Role::query()->where('is_active', true)->get();
-        $rolesByKey = collect();
-        foreach ($roles as $role) {
-            $rolesByKey->put(strtolower(trim($role->slug)), $role);
-            $rolesByKey->put(mb_strtolower(trim($role->name)), $role);
-        }
+        $roleLookup = $this->buildCodedLookup($roles, 'slug');
 
         $existingByCode = Employee::query()
             ->where('company_id', $companyId)
@@ -400,9 +396,9 @@ class EmployeeImporter
             $roleRaw = $read('role');
             $roleId = $existing?->role_id;
             if ($roleRaw !== '') {
-                $role = $rolesByKey->get(mb_strtolower($roleRaw));
+                $role = $this->resolveCodedRecord($roleLookup, $roleRaw);
                 if (! $role) {
-                    $rowErrors[] = 'role "'.$roleRaw.'" was not found';
+                    $rowErrors[] = 'role "'.$roleRaw.'" was not found (use active role name or slug)';
                 } else {
                     $roleId = $role->id;
                 }
@@ -669,7 +665,7 @@ class EmployeeImporter
         ];
     }
 
-    public function template(?int $companyId = null): string
+    public function template(?int $companyId = null, bool $includeSuperAdmin = true): string
     {
         $spreadsheet = new Spreadsheet;
         $spreadsheet->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
@@ -698,12 +694,20 @@ class EmployeeImporter
         $statuses = $companyId
             ? EmploymentStatus::query()->where('company_id', $companyId)->where('is_active', true)->where('is_exit', false)->orderBy('name')->get(['code', 'name'])
             : collect();
+        $roles = Role::query()
+            ->where('is_active', true)
+            ->when(! $includeSuperAdmin, fn ($query) => $query->where('slug', '!=', 'super-admin'))
+            ->orderBy('name')
+            ->get(['id', 'name', 'slug', 'has_parent', 'has_child']);
 
         $firstDept = $depts->first();
         $deptName = $firstDept?->name ?: '7D Department';
         $deptCode = strtoupper((string) ($firstDept?->code ?? '7D'));
         $typeName = $types->first()?->name ?: 'Permanent';
         $statusName = $statuses->first()?->name ?: 'Confirmed';
+        $topRoleName = $roles->first(fn (Role $r) => ! $r->has_parent && $r->has_child && $r->slug !== 'super-admin')?->name ?? '';
+        $staffRoleName = $roles->firstWhere('slug', 'employee')?->name
+            ?? ($roles->first(fn (Role $r) => $r->slug !== 'super-admin')?->name ?? 'Employee');
         $demoOneId = $deptCode === '7D' ? 'AT7D901' : 'EMP901';
         $demoTwoId = $deptCode === '7D' ? 'AT7D902' : 'EMP902';
 
@@ -726,7 +730,7 @@ class EmployeeImporter
                 'department_code' => $deptName,
                 'employee_type_code' => $typeName,
                 'employment_status_code' => $statusName,
-                'role' => 'employee',
+                'role' => $topRoleName,
                 'reporting_manager_id' => '',
                 'salary_type' => 'hours',
                 'salary' => '22000',
@@ -757,7 +761,7 @@ class EmployeeImporter
                 'department_code' => $deptName,
                 'employee_type_code' => $typeName,
                 'employment_status_code' => $statusName,
-                'role' => 'employee',
+                'role' => $staffRoleName,
                 'reporting_manager_id' => $demoOneId,
                 'salary_type' => 'piece',
                 'salary' => '',
@@ -774,7 +778,7 @@ class EmployeeImporter
 
         $stringCols = [
             'employee_id', 'phone', 'alternate_phone', 'postal_code',
-            'department_code', 'employee_type_code', 'employment_status_code',
+            'department_code', 'employee_type_code', 'employment_status_code', 'role',
             'account_number', 'ifsc', 'reporting_manager_id',
         ];
         foreach ($demoRows as $rowIndex => $demo) {
@@ -808,13 +812,14 @@ class EmployeeImporter
         $guideRows = [
             ['Update rule', 'If employee_id matches an existing employee, all provided columns update that record in place (no duplicate ID created).'],
             ['Auto ID rule', 'Leave employee_id blank for new hires to auto-generate the next ID cleanly.'],
-            ['Dept / Type / Status', 'Use the full name (exported in Excel by default) in department_code, employee_type_code, and employment_status_code. Short codes also remain valid on import.'],
+            ['Dept / Type / Status / Role', 'Use full names (exported in Excel by default) in department_code, employee_type_code, employment_status_code, and role. Short codes / slugs also remain valid on import.'],
             ['Dates format', 'Use YYYY-MM-DD (e.g. 2026-11-01) for joining_date, date_of_birth, starts_on, and effective_from.'],
             ['salary_type', 'Allowed values: hours or piece (optional, defaults to hours). Salary amount applies to hours only.'],
             ['blood_group', 'Allowed values: '.implode(', ', self::BLOOD_GROUPS)],
             ['Departments', $depts->isNotEmpty() ? $depts->map(fn ($d) => $d->name)->implode(', ') : 'Use full department names configured in Organization → Departments'],
             ['Categories (Type)', $types->isNotEmpty() ? $types->map(fn ($t) => $t->name)->implode(', ') : 'Optional — defaults to first active employee type'],
             ['Statuses', $statuses->isNotEmpty() ? $statuses->map(fn ($s) => $s->name)->implode(', ') : 'Optional — defaults to Confirmed / active status'],
+            ['Roles', $roles->isNotEmpty() ? $roles->map(fn ($r) => $r->name)->implode(', ') : 'Optional — assign any active role name'],
         ];
         $guide->fromArray($guideRows, null, 'A2');
         $guide->getColumnDimension('A')->setWidth(24);
@@ -846,19 +851,24 @@ class EmployeeImporter
     }
 
     /**
-     * Build normalized name & code lookup maps, letting active records win when names or codes collide.
+     * Build normalized name, code/slug, and id lookup maps, letting active records win on collisions.
      *
      * @param  Collection<int, object>  $items
-     * @return array{by_name: array<string, object>, by_code: array<string, object>}
+     * @return array{by_name: array<string, object>, by_code: array<string, object>, by_id: array<int, object>}
      */
-    private function buildCodedLookup(Collection $items): array
+    private function buildCodedLookup(Collection $items, string $codeColumn = 'code'): array
     {
         $byName = [];
         $byCode = [];
+        $byId = [];
 
         foreach ($items->sortBy(fn ($item) => [($item->is_active ?? true) ? 1 : 0, (int) $item->id]) as $item) {
+            $id = (int) ($item->id ?? 0);
             $nameKey = $this->normalizeLookup((string) ($item->name ?? ''));
-            $codeKey = strtoupper(trim((string) ($item->code ?? '')));
+            $codeKey = strtoupper(trim((string) ($item->{$codeColumn} ?? '')));
+            if ($id > 0) {
+                $byId[$id] = $item;
+            }
             if ($nameKey !== '') {
                 $byName[$nameKey] = $item;
             }
@@ -867,13 +877,13 @@ class EmployeeImporter
             }
         }
 
-        return ['by_name' => $byName, 'by_code' => $byCode];
+        return ['by_name' => $byName, 'by_code' => $byCode, 'by_id' => $byId];
     }
 
     /**
-     * Resolve a department, category, or status by full name first, with code fallback for legacy sheets.
+     * Resolve a department, category, status, or role by full name first, with code/slug/id fallback.
      *
-     * @param  array{by_name: array<string, object>, by_code: array<string, object>}  $lookup
+     * @param  array{by_name: array<string, object>, by_code: array<string, object>, by_id: array<int, object>}  $lookup
      */
     private function resolveCodedRecord(array $lookup, string $raw): ?object
     {
@@ -887,10 +897,20 @@ class EmployeeImporter
             return $lookup['by_code'][$codeKey];
         }
 
+        $slugKey = strtoupper(trim((string) (preg_replace('/[\s_]+/', '-', $raw) ?? '')));
+        if ($slugKey !== '' && isset($lookup['by_code'][$slugKey])) {
+            return $lookup['by_code'][$slugKey];
+        }
+
         $stripped = preg_replace('/\s*[\(\[][^()\]]+[\)\]]\s*$/', '', $raw) ?? '';
         $strippedKey = $this->normalizeLookup($stripped);
         if ($strippedKey !== '' && isset($lookup['by_name'][$strippedKey])) {
             return $lookup['by_name'][$strippedKey];
+        }
+
+        $trimmed = trim($raw);
+        if ($trimmed !== '' && ctype_digit($trimmed) && isset($lookup['by_id'][(int) $trimmed])) {
+            return $lookup['by_id'][(int) $trimmed];
         }
 
         return null;

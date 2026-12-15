@@ -37,7 +37,7 @@ class EmployeeExporter
 
         $stringCols = [
             'employee_id', 'phone', 'alternate_phone', 'postal_code',
-            'department_code', 'employee_type_code', 'employment_status_code',
+            'department_code', 'employee_type_code', 'employment_status_code', 'role',
             'account_number', 'ifsc', 'reporting_manager_id',
         ];
         $relations = [
@@ -45,6 +45,8 @@ class EmployeeExporter
             'employeeType:id,code,name',
             'employmentStatus:id,code,name',
             'role:id,slug,name',
+            'user:id',
+            'user.roles:id,slug,name',
             'manager:id,employee_code',
             'currentSalary',
             'salaries',
@@ -65,6 +67,7 @@ class EmployeeExporter
                         : null;
                     $bank = $includeBankDetails ? $employee->activeBankAccount : null;
                     $bloodGroup = $this->bloodGroup($employee);
+                    $role = $employee->role ?? $employee->user?->roles?->first();
 
                     $values = [
                         'employee_id' => (string) $employee->employee_code,
@@ -84,7 +87,7 @@ class EmployeeExporter
                         'department_code' => (string) ($employee->department?->name ?: ($employee->department?->code ?? '')),
                         'employee_type_code' => (string) ($employee->employeeType?->name ?: ($employee->employeeType?->code ?? '')),
                         'employment_status_code' => (string) ($employee->employmentStatus?->name ?: ($employee->employmentStatus?->code ?? '')),
-                        'role' => (string) ($employee->role?->slug ?? ''),
+                        'role' => (string) ($role?->name ?: ($role?->slug ?? '')),
                         'reporting_manager_id' => (string) ($employee->manager?->employee_code ?? ''),
                         'salary_type' => (string) ($employee->salary_type ?? Employee::SALARY_HOURS),
                         'salary' => $salary && (float) $salary->gross_monthly > 0 ? round((float) $salary->gross_monthly, 2) : '',

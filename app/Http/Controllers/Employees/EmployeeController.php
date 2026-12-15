@@ -732,8 +732,9 @@ class EmployeeController extends Controller
     {
         abort_unless(request()->user()->hasPermission('employees.create'), 403);
 
+        $user = request()->user();
         $companies = $this->visibleCompanies();
-        $activeCompanyId = (int) (app(Workspace::class)->company(request()->user())?->id ?: ($companies->first()->id ?? 0));
+        $activeCompanyId = (int) (app(Workspace::class)->company($user)?->id ?: ($companies->first()->id ?? 0));
 
         return view('employees.import', [
             'companies' => $companies,
@@ -747,6 +748,11 @@ class EmployeeController extends Controller
             'statuses' => $activeCompanyId > 0
                 ? EmploymentStatus::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('name')->get(['code', 'name', 'is_exit'])
                 : collect(),
+            'roles' => Role::query()
+                ->where('is_active', true)
+                ->when(! $user->isSuperAdmin(), fn ($query) => $query->where('slug', '!=', 'super-admin'))
+                ->orderBy('name')
+                ->get(['id', 'name', 'slug']),
         ]);
     }
 
@@ -803,7 +809,10 @@ class EmployeeController extends Controller
             $this->guardCompany($companyId);
         }
 
-        return response()->download($this->importer->template($companyId > 0 ? $companyId : null), 'employee-import-sample.xlsx');
+        return response()->download(
+            $this->importer->template($companyId > 0 ? $companyId : null, (bool) $request->user()?->isSuperAdmin()),
+            'employee-import-sample.xlsx'
+        );
     }
 
     public function photo(Employee $employee)
