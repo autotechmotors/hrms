@@ -27,16 +27,24 @@ These are on the employee form and are saved with the employee.
 - **Parent & Assigned Tree Popup**: The Employees list includes a compact **Parent** column (parent full name + Employee ID without avatar, `-` when unset) and an **Assigned** count column showing total direct + indirect subordinates (`EmployeeController::assignedTeam`, `GET employees/{employee}/assigned`). Clicking a count loads an interactive nested parent-child tree modal via jQuery AJAX with role/department summary chips and live filtering.
 - **IN / OUT Door Toggles (`_door-switch.blade.php`)**: On the Employees list, the **IN** and **OUT** columns use positive polarity switches where **On (checked / green)** means the door is Open and working (`in_suspended = false`, `out_door_closed = false`) and **Off (unchecked / red)** means Suspended or Closed (`in_suspended = true`, `out_door_closed = true`). See `docs/employees/AUTO-BLOCK.md`.
 
+## Import & Export (Round-Trip Upsert)
+
+- **Unified Schema (`EmployeeImporter::HEADERS` & `EmployeeExporter`)**: Both Export and Sample Download use the same 29-column structure (`employee_id`, `first_name`, `middle_name`, `last_name`, `email`, `phone`, `alternate_phone`, `gender`, `date_of_birth`, `joining_date`, `address`, `city`, `state`, `postal_code`, `department_code`, `employee_type_code`, `employment_status_code`, `role`, `reporting_manager_id`, `salary_type` [`hours`/`piece`], `salary`, `starts_on`, `bank_holder_name`, `bank`, `account_number`, `ifsc`, `branch`, `effective_from`, `blood_group`), with header aliases (`employe_id`, `employee_code`, `bankholder_name`, `acccount_number`, `efective_from`, `salarytype-value`, etc.) supported automatically.
+- **Demo Sample Workbook (`/employees/import/template`)**: Generates a styled `.xlsx` containing 2 realistic demo rows (Hours-based with salary/bank/blood group + Piece-based) and a **Guide & Codes** sheet showing live active company codes.
+- **Same `employee_id` Updates Existing Record**: Re-importing a matching `employee_id` updates that employee in place (profile, address, placement, `blood_group` custom field, `EmployeeSalary`, and `EmployeeBankAccount`) without creating a duplicate employee or duplicating bank/salary history when unchanged. Blank optional cells preserve existing values on update.
+- **jQuery / AJAX Import UI (`/employees/import`)**: Supports drag-and-drop upload, AJAX `dry_run=1` row preview (`New` vs `Update` vs row errors), and atomic transaction commit without full-page reload. Filtered `/employees` exports preserve the current search/filter state.
+
 ## Code
 
 - `resources/views/employees/form.blade.php`
+- `resources/views/employees/import.blade.php`
 - `resources/views/employees/show.blade.php`
 - `app/Models/Employee.php`
 - `app/Http/Requests/EmployeeRequest.php`
 - `app/Services/Employees/EmployeeService.php`
+- `app/Services/Employees/EmployeeImporter.php`
+- `app/Services/Employees/EmployeeExporter.php`
 - `app/Services/Employees/EmployeeRemover.php`
-
-Import and export column lists stay stable. Add a column only if a current import file would otherwise drop a value the form can now save. Do not rename existing columns.
 
 ## Attendance on the profile
 

@@ -16242,3 +16242,217 @@ html[data-theme="dark"] .el-assign-btn {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
+
+/* Employee Import & Export UI */
+.ei-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.ei-main, .ei-side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.ei-card {
+  border: 1px solid var(--glass-bd, var(--bd));
+  box-shadow: var(--sh);
+}
+.ei-card>header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--bd);
+}
+.ei-card>header p {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 12px;
+}
+.ei-drop {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+  border: 1.5px dashed #cfcfe0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .6);
+  cursor: pointer;
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+.ei-drop:hover, .ei-drop.over {
+  border-color: var(--ac);
+  background: var(--as);
+}
+.ei-drop.has-file {
+  border-style: solid;
+  border-color: var(--ok);
+  background: rgba(18, 128, 92, .06);
+}
+.ei-drop-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--bd);
+  display: grid;
+  place-items: center;
+  color: var(--ac);
+  flex: none;
+}
+.ei-drop.has-file .ei-drop-icon {
+  color: var(--ok);
+}
+.ei-drop-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+.ei-drop-copy b {
+  font-size: 13.5px;
+  word-break: break-word;
+}
+.ei-drop-copy small {
+  color: var(--mu);
+  font-size: 12px;
+}
+.ei-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+.ei-feedback {
+  padding: 0 20px 20px;
+}
+.ei-banner {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(18, 128, 92, .25);
+  background: var(--oks);
+  color: var(--ok);
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ei-error-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #f1b7bf;
+  background: #fdf0f2;
+  color: #9b1323;
+  font-size: 13px;
+}
+.ei-error-box ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  max-height: 180px;
+  overflow: auto;
+}
+.ei-preview-scroll {
+  max-height: 420px;
+}
+.ei-preview-table tr.is-err td {
+  background: rgba(225, 6, 19, .04);
+}
+.ei-emp-link {
+  color: var(--ac);
+  font-weight: 600;
+}
+.ei-emp-link:hover {
+  text-decoration: underline;
+}
+.ei-guide {
+  display: grid;
+  gap: 16px;
+}
+.ei-callout {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(225, 6, 19, .18);
+  background: rgba(225, 6, 19, .05);
+}
+.ei-callout b {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.ei-callout p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mu);
+  line-height: 1.45;
+}
+.ei-col-group {
+  display: grid;
+  gap: 7px;
+}
+.ei-col-group small {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--mu);
+}
+.ei-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ei-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #fff;
+  border: 1px solid var(--bd);
+}
+.ei-chip.is-req {
+  border-color: rgba(225, 6, 19, .35);
+  background: var(--as);
+  color: var(--ac);
+}
+.ei-chip em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--mu);
+  font-size: 10.5px;
+}
+.ei-quick-list {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--mu);
+}
+.ei-quick-list b {
+  color: var(--tx);
+}
+html[data-theme="dark"] .ei-drop {
+  background: rgba(255, 255, 255, .04);
+  border-color: rgba(255, 255, 255, .18);
+}
+html[data-theme="dark"] .ei-drop-icon,
+html[data-theme="dark"] .ei-chip {
+  background: #1c161a;
+  border-color: rgba(255, 255, 255, .14);
+}
+html[data-theme="dark"] .ei-error-box {
+  background: rgba(225, 6, 19, .16);
+  border-color: rgba(225, 6, 19, .35);
+  color: #fecdd3;
+}
+@media(max-width: 980px) {
+  .ei-grid {
+    grid-template-columns: 1fr;
+  }
+}

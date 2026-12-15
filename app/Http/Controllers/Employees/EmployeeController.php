@@ -718,38 +718,92 @@ class EmployeeController extends Controller
     {
         abort_unless($request->user()->hasPermission('employees.view'), 403);
 
-        return $this->exporter->download(Employee::query()->visibleTo($request->user()));
+        $user = $request->user();
+        $includeBank = $user->isSuperAdmin()
+            || $user->hasRole('hr-admin')
+            || $user->hasPermission('employees.edit')
+            || $user->hasPermission('employees.create')
+            || $user->hasPermission('bank_accounts.manage');
+
+        return $this->exporter->download($this->employeeListQuery($request), $includeBank);
     }
 
     public function importForm(): View
     {
         abort_unless(request()->user()->hasPermission('employees.create'), 403);
 
-        return view('employees.import', ['companies' => $this->visibleCompanies()]);
+        $companies = $this->visibleCompanies();
+        $activeCompanyId = (int) (app(Workspace::class)->company(request()->user())?->id ?: ($companies->first()->id ?? 0));
+
+        return view('employees.import', [
+            'companies' => $companies,
+            'activeCompanyId' => $activeCompanyId,
+            'departments' => $activeCompanyId > 0
+                ? Department::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('code')->get(['code', 'name'])
+                : collect(),
+            'types' => $activeCompanyId > 0
+                ? EmployeeType::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('code')->get(['code', 'name'])
+                : collect(),
+            'statuses' => $activeCompanyId > 0
+                ? EmploymentStatus::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('code')->get(['code', 'name', 'is_exit'])
+                : collect(),
+        ]);
     }
 
-    public function import(Request $request): RedirectResponse
+    public function import(Request $request): JsonResponse|RedirectResponse
     {
         abort_unless($request->user()->hasPermission('employees.create'), 403);
         $data = $request->validate([
             'company_id' => ['required', 'integer', 'exists:companies,id'],
             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:5120'],
+            'dry_run' => ['sometimes', 'boolean'],
         ]);
         $this->guardCompany((int) $data['company_id']);
-        $result = $this->importer->import($request->file('file'), (int) $data['company_id'], $request->user());
+
+        $dryRun = $request->boolean('dry_run');
+        $result = $this->importer->import($request->file('file'), (int) $data['company_id'], $request->user(), $dryRun);
 
         if ($result['errors'] !== []) {
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json([
+                    'message' => 'Some rows need attention before importing.',
+                    'errors' => $result['errors'],
+                    'preview' => $result['preview'],
+                ], 422);
+            }
+
             return back()->with('error', implode(' ', $result['errors']));
         }
 
-        return redirect()->route('employees.index')->with('success', $result['created'].' employees imported.');
+        $total = $result['created'] + $result['updated'];
+        $summary = $dryRun
+            ? $total.' row'.($total === 1 ? '' : 's').' verified ('.$result['created'].' new, '.$result['updated'].' update).'
+            : $total.' employee'.($total === 1 ? '' : 's').' imported ('.$result['created'].' created, '.$result['updated'].' updated).';
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'message' => $summary,
+                'dry_run' => $dryRun,
+                'created' => $result['created'],
+                'updated' => $result['updated'],
+                'preview' => $result['preview'],
+                'saved' => $result['saved'],
+                'redirect_url' => route('employees.index'),
+            ]);
+        }
+
+        return redirect()->route('employees.index')->with('success', $summary);
     }
 
-    public function template()
+    public function template(Request $request)
     {
-        abort_unless(request()->user()->hasPermission('employees.create'), 403);
+        abort_unless($request->user()->hasPermission('employees.create'), 403);
+        $companyId = (int) ($request->input('company_id') ?: app(Workspace::class)->company($request->user())?->id ?: 0);
+        if ($companyId > 0) {
+            $this->guardCompany($companyId);
+        }
 
-        return response()->download($this->importer->template(), 'employee-import-template.xlsx');
+        return response()->download($this->importer->template($companyId > 0 ? $companyId : null), 'employee-import-sample.xlsx');
     }
 
     public function photo(Employee $employee)

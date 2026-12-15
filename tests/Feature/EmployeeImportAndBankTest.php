@@ -168,6 +168,119 @@ class EmployeeImportAndBankTest extends TestCase
             ->assertJsonPath('message', 'This employee is no longer in the list. Refresh and try again.');
     }
 
+    public function test_sample_template_has_demo_rows_and_all_fields_and_import_upserts_by_employee_id(): void
+    {
+        $org = $this->makeCompany('UPS');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        // 1. Sample template contains expected headers, 2 demo employees, and Guide & Codes tab.
+        $tplResp = $this->actingAsScoped($hr)->get(route('employees.import.template', ['company_id' => $org['company']->id]));
+        $tplResp->assertOk();
+        $tplPath = $tplResp->baseResponse->getFile()->getPathname();
+        $tplBook = \PhpOffice\PhpSpreadsheet\IOFactory::load($tplPath);
+        $this->assertSame('Employees', $tplBook->getSheet(0)->getTitle());
+        $this->assertSame('Guide & Codes', $tplBook->getSheet(1)->getTitle());
+        $this->assertSame('employee_id', $tplBook->getSheet(0)->getCell('A1')->getValue());
+        $this->assertSame('blood_group', $tplBook->getSheet(0)->getCell('AC1')->getValue());
+        $this->assertSame('Rahul', $tplBook->getSheet(0)->getCell('B2')->getValue());
+        $this->assertSame('Suresh', $tplBook->getSheet(0)->getCell('B3')->getValue());
+
+        // 2. Import using user header variants (employe_id, optional parenthetical labels, acccount_number, efective_from).
+        $headers = [
+            'employe_id', 'first_name', 'middle_name(optional)', 'last_name(optional)',
+            'email(op)', 'phone(op)', 'joining_date(op)', 'address(optional)',
+            'city(optional)', 'state(optional)', 'postal code(optional)',
+            'salarytype-value(hours,piece)', 'bankholder name(optional)', 'bank(optional)',
+            'acccount number(optional)', 'ifsc(optional)', 'branch(optional)',
+            'efective_from(optional)', 'blood_group(optional)', 'salary(optional)', 'starts on(optional)',
+        ];
+        $rowCreate = [
+            'AT7D501', 'Karan', 'Kumar', '',
+            'karan@example.test', '9876543210', '2026-11-01', 'Main Street',
+            'Rajkot', 'Gujarat', '360001',
+            'hours', 'Karan Kumar', 'State Bank',
+            '001122334455', 'SBIN0001234', 'Rajkot Branch',
+            '2026-11-01', 'o+', '22000', '2026-11-01',
+        ];
+
+        // AJAX dry-run preview does not persist records.
+        $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'dry_run' => 1,
+            'file' => $this->spreadsheet([$headers, $rowCreate]),
+        ])->assertOk()
+            ->assertJsonPath('dry_run', true)
+            ->assertJsonPath('created', 1)
+            ->assertJsonPath('updated', 0)
+            ->assertJsonPath('preview.0.action', 'create');
+        $this->assertSame(0, Employee::query()->count());
+
+        // AJAX real import creates employee + bank + salary + blood_group.
+        $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'file' => $this->spreadsheet([$headers, $rowCreate]),
+        ])->assertOk()
+            ->assertJsonPath('created', 1)
+            ->assertJsonPath('updated', 0);
+
+        $emp = Employee::query()->where('employee_code', 'AT7D501')->firstOrFail();
+        $this->assertSame('Rajkot', $emp->city);
+        $this->assertSame('hours', $emp->salary_type);
+        $this->assertSame(22000.0, (float) $emp->salaries()->firstOrFail()->gross_monthly);
+        $this->assertSame('001122334455', (string) $emp->activeBankAccount?->account_number);
+        $this->assertSame('O+', $emp->customValues()->first()?->value);
+
+        // 3. Re-importing same employee_id updates existing record in place without creating duplicate.
+        $rowUpdate = [
+            'AT7D501', 'Karan', 'Kumar', 'Patel',
+            '', '9999988888', '', 'New Ring Road',
+            'Ahmedabad', 'Gujarat', '380015',
+            'hours', 'Karan Patel', 'HDFC Bank',
+            '555566667777', 'HDFC0000123', 'SG Highway',
+            '2026-12-01', 'AB+', '25000', '2026-12-01',
+        ];
+        $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'file' => $this->spreadsheet([$headers, $rowUpdate]),
+        ])->assertOk()
+            ->assertJsonPath('created', 0)
+            ->assertJsonPath('updated', 1);
+
+        $this->assertSame(1, Employee::query()->count());
+        $emp->refresh();
+        $this->assertSame('Patel', $emp->last_name);
+        $this->assertSame('karan@example.test', $emp->email); // Blank preserved existing email
+        $this->assertSame('9999988888', $emp->phone);
+        $this->assertSame('Ahmedabad', $emp->city);
+        $this->assertSame('AB+', $emp->customValues()->first()?->value);
+        $this->assertSame('555566667777', (string) $emp->activeBankAccount?->account_number);
+        $this->assertSame(25000.0, (float) $emp->salaries()->latest('id')->firstOrFail()->gross_monthly);
+
+        // 4. Export includes all filled values matching round-trip schema.
+        $exportResp = $this->actingAsScoped($hr)->get(route('employees.export'));
+        $exportResp->assertOk();
+        ob_start();
+        $exportResp->sendContent();
+        $binary = ob_get_clean();
+        $tmp = tempnam(sys_get_temp_dir(), 'emp_exp_');
+        file_put_contents($tmp, $binary);
+        try {
+            $expBook = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp);
+            $expSheet = $expBook->getActiveSheet();
+            $this->assertSame('AT7D501', $expSheet->getCell('A2')->getValue());
+            $this->assertSame('Karan', $expSheet->getCell('B2')->getValue());
+            $this->assertSame('Ahmedabad', $expSheet->getCell('L2')->getValue());
+            $this->assertSame('hours', $expSheet->getCell('T2')->getValue());
+            $this->assertSame(25000.0, (float) $expSheet->getCell('U2')->getValue());
+            $this->assertSame('2026-12-01', $expSheet->getCell('V2')->getValue());
+            $this->assertSame('555566667777', (string) $expSheet->getCell('Y2')->getValue());
+            $this->assertSame('HDFC0000123', (string) $expSheet->getCell('Z2')->getValue());
+            $this->assertSame('AB+', (string) $expSheet->getCell('AC2')->getValue());
+        } finally {
+            @unlink($tmp);
+        }
+    }
+
     /**
      * @param  list<list<string>>  $rows
      */

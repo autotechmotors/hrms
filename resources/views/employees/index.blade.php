@@ -11,7 +11,7 @@
                 <a class="btn" href="{{ route('employees.import') }}"><x-i name="dl" :size="14" />{{ __('Import') }}</a>
             @endpermission
             @permission('employees.view')
-                <a class="btn" href="{{ route('employees.export') }}"><x-i name="dl" :size="14" />{{ __('Export') }}</a>
+                <a class="btn" id="elExportBtn" href="{{ route('employees.export') }}"><x-i name="dl" :size="14" />{{ __('Export') }}</a>
             @endpermission
             @permission('employees.create')
                 <a class="btn pr" href="{{ route('employees.create') }}"><x-i name="plus" :size="14" />{{ __('Add employee') }}</a>
@@ -150,6 +150,7 @@
     const meta = $('#elMeta');
     const peopleInScope = @json(__(':count people in your scope', ['count' => ':count']));
     const url = root.data('url');
+    const exportBaseUrl = @json(route('employees.export'));
     const csrf = $('meta[name="csrf-token"]').attr('content') || '{{ csrf_token() }}';
     let timer = null;
     let req = null;
@@ -186,6 +187,12 @@
         if (!append) results.addClass('is-loading');
         const query = params(extra);
         const nextUrl = url + (query ? '?' + query : '');
+        const exportBtn = document.getElementById('elExportBtn');
+        if (exportBtn) {
+            const filterOnly = form.serializeArray().filter((item) => String(item.value || '').trim() !== '');
+            const filterQuery = $.param(filterOnly);
+            exportBtn.href = exportBaseUrl + (filterQuery ? '?' + filterQuery : '');
+        }
 
         const current = req = $.ajax({
             url: nextUrl,
