@@ -17,8 +17,9 @@ class SalarySheetBuilder
      * Freeze one sheet for the chosen people and dates.
      *
      * @param  list<int>  $employeeIds
+     * @param  array<int, array{amount: float}>  $piecePay
      */
-    public function make(int $companyId, ?int $departmentId, array $employeeIds, string $start, string $end, ?int $userId, ?string $title = null): SalarySheet
+    public function make(int $companyId, ?int $departmentId, array $employeeIds, string $start, string $end, ?int $userId, ?string $title = null, array $piecePay = []): SalarySheet
     {
         $from = Carbon::parse($start)->startOfDay();
         $to = Carbon::parse($end)->startOfDay();
@@ -26,12 +27,12 @@ class SalarySheetBuilder
         $employees = Employee::query()
             ->where('company_id', $companyId)
             ->whereIn('id', $employeeIds)
-            ->where('salary_type', Employee::SALARY_HOURS)
-            ->with(['department', 'employeeType'])
+            ->whereIn('salary_type', [Employee::SALARY_HOURS, Employee::SALARY_PIECE])
+            ->with(['department.workHour', 'employeeType', 'workHour', 'shiftSpans'])
             ->orderBy('employee_code')
             ->get();
 
-        return DB::transaction(function () use ($companyId, $departmentId, $employees, $from, $to, $userId, $title) {
+        return DB::transaction(function () use ($companyId, $departmentId, $employees, $from, $to, $userId, $title, $piecePay) {
             $sheet = SalarySheet::query()->create([
                 'company_id' => $companyId,
                 'department_id' => $departmentId,
@@ -43,7 +44,7 @@ class SalarySheetBuilder
             ]);
 
             foreach ($employees as $employee) {
-                SalarySheetLine::query()->create($this->line($sheet->id, $employee, $from, $to));
+                SalarySheetLine::query()->create($this->line($sheet->id, $employee, $from, $to, $piecePay[(int) $employee->id] ?? null));
             }
 
             return $sheet->load('lines');
@@ -55,11 +56,19 @@ class SalarySheetBuilder
         $line->loadMissing('sheet', 'employee');
         $sheet = $line->sheet;
         abort_unless($sheet && $line->employee, 404);
+        $existing = is_array($line->breakdown) ? $line->breakdown : [];
+        $pieceInput = $line->employee->isPieceSalary()
+            ? [
+                'amount' => (float) ($existing['piece_amount'] ?? $line->earned),
+            ]
+            : null;
         $payload = $this->line(
             (int) $sheet->id,
             $line->employee,
             Carbon::parse($sheet->starts_on)->startOfDay(),
             Carbon::parse($sheet->ends_on)->startOfDay(),
+            $pieceInput,
+            $existing,
         );
         unset($payload['salary_sheet_id'], $payload['employee_id']);
         $line->update($payload);
@@ -69,7 +78,7 @@ class SalarySheetBuilder
 
     public function refreshSheet(SalarySheet $sheet): SalarySheet
     {
-        $sheet->loadMissing('lines.employee');
+        $sheet->loadMissing(['lines.employee.workHour', 'lines.employee.department.workHour', 'lines.employee.shiftSpans']);
         foreach ($sheet->lines as $line) {
             if ($line->employee) {
                 $this->refreshLine($line);
@@ -80,11 +89,66 @@ class SalarySheetBuilder
     }
 
     /**
+     * @param  array{amount: float}|null  $pieceInput
+     * @param  array<string, mixed>|null  $existingBreakdown
      * @return array<string, mixed>
      */
-    private function line(int $sheetId, Employee $employee, Carbon $from, Carbon $to): array
+    private function line(int $sheetId, Employee $employee, Carbon $from, Carbon $to, ?array $pieceInput = null, ?array $existingBreakdown = null): array
     {
-        $pay = $this->pay->range($employee, $from, $to);
+        $isPiece = $employee->isPieceSalary();
+        $pay = $this->pay->range($employee, $from, $to, $isPiece);
+        $advances = $this->advances($employee, $from, $to);
+        $advanceTotal = round(array_sum(array_column($advances, 'amount')), 2);
+
+        if ($isPiece) {
+            $earned = round((float) ($pieceInput['amount'] ?? 0), 2);
+            $computedNet = max(0, round($earned - $advanceTotal, 2));
+            $presentDays = collect($pay['days'])->filter(fn ($cell) => ($cell['status'] ?? '') === 'P')->count();
+            $breakdown = [
+                'salary_type' => Employee::SALARY_PIECE,
+                'piece_amount' => $earned,
+                'present_days' => $presentDays,
+                'deductions' => [],
+                'advances' => $advances,
+                'cuts' => [],
+                'cutoff' => 0.0,
+                'overtime' => [],
+                'overtime_pay' => 0.0,
+                'computed_net' => $computedNet,
+            ];
+            $net = $computedNet;
+            $adjust = $existingBreakdown['net_adjustment'] ?? null;
+            if (is_array($adjust) && ($adjust['reason'] ?? '') !== '' && isset($adjust['to'])) {
+                $net = max(0, round((float) $adjust['to'], 2));
+                $adjust['from'] = $computedNet;
+                $adjust['delta'] = round($net - $computedNet, 2);
+                $breakdown['net_adjustment'] = $adjust;
+            }
+
+            return [
+                'salary_sheet_id' => $sheetId,
+                'employee_id' => $employee->id,
+                'monthly_salary' => 0,
+                'hours_per_day' => $pay['hours_per_day'],
+                'hourly_rate' => 0,
+                'attended_minutes' => $pay['attended_minutes'],
+                'paid_minutes' => 0,
+                'ot_minutes' => (int) $pay['overtime_minutes'],
+                'late_minutes' => $pay['late_minutes'],
+                'early_minutes' => $pay['early_minutes'],
+                'break_minutes' => $pay['break_minutes'],
+                'absence_days' => $pay['absence_days'],
+                'paid_leave_days' => $pay['paid_leave_days'],
+                'unpaid_leave_days' => $pay['unpaid_leave_days'],
+                'earned' => $earned,
+                'advance' => $advanceTotal,
+                'deductions' => 0.0,
+                'net' => $net,
+                'days' => $pay['days'],
+                'breakdown' => $breakdown,
+            ];
+        }
+
         $hoursPerDay = $pay['hours_per_day'];
         $monthly = $pay['monthly'];
         $earned = $pay['earned'];
@@ -100,8 +164,6 @@ class SalarySheetBuilder
         $rate = $pay['day_pay'];
         $deductionLines = [];
         $deductions = 0.0;
-        $advances = $this->advances($employee, $from, $to);
-        $advanceTotal = round(array_sum(array_column($advances, 'amount')), 2);
         $overtimePay = round((float) $pay['overtime_pay'], 2);
         $net = max(0, round($earned - $deductions - $advanceTotal + $overtimePay, 2));
 
@@ -126,6 +188,7 @@ class SalarySheetBuilder
             'net' => $net,
             'days' => $days,
             'breakdown' => [
+                'salary_type' => Employee::SALARY_HOURS,
                 'deductions' => $deductionLines,
                 'advances' => $advances,
                 'cuts' => $pay['cuts'],

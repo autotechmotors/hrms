@@ -463,10 +463,40 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function bindSelect2LabelGuard() {
+        if (window.__hrmsSelect2LabelGuard) {
+            return;
+        }
+        window.__hrmsSelect2LabelGuard = true;
+        document.addEventListener('click', (event) => {
+            const label = event.target?.closest?.('label');
+            if (!label) {
+                return;
+            }
+            const ctrl = label.control || (label.htmlFor ? document.getElementById(label.htmlFor) : null);
+            if (!ctrl || ctrl.tagName !== 'SELECT' || !ctrl.classList.contains('select2-hidden-accessible')) {
+                return;
+            }
+            // Prevent wrapping or for="id" <label> from triggering OS native <select> popup alongside Select2.
+            if (event.target.closest('.select2-container')) {
+                event.preventDefault();
+                return;
+            }
+            if (event.target.closest('input, textarea, button, a')) {
+                return;
+            }
+            event.preventDefault();
+            if (!ctrl.disabled && window.jQuery) {
+                jQuery(ctrl).select2('open');
+            }
+        });
+    }
+
     function initSelect2(scope) {
         if (!window.jQuery || !jQuery.fn.select2) {
             return;
         }
+        bindSelect2LabelGuard();
         jQuery(scope || document).find('select').not('[data-native]').each(function bindSelect() {
             const el = this;
             if (el.closest('[hidden]')) {
@@ -483,11 +513,19 @@ document.addEventListener('DOMContentLoaded', () => {
             select.select2({
                 width: '100%',
                 dropdownParent: jQuery(document.body),
-                minimumResultsForSearch: (alwaysSearch || optionCount > 6) ? 0 : Infinity,
+                minimumResultsForSearch: (alwaysSearch || optionCount > 5) ? 0 : Infinity,
                 placeholder: blank.length ? blank.text() : undefined,
                 scrollAfterSelect: false,
             });
-            select.off('select2:open.hrms select2:close.hrms change.hrms-filter');
+            el.setAttribute('tabindex', '-1');
+            select.off('mousedown.hrms-guard click.hrms-guard select2:open.hrms select2:close.hrms change.hrms-filter');
+            select.on('mousedown.hrms-guard click.hrms-guard', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!el.disabled) {
+                    select.select2('open');
+                }
+            });
             select.on('select2:open.hrms', () => {
                 document.body.classList.add('select2-open');
                 window.requestAnimationFrame(() => {

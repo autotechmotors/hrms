@@ -16,6 +16,21 @@
         if (res.decision && document.getElementById('sgDecision')) {
             $('#sgDecision').replaceWith(res.decision);
         }
+        if (res.payout_url) {
+            var ops = document.getElementById('sgShowOps');
+            if (ops && !ops.querySelector('.sg-payout-btn')) {
+                var link = document.createElement('a');
+                link.className = 'btn ok sg-payout-btn';
+                link.href = res.payout_url;
+                link.textContent = 'Payout Excel';
+                var pdfBtn = ops.querySelector('a[href$="/pdf"]');
+                if (pdfBtn && pdfBtn.nextSibling) {
+                    ops.insertBefore(link, pdfBtn.nextSibling);
+                } else {
+                    ops.appendChild(link);
+                }
+            }
+        }
         if (window.sgReloadHistory) window.sgReloadHistory();
     }
 

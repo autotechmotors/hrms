@@ -227,6 +227,7 @@
         <tr>
             <th class="left">Code</th>
             <th class="left">Name</th>
+            <th>Type</th>
             <th>Attended</th>
             <th>Leave</th>
             <th>Absence</th>
@@ -238,13 +239,17 @@
         </thead>
         <tbody>
         @foreach($sheet->lines as $line)
+            @php
+                $isPiece = ($line->breakdown['salary_type'] ?? null) === 'piece' || (bool) $line->employee?->isPieceSalary();
+            @endphp
             <tr>
                 <td class="left">{{ $line->employee?->employee_code }}</td>
                 <td class="left">{{ $line->employee?->full_name }}</td>
+                <td>{{ $isPiece ? 'Piece' : 'Hours' }}</td>
                 <td>{{ $hours((int) $line->attended_minutes) }} h</td>
                 <td>{{ number_format((float) $line->paid_leave_days + (float) $line->unpaid_leave_days, 1) }}</td>
                 <td>{{ number_format((float) $line->absence_days, 1) }}</td>
-                <td>{{ $money($line->breakdown['cutoff'] ?? 0) }}</td>
+                <td>{{ $isPiece ? '—' : $money($line->breakdown['cutoff'] ?? 0) }}</td>
                 <td>{{ $money($line->earned) }}</td>
                 <td>{{ $money($line->advance) }}</td>
                 <td>{{ $money($line->net) }}</td>
@@ -259,6 +264,7 @@
         $cuts = $line->breakdown['cuts'] ?? [];
         $overtime = $line->breakdown['overtime'] ?? [];
         $person = $line->employee;
+        $isPiece = ($line->breakdown['salary_type'] ?? null) === 'piece' || (bool) $person?->isPieceSalary();
     @endphp
     <div class="person sheet">
         <table class="brand">
@@ -268,7 +274,7 @@
                     <h1>{{ $person?->full_name }}</h1>
                     <p>
                         {{ $person?->employee_code }}
-                        · {{ $person?->department?->name ?: '—' }}
+                        · {{ $isPiece ? 'Piece based' : 'Hours based' }}
                         · {{ $person?->department?->name ?: '—' }}
                         · Joined {{ $person?->joining_date?->format('d M Y') ?: '—' }}
                         · {{ $sheet->company?->name }}
@@ -285,18 +291,31 @@
 
         <table class="kpis">
             <tr>
-                <td><small>Monthly</small><b>{{ $money($line->monthly_salary) }}</b></td>
-                <td><small>Hours / day</small><b>{{ number_format((float) $line->hours_per_day, 2) }}</b></td>
-                <td><small>Day pay</small><b>{{ $money($line->hourly_rate) }}</b></td>
-                <td><small>Attended</small><b>{{ $hours((int) $line->attended_minutes) }} h</b></td>
-                <td><small>Late</small><b>{{ $hours((int) $line->late_minutes) }} h</b></td>
-                <td><small>Early</small><b>{{ $hours((int) $line->early_minutes) }} h</b></td>
-                <td><small>Salary cutoff</small><b>{{ $money($line->breakdown['cutoff'] ?? 0) }}</b></td>
-                <td><small>Overtime</small><b>{{ $hours((int) $line->ot_minutes) }} h</b></td>
-                <td><small>OT pay</small><b>{{ $money($line->breakdown['overtime_pay'] ?? 0) }}</b></td>
-                <td><small>Earned</small><b>{{ $money($line->earned) }}</b></td>
-                <td><small>Advance</small><b>{{ $money($line->advance) }}</b></td>
-                <td><small>Absence</small><b>{{ number_format((float) $line->absence_days, 1) }}</b></td>
+                @if($isPiece)
+                    <td><small>Pay type</small><b>Piece based</b></td>
+                    <td><small>Attended</small><b>{{ $hours((int) $line->attended_minutes) }} h</b></td>
+                    <td><small>Late</small><b>{{ $hours((int) $line->late_minutes) }} h</b></td>
+                    <td><small>Early</small><b>{{ $hours((int) $line->early_minutes) }} h</b></td>
+                    <td><small>Paid leave</small><b>{{ number_format((float) $line->paid_leave_days, 1) }}</b></td>
+                    <td><small>Unpaid leave</small><b>{{ number_format((float) $line->unpaid_leave_days, 1) }}</b></td>
+                    <td><small>Absence</small><b>{{ number_format((float) $line->absence_days, 1) }}</b></td>
+                    <td><small>Piece salary</small><b>{{ $money($line->earned) }}</b></td>
+                    <td><small>Advance</small><b>{{ $money($line->advance) }}</b></td>
+                    <td><small>Counted net</small><b>{{ $money($line->breakdown['computed_net'] ?? $line->net) }}</b></td>
+                @else
+                    <td><small>Monthly</small><b>{{ $money($line->monthly_salary) }}</b></td>
+                    <td><small>Hours / day</small><b>{{ number_format((float) $line->hours_per_day, 2) }}</b></td>
+                    <td><small>Day pay</small><b>{{ $money($line->hourly_rate) }}</b></td>
+                    <td><small>Attended</small><b>{{ $hours((int) $line->attended_minutes) }} h</b></td>
+                    <td><small>Late</small><b>{{ $hours((int) $line->late_minutes) }} h</b></td>
+                    <td><small>Early</small><b>{{ $hours((int) $line->early_minutes) }} h</b></td>
+                    <td><small>Salary cutoff</small><b>{{ $money($line->breakdown['cutoff'] ?? 0) }}</b></td>
+                    <td><small>Overtime</small><b>{{ $hours((int) $line->ot_minutes) }} h</b></td>
+                    <td><small>OT pay</small><b>{{ $money($line->breakdown['overtime_pay'] ?? 0) }}</b></td>
+                    <td><small>Earned</small><b>{{ $money($line->earned) }}</b></td>
+                    <td><small>Advance</small><b>{{ $money($line->advance) }}</b></td>
+                    <td><small>Absence</small><b>{{ number_format((float) $line->absence_days, 1) }}</b></td>
+                @endif
             </tr>
         </table>
 
@@ -334,24 +353,40 @@
                     <table class="panel">
                         <thead><tr><th colspan="2">Pay summary</th></tr></thead>
                         <tbody>
-                        @foreach([
-                            ['Attended', $hours((int) $line->attended_minutes).' h'],
-                            ['Paid hours', $hours((int) $line->paid_minutes).' h'],
-                            ['Overtime', $hours((int) $line->ot_minutes).' h'],
-                            ['Late', $hours((int) $line->late_minutes).' h'],
-                            ['Early leave', $hours((int) $line->early_minutes).' h'],
-                            ['Break', $hours((int) $line->break_minutes).' h'],
-                            ['Paid leave', number_format((float) $line->paid_leave_days, 1)],
-                            ['Unpaid leave', number_format((float) $line->unpaid_leave_days, 1)],
-                            ['Absence', number_format((float) $line->absence_days, 1)],
-                            ['Salary cutoff', $money($line->breakdown['cutoff'] ?? 0)],
-                            ['Overtime pay', $money($line->breakdown['overtime_pay'] ?? 0)],
-                            ['Earned', $money($line->earned)],
-                            ['Advance', $money($line->advance)],
-                            ['Deductions', $money($line->deductions)],
-                            ['Counted net', $money($line->breakdown['computed_net'] ?? $line->net)],
-                            ['Net pay', $money($line->net)],
-                        ] as $row)
+                        @foreach(($isPiece
+                            ? [
+                                ['Pay type', 'Piece based'],
+                                ['Attended', $hours((int) $line->attended_minutes).' h'],
+                                ['Late', $hours((int) $line->late_minutes).' h'],
+                                ['Early leave', $hours((int) $line->early_minutes).' h'],
+                                ['Break', $hours((int) $line->break_minutes).' h'],
+                                ['Paid leave', number_format((float) $line->paid_leave_days, 1)],
+                                ['Unpaid leave', number_format((float) $line->unpaid_leave_days, 1)],
+                                ['Absence', number_format((float) $line->absence_days, 1)],
+                                ['Piece salary', $money($line->earned)],
+                                ['Advance', $money($line->advance)],
+                                ['Deductions', $money($line->deductions)],
+                                ['Counted net', $money($line->breakdown['computed_net'] ?? $line->net)],
+                                ['Net pay', $money($line->net)],
+                            ]
+                            : [
+                                ['Attended', $hours((int) $line->attended_minutes).' h'],
+                                ['Paid hours', $hours((int) $line->paid_minutes).' h'],
+                                ['Overtime', $hours((int) $line->ot_minutes).' h'],
+                                ['Late', $hours((int) $line->late_minutes).' h'],
+                                ['Early leave', $hours((int) $line->early_minutes).' h'],
+                                ['Break', $hours((int) $line->break_minutes).' h'],
+                                ['Paid leave', number_format((float) $line->paid_leave_days, 1)],
+                                ['Unpaid leave', number_format((float) $line->unpaid_leave_days, 1)],
+                                ['Absence', number_format((float) $line->absence_days, 1)],
+                                ['Salary cutoff', $money($line->breakdown['cutoff'] ?? 0)],
+                                ['Overtime pay', $money($line->breakdown['overtime_pay'] ?? 0)],
+                                ['Earned', $money($line->earned)],
+                                ['Advance', $money($line->advance)],
+                                ['Deductions', $money($line->deductions)],
+                                ['Counted net', $money($line->breakdown['computed_net'] ?? $line->net)],
+                                ['Net pay', $money($line->net)],
+                            ]) as $row)
                             <tr>
                                 <td class="label">{{ $row[0] }}</td>
                                 <td class="value">{{ $row[1] }}</td>
@@ -361,7 +396,15 @@
                     </table>
                 </td>
                 <td class="col-cuts">
-                    <div class="section">Late entry and salary cutoff</div>
+                    <div class="section">{{ $isPiece ? 'Piece pay & attendance breakdown' : 'Late entry and salary cutoff' }}</div>
+                    @if($isPiece)
+                        <table class="panel" style="margin-bottom:5px">
+                            <thead><tr><th colspan="2">Piece work pay</th></tr></thead>
+                            <tbody>
+                            <tr><td class="label">Piece salary / Earned</td><td class="value">{{ $money($line->earned) }}</td></tr>
+                            </tbody>
+                        </table>
+                    @endif
                     @php $adjust = $line->breakdown['net_adjustment'] ?? null; @endphp
                     @if(is_array($adjust) && ($adjust['reason'] ?? '') !== '')
                         <table class="panel" style="margin-bottom:5px">

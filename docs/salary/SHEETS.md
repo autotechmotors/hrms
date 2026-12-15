@@ -4,10 +4,11 @@ Generate pay for one department, for the people you tick, and for a date range o
 
 Open **Payroll → Salary sheets**.
 
-1. Set salary type on the employee profile (`hours` or `piece`). Set the day’s hours and the monthly salary under **Hours & pay** for hours-based people only. Piece based people are attendance only and never go on a sheet.
-2. Choose the dates, the department, and the people. Only hours-based people with a monthly amount set are selectable.
-3. Generate. Before the sheet is created, every selected person must have salary type Hours based and a monthly amount greater than zero. Otherwise generate stops with a clear validation message. On success it sends a request to the accountant and keeps the sheet in Requests.
-4. The accountant approves it, or rejects it with a reason. Super Admin and HR Admin can take the same decision. Open the sheet for the day grid. The top Excel and PDF download the whole sheet. Excel and PDF next to a person’s name download that person’s full detail only: facts, day grid, summary (late hours, salary cutoff, overtime pay, net), advances, late-entry and cutoff rows, overtime, leave, holiday, and gate pass. The person PDF is one A3 landscape page: brand header, KPI strip, day register, then summary beside late-entry and cutoff. Day register headers show the date number and the weekday short (Mon–Sun). PDF and Excel use the same saved line values. Nothing is left out.
+1. Set salary type on the employee profile (`hours` or `piece`). Set the day’s hours and monthly salary under **Hours & pay** for hours-based people. Piece-based people show their date-range attendance in the sheet picker and take direct salary per employee right inside the Pay column of the generate table.
+2. Use the single **Date range** picker to choose the start and end dates (up to 31 days), select the department, and check the people to include (both Hours-based and Piece-based people in the same department can be included together on one sheet).
+3. Generate. Hours-based selected people require a monthly amount greater than zero, and checked Piece-based people require a positive salary amount (`Salary ₹`); otherwise generate stops with a clear validation message asking to add salary first. Use **Attendance list** when you only need the attendance report without payroll amounts.
+4. The accountant approves it, or rejects it with a reason. Super Admin and HR Admin can take the same decision. Open the sheet for the day grid, summary, and full Excel/PDF downloads (including piece work counts and date-range attendance).
+5. **Approved Payout Excel**: once a sheet is approved (single employee or group), the **Payout Excel** button appears on Requests rows and the sheet detail header to download a clean 6-column bank transfer Excel (`Employee Code`, `Name`, `IFSC Code`, `Account Holder Name`, `Account Number`, `Net Salary`) with no cutoff or extra columns.
 
 ## Decision
 

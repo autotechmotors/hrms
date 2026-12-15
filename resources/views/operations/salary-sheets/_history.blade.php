@@ -50,6 +50,11 @@
                             <a class="ib" href="{{ route('salary-sheets.show', $row) }}" title="{{ __('View') }}" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                             <a class="ib" href="{{ route('salary-sheets.excel', $row) }}" title="Excel" aria-label="{{ __('Excel') }}"><x-i name="dl" :size="15" /></a>
                             <a class="ib" href="{{ route('salary-sheets.pdf', $row) }}" title="PDF" aria-label="{{ __('PDF') }}"><x-i name="dl" :size="15" /></a>
+                            @if($row->status === 'approved')
+                                <a class="btn sm sg-payout-btn" href="{{ route('salary-sheets.payout-excel', $row) }}" title="{{ __('Bank Payout Excel (Account & Approved Net)') }}" aria-label="{{ __('Payout Excel') }}">
+                                    <x-i name="dl" :size="14" /> {{ __('Payout Excel') }}
+                                </a>
+                            @endif
                             @if($canDelete)
                                 <form class="sg-del" method="post" action="{{ route('salary-sheets.destroy', $row) }}" data-confirm="{{ __('Delete “:title”? This cannot be undone.', ['title' => $row->title]) }}">
                                     @csrf

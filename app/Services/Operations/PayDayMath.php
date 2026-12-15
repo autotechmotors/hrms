@@ -21,6 +21,146 @@ class PayDayMath
     public function __construct(private readonly WorkHourResolver $hours) {}
 
     /**
+     * Batch-compute lightweight attendance summaries for piece-based employees in constant queries.
+     *
+     * @param  Collection<int, Employee>  $employees
+     * @return array<int, array{present: int, absent: float, leave: float, attended_minutes: int}>
+     */
+    public function pieceAttendanceSummaries(Collection $employees, CarbonInterface $from, CarbonInterface $to): array
+    {
+        if ($employees->isEmpty()) {
+            return [];
+        }
+
+        $start = Carbon::parse($from)->startOfDay();
+        $end = Carbon::parse($to)->startOfDay();
+        $employeeIds = $employees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $companyIds = $employees->pluck('company_id')->unique()->filter()->map(fn ($id) => (int) $id)->values()->all();
+
+        $employees->loadMissing(['workHour', 'department.workHour', 'shiftSpans']);
+
+        $attendanceByEmployee = AttendanceDay::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereDate('work_date', '>=', $start)
+            ->whereDate('work_date', '<=', $end)
+            ->get(['employee_id', 'work_date', 'punch_in', 'punch_out', 'minutes_worked'])
+            ->groupBy('employee_id')
+            ->map(fn (Collection $rows) => $rows->keyBy(fn (AttendanceDay $day) => $day->work_date->toDateString()));
+
+        $leavesByEmployee = LeaveRequest::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->where('status', 'approved')
+            ->whereDate('starts_on', '<=', $end)
+            ->whereDate('ends_on', '>=', $start)
+            ->with('leaveType:id,is_paid')
+            ->get(['id', 'employee_id', 'leave_type_id', 'starts_on', 'ends_on'])
+            ->groupBy('employee_id');
+
+        $publicByCompany = Holiday::query()
+            ->whereIn('company_id', $companyIds)
+            ->whereIn('kind', ['public', 'cutoff'])
+            ->whereDate('holiday_date', '>=', $start)
+            ->whereDate('holiday_date', '<=', $end)
+            ->get(['company_id', 'holiday_date', 'kind'])
+            ->groupBy('company_id')
+            ->map(fn (Collection $rows) => $rows->keyBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString()));
+
+        $ownByEmployee = EmployeeHoliday::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereDate('holiday_date', '>=', $start)
+            ->whereDate('holiday_date', '<=', $end)
+            ->get(['employee_id', 'holiday_date'])
+            ->groupBy('employee_id')
+            ->map(fn (Collection $rows) => $rows->keyBy(fn (EmployeeHoliday $holiday) => $holiday->holiday_date->toDateString()));
+
+        $openOfficeDates = GatePass::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->where('work_type', GatePass::WORK_OFFICE)
+            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+            ->whereNotNull('out_at')
+            ->whereNull('in_at')
+            ->whereDate('date', '>=', $start)
+            ->whereDate('date', '<=', $end)
+            ->get(['employee_id', 'date'])
+            ->groupBy('employee_id')
+            ->map(fn (Collection $rows) => $rows->keyBy(fn (GatePass $pass) => $pass->date->toDateString()));
+
+        $dates = [];
+        $cursor = $start->copy();
+        while ($cursor->lte($end)) {
+            $dates[] = ['date' => $cursor->toDateString(), 'carbon' => $cursor->copy()];
+            $cursor->addDay();
+        }
+
+        $summaries = [];
+        foreach ($employees as $employee) {
+            $empId = (int) $employee->id;
+            $companyId = (int) $employee->company_id;
+            $joinDate = $employee->joining_date?->toDateString();
+            $attendance = $attendanceByEmployee->get($empId) ?? collect();
+            $leaves = $leavesByEmployee->get($empId) ?? collect();
+            $publicHolidays = $publicByCompany->get($companyId) ?? collect();
+            $ownHolidays = $ownByEmployee->get($empId) ?? collect();
+            $openOffice = $openOfficeDates->get($empId) ?? collect();
+
+            $present = 0;
+            $absent = 0.0;
+            $leaveDays = 0.0;
+            $attendedMinutes = 0;
+
+            foreach ($dates as $entry) {
+                $key = $entry['date'];
+                $day = $attendance->get($key);
+                if ($joinDate !== null && $key < $joinDate) {
+                    continue;
+                }
+
+                $attendedMinutes += (int) ($day->minutes_worked ?? 0);
+                $companyHoliday = $publicHolidays->get($key);
+                $ownHoliday = $ownHolidays->get($key);
+                if ($ownHoliday || ($companyHoliday && $companyHoliday->kind !== 'cutoff')) {
+                    continue;
+                }
+                if ($companyHoliday && $companyHoliday->kind === 'cutoff') {
+                    $absent += 1.0;
+
+                    continue;
+                }
+                if ($this->sundayOff($employee, $entry['carbon'])) {
+                    continue;
+                }
+
+                $leave = $this->leaveOn($leaves, $entry['carbon']);
+                if ($leave) {
+                    $leaveDays += 1.0;
+                    if (! $leave->leaveType?->is_paid) {
+                        $absent += 1.0;
+                    }
+
+                    continue;
+                }
+
+                $hasIn = $day !== null && $day->punch_in !== null && $day->punch_in !== '';
+                $hasOut = $day !== null && $day->punch_out !== null && $day->punch_out !== '';
+                if ($hasIn && ($hasOut || $openOffice->has($key))) {
+                    $present++;
+                } else {
+                    $absent += 1.0;
+                }
+            }
+
+            $summaries[$empId] = [
+                'present' => $present,
+                'absent' => $absent,
+                'leave' => $leaveDays,
+                'attended_minutes' => $attendedMinutes,
+            ];
+        }
+
+        return $summaries;
+    }
+
+    /**
      * Day pay and cutoff for one range. A full calendar month with no cutoff pays the monthly salary exactly.
      *
      * @return array{
@@ -45,7 +185,7 @@ class PayDayMath
      *     overtime: list<array{date: string, end: string, out: string, hours: string, rupees: float}>
      * }
      */
-    public function range(Employee $employee, CarbonInterface $from, CarbonInterface $to): array
+    public function range(Employee $employee, CarbonInterface $from, CarbonInterface $to, bool $attendanceOnly = false): array
     {
         $start = Carbon::parse($from)->startOfDay();
         $end = Carbon::parse($to)->startOfDay();
@@ -158,7 +298,7 @@ class PayDayMath
                 $kind = $leave->leaveType?->is_paid ? 'paid_leave' : 'unpaid_leave';
             }
 
-            $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift);
+            $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly);
             if ($kind === 'before_join') {
                 $cell['grid']['holiday'] = 'Before pay start'.($payableFrom ? ' · '.$payableFrom : '');
             } elseif ($companyHoliday && $kind === 'holiday_cutoff') {
@@ -256,7 +396,7 @@ class PayDayMath
     /**
      * @return array{day_pay: float, net: float, cutoff: float, cuts: list<array{date: string, window: string, in: ?string, out: ?string, minutes: int, rupees: float, reason: string}>, grid: array<string, mixed>}
      */
-    public function day(Employee $employee, CarbonInterface $date, float $monthly, int $grace, ?AttendanceDay $attendance, string $kind, ?Shift $shift = null): array
+    public function day(Employee $employee, CarbonInterface $date, float $monthly, int $grace, ?AttendanceDay $attendance, string $kind, ?Shift $shift = null, bool $attendanceOnly = false): array
     {
         $day = Carbon::parse($date)->startOfDay();
         $days = $day->daysInMonth;
@@ -292,7 +432,7 @@ class PayDayMath
             return ['day_pay' => $dayPay, 'net' => 0.0, 'cutoff' => 0.0, 'cuts' => [], 'grid' => $grid];
         }
 
-        if ($monthly <= 0) {
+        if ($monthly <= 0 && ! $attendanceOnly) {
             $grid['status'] = 'NS';
             $grid['holiday'] = 'No salary amount on this date';
 

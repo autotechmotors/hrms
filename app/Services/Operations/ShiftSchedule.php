@@ -402,7 +402,17 @@ class ShiftSchedule
      */
     private function spans(Employee $employee): Collection
     {
-        return $this->cache[$employee->id] ??= EmployeeShiftSpan::query()
+        if (isset($this->cache[$employee->id])) {
+            return $this->cache[$employee->id];
+        }
+
+        if ($employee->relationLoaded('shiftSpans')) {
+            return $this->cache[$employee->id] = $employee->getRelation('shiftSpans')
+                ->sort(fn (EmployeeShiftSpan $a, EmployeeShiftSpan $b) => [$b->starts_on->toDateString(), $b->id] <=> [$a->starts_on->toDateString(), $a->id])
+                ->values();
+        }
+
+        return $this->cache[$employee->id] = EmployeeShiftSpan::query()
             ->where('employee_id', $employee->id)
             ->orderByDesc('starts_on')
             ->orderByDesc('id')

@@ -300,12 +300,17 @@
 
         results.find('.el-door-toggle').off('change.elDoor').on('change.elDoor', function () {
             const input = $(this);
-            const on = input.is(':checked');
+            const checked = input.is(':checked');
+            const invert = String(input.data('invert') || '') === '1';
             const field = input.data('field');
             const row = input.closest('[data-employee-row]');
+            const rowId = row.attr('data-employee-row');
+            const allMatching = rowId
+                ? results.find('[data-employee-row="' + rowId + '"] .el-door-toggle[data-field="' + field + '"]')
+                : input;
             const payload = { _token: csrf, _method: 'PATCH' };
-            payload[field] = on ? 1 : 0;
-            input.prop('disabled', true);
+            payload[field] = (invert ? !checked : checked) ? 1 : 0;
+            allMatching.prop('disabled', true);
 
             $.ajax({
                 url: input.data('url'),
@@ -313,15 +318,24 @@
                 data: payload,
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
             }).done(function (res) {
-                const checked = !!(res && res[field]);
-                input.prop('checked', checked);
-                input.closest('.el-block-switch').find('.el-block-label').text(checked ? input.data('on') : input.data('off'));
+                const rawValue = !!(res && res[field]);
+                const nextChecked = invert ? !rawValue : rawValue;
+                allMatching.each(function () {
+                    const toggle = $(this);
+                    const sw = toggle.closest('.el-block-switch');
+                    toggle.prop('checked', nextChecked);
+                    sw.find('.el-block-label').text(nextChecked ? toggle.data('on') : toggle.data('off'));
+                    const title = nextChecked ? toggle.data('titleOn') : toggle.data('titleOff');
+                    if (title) {
+                        sw.attr('title', title);
+                    }
+                });
                 if (window.toast && res && res.message) toast(res.message, 'ok');
             }).fail(function (xhr) {
-                input.prop('checked', !on);
+                allMatching.prop('checked', !checked);
                 if (window.toast) toast((xhr.responseJSON && xhr.responseJSON.message) || 'Could not update the door.', 'er');
             }).always(function () {
-                input.prop('disabled', false);
+                allMatching.prop('disabled', false);
                 row.find('.el-door-toggle').prop('disabled', false);
             });
         });

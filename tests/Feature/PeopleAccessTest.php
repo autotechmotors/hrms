@@ -18,7 +18,7 @@ class PeopleAccessTest extends TestCase
         $org = $this->makeCompany('PAC');
         $parent = $this->makeEmployee($org, 'PAR');
         $child = $this->makeEmployee($org, 'CHD', $parent->id);
-        $other = $this->makeEmployee($org, 'OUT');
+        $other = $this->makeEmployee($org, 'EXT');
         $parentUser = $this->makeUser('employee', $org['company']);
         $childUser = $this->makeUser('employee', $org['company']);
         $parent->update(['user_id' => $parentUser->id]);
@@ -28,13 +28,13 @@ class PeopleAccessTest extends TestCase
         $this->actingAsScoped($parentUser)->get(route('employees.index'))
             ->assertOk()
             ->assertSee('CHD')
-            ->assertDontSee('OUT')
+            ->assertDontSee('EXT')
             ->assertDontSee('aria-label="Salary"', false);
         $this->actingAsScoped($parentUser)->get(route('employees.edit', $child))->assertForbidden();
         $this->actingAsScoped($hr)->get(route('employees.edit', $child))->assertOk();
         $this->actingAsScoped($hr)->get(route('employees.index'))
             ->assertOk()
-            ->assertSee('OUT')
+            ->assertSee('EXT')
             ->assertSee('aria-label="Salary"', false)
             ->assertSee(route('hours-pay.show', $child), false);
 

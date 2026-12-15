@@ -38,7 +38,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `employees` | `PARENT-ROLE.md` | Role on the employee form, and who appears as Parent |
 | `employees` | `ASSIGNABLE.md` | View scope vs create select: self plus people under you |
 | `employees` | `ORG-CHART.md` | Reporting tree under People, with photo, role, and department |
-| `employees` | `AUTO-BLOCK.md` | Suspend the IN device after days without in or out; Out Door Closed holds the OUT device |
+| `employees` | `AUTO-BLOCK.md` | IN / OUT switches (On = Open, Off = Suspended or Closed) and auto-suspend after idle days |
 | `attendance` | `REGISTER.md` | Past and current day, phone, worked hours |
 | `attendance` | `TEST-PUNCH.md` | Super Admin Punch IN and Punch OUT from one employee's attendance |
 | `attendance` | `GATE-PASS.md` | Gate pass request, approval, and office-work hours |

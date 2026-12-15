@@ -235,11 +235,17 @@ class InactivePunchBlockTest extends TestCase
         $hr = $this->makeUser('hr-admin', $org['company']);
         $worker = $this->makeEmployee($org, 'SW1');
 
-        $this->actingAsScoped($hr)
+        // Default open employee renders IN & OUT toggles CHECKED (On = working) with data-invert="1".
+        $openPage = $this->actingAsScoped($hr)
             ->get(route('employees.index'))
             ->assertOk()
-            ->assertSee('Suspend')
-            ->assertSee('Out Door Closed');
+            ->assertSee('IN Door (On = Open, Off = Suspended)', false)
+            ->assertSee('OUT Door (On = Open, Off = Closed)', false)
+            ->assertSee('IN Open')
+            ->assertSee('OUT Open');
+        $htmlOpen = $openPage->getContent();
+        $this->assertMatchesRegularExpression('/data-field="in_suspended"[^>]*data-invert="1"[^>]*checked/i', $htmlOpen);
+        $this->assertMatchesRegularExpression('/data-field="out_door_closed"[^>]*data-invert="1"[^>]*checked/i', $htmlOpen);
 
         $this->actingAsScoped($hr)
             ->patchJson(route('employees.suspended', $worker), ['in_suspended' => 1])
@@ -251,6 +257,16 @@ class InactivePunchBlockTest extends TestCase
             ->assertOk()
             ->assertJson(['out_door_closed' => true]);
 
+        // Suspended / closed employee renders IN & OUT toggles UNCHECKED (Off = not working).
+        $closedPage = $this->actingAsScoped($hr)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('IN Suspended')
+            ->assertSee('OUT Closed');
+        $htmlClosed = $closedPage->getContent();
+        $this->assertDoesNotMatchRegularExpression('/data-field="in_suspended"[^>]*checked/i', $htmlClosed);
+        $this->assertDoesNotMatchRegularExpression('/data-field="out_door_closed"[^>]*checked/i', $htmlClosed);
+
         $worker->refresh();
         $this->assertTrue($worker->in_suspended);
         $this->assertTrue($worker->out_door_closed);
@@ -261,6 +277,22 @@ class InactivePunchBlockTest extends TestCase
 
         $worker->update(['out_door_forced' => false]);
         $this->assertTrue(app(FaceAccess::class)->allowsFace($worker->fresh(), now()));
+
+        // Read-only viewer sees green "b ok" badges when open and red "b er" badges when closed/suspended.
+        $viewer = $this->makeUser('employee', $org['company']);
+        $worker->update(['user_id' => $viewer->id, 'in_suspended' => false, 'out_door_closed' => false]);
+        $this->actingAsScoped($viewer)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('<span class="b ok">IN Open</span>', false)
+            ->assertSee('<span class="b ok">OUT Open</span>', false);
+
+        $worker->update(['in_suspended' => true, 'out_door_closed' => true]);
+        $this->actingAsScoped($viewer)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('<span class="b er">IN Suspended</span>', false)
+            ->assertSee('<span class="b er">OUT Closed</span>', false);
     }
 
     public function test_door_block_lists_turn_the_matching_switches_on(): void

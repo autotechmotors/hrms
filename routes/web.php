@@ -155,6 +155,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::post('salary-sheets/{salarySheet}/approve', [SalarySheetController::class, 'approve'])->name('salary-sheets.approve');
     Route::post('salary-sheets/{salarySheet}/reject', [SalarySheetController::class, 'reject'])->name('salary-sheets.reject');
     Route::get('salary-sheets/{salarySheet}/excel', [SalarySheetController::class, 'excel'])->name('salary-sheets.excel');
+    Route::get('salary-sheets/{salarySheet}/payout-excel', [SalarySheetController::class, 'payoutExcel'])->name('salary-sheets.payout-excel');
     Route::get('salary-sheets/{salarySheet}/pdf', [SalarySheetController::class, 'pdf'])->name('salary-sheets.pdf');
     Route::get('salary-sheets/{salarySheet}/lines/{line}/excel', [SalarySheetController::class, 'lineExcel'])->name('salary-sheets.line.excel');
     Route::get('salary-sheets/{salarySheet}/lines/{line}/pdf', [SalarySheetController::class, 'linePdf'])->name('salary-sheets.line.pdf');

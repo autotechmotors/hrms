@@ -36,8 +36,8 @@
                     <th>{{ __('Checklist') }}</th>
                     <th title="{{ __('Access Credentials') }}">{{ __('Access') }}</th>
                     <th title="{{ __('Blocked') }}">{{ __('Block') }}</th>
-                    <th title="{{ __('Suspend') }}">{{ __('IN') }}</th>
-                    <th title="{{ __('Out Door Closed') }}">{{ __('OUT') }}</th>
+                    <th title="{{ __('IN Door (On = Open, Off = Suspended)') }}">{{ __('IN') }}</th>
+                    <th title="{{ __('OUT Door (On = Open, Off = Closed)') }}">{{ __('OUT') }}</th>
                     <th class="el-act">{{ __('Actions') }}</th>
                 </tr>
             </thead>
@@ -50,8 +50,8 @@
                     $hasBank = (int) ($employee->active_bank_accounts_count ?? 0) > 0;
                     $pending = ! $hasDocs || ! $hasBank;
                     $blocked = (bool) $employee->is_blocked;
-                    $suspended = (bool) $employee->in_suspended;
-                    $outClosed = (bool) $employee->out_door_closed;
+                    $inOpen = ! (bool) $employee->in_suspended;
+                    $outOpen = ! (bool) $employee->out_door_closed;
                     $today = now()->toDateString();
                     $spanKind = $employee->shiftSpans->first(function ($span) use ($today) {
                         return $span->starts_on->toDateString() <= $today
@@ -131,22 +131,28 @@
                     </td>
                     <td class="el-door">
                         @include('employees._door-switch', [
-                            'checked' => $suspended,
+                            'isDoor' => true,
+                            'invert' => true,
+                            'checked' => $inOpen,
                             'field' => 'in_suspended',
                             'url' => route('employees.suspended', $employee),
-                            'on' => __('Suspended'),
-                            'off' => __('Open'),
-                            'title' => $suspended ? 'Suspended on the IN device — click to open' : 'Open on the IN device — click to suspend',
+                            'on' => __('IN Open'),
+                            'off' => __('IN Suspended'),
+                            'titleOn' => __('IN open (On) — click to turn Off and suspend on the IN device'),
+                            'titleOff' => __('IN suspended (Off) — click to turn On and open on the IN device'),
                         ])
                     </td>
                     <td class="el-door">
                         @include('employees._door-switch', [
-                            'checked' => $outClosed,
+                            'isDoor' => true,
+                            'invert' => true,
+                            'checked' => $outOpen,
                             'field' => 'out_door_closed',
                             'url' => route('employees.out-door', $employee),
-                            'on' => __('Closed'),
-                            'off' => __('Open'),
-                            'title' => $outClosed ? 'OUT door closed — click to follow the shift again' : 'OUT door follows the shift — click to close it',
+                            'on' => __('OUT Open'),
+                            'off' => __('OUT Closed'),
+                            'titleOn' => __('OUT open (On, follows shift) — click to turn Off and close the OUT door'),
+                            'titleOff' => __('OUT closed (Off) — click to turn On and follow the shift again'),
                         ])
                     </td>
                     <td class="el-act">
@@ -186,8 +192,8 @@
                 $hasBank = (int) ($employee->active_bank_accounts_count ?? 0) > 0;
                 $pending = ! $hasDocs || ! $hasBank;
                 $blocked = (bool) $employee->is_blocked;
-                $suspended = (bool) $employee->in_suspended;
-                $outClosed = (bool) $employee->out_door_closed;
+                $inOpen = ! (bool) $employee->in_suspended;
+                $outOpen = ! (bool) $employee->out_door_closed;
                 $today = now()->toDateString();
                 $spanKind = $employee->shiftSpans->first(function ($span) use ($today) {
                     return $span->starts_on->toDateString() <= $today
@@ -260,20 +266,26 @@
                             <span class="el-block-label">{{ $blocked ? __('Blocked') : __('Active') }}</span>
                         </label>
                         @include('employees._door-switch', [
-                            'checked' => $suspended,
+                            'isDoor' => true,
+                            'invert' => true,
+                            'checked' => $inOpen,
                             'field' => 'in_suspended',
                             'url' => route('employees.suspended', $employee),
-                            'on' => __('Suspended'),
-                            'off' => __('Open'),
-                            'title' => $suspended ? 'Suspended on the IN device — click to open' : 'Open on the IN device — click to suspend',
+                            'on' => __('IN Open'),
+                            'off' => __('IN Suspended'),
+                            'titleOn' => __('IN open (On) — click to turn Off and suspend on the IN device'),
+                            'titleOff' => __('IN suspended (Off) — click to turn On and open on the IN device'),
                         ])
                         @include('employees._door-switch', [
-                            'checked' => $outClosed,
+                            'isDoor' => true,
+                            'invert' => true,
+                            'checked' => $outOpen,
                             'field' => 'out_door_closed',
                             'url' => route('employees.out-door', $employee),
-                            'on' => __('Closed'),
-                            'off' => __('Open'),
-                            'title' => $outClosed ? 'OUT door closed — click to follow the shift again' : 'OUT door follows the shift — click to close it',
+                            'on' => __('OUT Open'),
+                            'off' => __('OUT Closed'),
+                            'titleOn' => __('OUT open (On, follows shift) — click to turn Off and close the OUT door'),
+                            'titleOff' => __('OUT closed (Off) — click to turn On and follow the shift again'),
                         ])
                     @else
                         <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? __('Blocked') : __('Active') }}</span>

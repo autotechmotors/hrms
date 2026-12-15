@@ -22,10 +22,13 @@
             </div>
             <p>{{ $sheet->starts_on->format('d M Y') }} – {{ $sheet->ends_on->format('d M Y') }} · {{ $sheet->lines->count() }} {{ $sheet->lines->count() === 1 ? 'person' : 'people' }}</p>
         </div>
-        <div class="sg-ops">
+        <div class="sg-ops" id="sgShowOps">
             <a class="btn" href="{{ route('salary-sheets.index') }}">History</a>
             <a class="btn" href="{{ route('salary-sheets.excel', $sheet) }}">Excel</a>
             <a class="btn pr" href="{{ route('salary-sheets.pdf', $sheet) }}">PDF</a>
+            @if($sheet->status === 'approved')
+                <a class="btn ok sg-payout-btn" href="{{ route('salary-sheets.payout-excel', $sheet) }}"><x-i name="dl" :size="14" /> {{ __('Payout Excel') }}</a>
+            @endif
             @if($canDelete ?? false)
                 <form class="sg-del" method="post" action="{{ route('salary-sheets.destroy', $sheet) }}" data-confirm="{{ __('Delete “:title”? This cannot be undone.', ['title' => $sheet->title]) }}">
                     @csrf
@@ -48,6 +51,7 @@
     @foreach($sheet->lines as $line)
         @php
             $person = $line->employee;
+            $isPiece = ($line->breakdown['salary_type'] ?? null) === 'piece' || (bool) $person?->isPieceSalary();
             $computedNet = (float) ($line->breakdown['computed_net']
                 ?? ((float) $line->earned - (float) $line->deductions - (float) $line->advance + (float) ($line->breakdown['overtime_pay'] ?? 0)));
             $netAdjust = $line->breakdown['net_adjustment'] ?? null;
@@ -57,6 +61,7 @@
                 <div class="sg-person-title">
                     <div class="sg-person-name">
                         <h3>{{ $person?->full_name }}</h3>
+                        <span class="sg-type-pill {{ $isPiece ? 'is-piece' : 'is-hours' }}">{{ $isPiece ? __('Piece based') : __('Hours based') }}</span>
                         <div class="sg-person-ops">
                             <a class="btn sm" href="{{ route('salary-sheets.line.excel', [$sheet, $line]) }}">Excel</a>
                             <a class="btn sm pr" href="{{ route('salary-sheets.line.pdf', [$sheet, $line]) }}">PDF</a>
@@ -80,17 +85,22 @@
                 </div>
             </header>
 
-            @if((float) $line->monthly_salary <= 0)
+            @if(! $isPiece && (float) $line->monthly_salary <= 0)
                 <p class="sg-warn">No monthly salary is set for this person. Set it under Hours &amp; pay, then generate the sheet again.</p>
             @endif
 
             <div class="sg-facts">
-                <span><small>Monthly</small><b>₹{{ number_format((float) $line->monthly_salary, 2) }}</b></span>
-                <span><small>Hours / day</small><b>{{ number_format((float) $line->hours_per_day, 2) }}</b></span>
-                <span><small>Day pay</small><b>₹{{ number_format((float) $line->hourly_rate, 2) }}</b></span>
+                @if($isPiece)
+                    <span><small>Pay type</small><b>Piece based</b></span>
+                    <span><small>Piece salary</small><b>₹{{ number_format((float) $line->earned, 2) }}</b></span>
+                @else
+                    <span><small>Monthly</small><b>₹{{ number_format((float) $line->monthly_salary, 2) }}</b></span>
+                    <span><small>Hours / day</small><b>{{ number_format((float) $line->hours_per_day, 2) }}</b></span>
+                    <span><small>Day pay</small><b>₹{{ number_format((float) $line->hourly_rate, 2) }}</b></span>
+                    <span><small>Salary cutoff</small><b>₹{{ number_format((float) ($line->breakdown['cutoff'] ?? 0), 2) }}</b></span>
+                    <span><small>Overtime pay</small><b>₹{{ number_format((float) ($line->breakdown['overtime_pay'] ?? 0), 2) }}</b></span>
+                @endif
                 <span><small>Attended</small><b>{{ number_format($line->attended_minutes / 60, 2) }} h</b></span>
-                <span><small>Salary cutoff</small><b>₹{{ number_format((float) ($line->breakdown['cutoff'] ?? 0), 2) }}</b></span>
-                <span><small>Overtime pay</small><b>₹{{ number_format((float) ($line->breakdown['overtime_pay'] ?? 0), 2) }}</b></span>
                 <span><small>Paid leave</small><b>{{ number_format((float) $line->paid_leave_days, 1) }}</b></span>
                 <span><small>Unpaid leave</small><b>{{ number_format((float) $line->unpaid_leave_days, 1) }}</b></span>
                 <span><small>Absence</small><b>{{ number_format((float) $line->absence_days, 1) }}</b></span>

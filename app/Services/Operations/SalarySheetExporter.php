@@ -7,10 +7,12 @@ use App\Models\SalarySheetLine;
 use Carbon\Carbon;
 use Dompdf\Dompdf;
 use Illuminate\Http\Response;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -34,14 +36,8 @@ class SalarySheetExporter
         }
 
         $book->setActiveSheetIndex(0);
-        $name = $this->filename($sheet, 'xlsx');
 
-        return response()->streamDownload(function () use ($book) {
-            $writer = new Xlsx($book);
-            $writer->save('php://output');
-        }, $name, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
+        return $this->xlsxDownload($book, $this->filename($sheet, 'xlsx'));
     }
 
     public function pdf(SalarySheet $sheet): StreamedResponse|Response
@@ -61,8 +57,64 @@ class SalarySheetExporter
         $tab->setTitle($this->tabTitle($line));
         $this->person($tab, $sheet, $line);
 
-        $name = $this->personFilename($sheet, $line, 'xlsx');
+        return $this->xlsxDownload($book, $this->personFilename($sheet, $line, 'xlsx'));
+    }
 
+    public function payoutExcel(SalarySheet $sheet): StreamedResponse
+    {
+        $sheet->loadMissing(['lines.employee.activeBankAccount', 'department']);
+        $book = new Spreadsheet;
+        $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
+
+        $tab = $book->getActiveSheet();
+        $tab->setTitle('Payout');
+
+        $headers = [
+            'Employee Code',
+            'Name',
+            'IFSC Code',
+            'Account Holder Name',
+            'Account Number',
+            'Net Salary',
+        ];
+        foreach ($headers as $index => $header) {
+            $tab->setCellValue([$index + 1, 1], $header);
+        }
+        $tab->getStyle('A1:F1')->applyFromArray($this->headStyle());
+        $tab->getRowDimension(1)->setRowHeight(22);
+
+        $row = 2;
+        foreach ($sheet->lines as $line) {
+            $person = $line->employee;
+            $bank = $person?->activeBankAccount;
+
+            $tab->setCellValueExplicit('A'.$row, (string) ($person?->employee_code ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('B'.$row, (string) ($person?->full_name ?? ''));
+            $tab->setCellValueExplicit('C'.$row, (string) ($bank?->ifsc ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('D'.$row, (string) ($bank?->beneficiary_name ?? ''));
+            $tab->setCellValueExplicit('E'.$row, (string) ($bank?->account_number ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('F'.$row, round((float) $line->net, 2));
+            $row++;
+        }
+
+        if ($row > 2) {
+            $lastRow = $row - 1;
+            $tab->getStyle('A1:F'.$lastRow)->applyFromArray([
+                'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'E4E4EE']]],
+            ]);
+            $tab->getStyle('F2:F'.$lastRow)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_NUMBER_COMMA_SEPARATED1);
+            $tab->getStyle('F2:F'.$lastRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        }
+
+        foreach (range('A', 'F') as $column) {
+            $tab->getColumnDimension($column)->setAutoSize(true);
+        }
+
+        return $this->xlsxDownload($book, 'payout-'.$this->filename($sheet, 'xlsx'));
+    }
+
+    private function xlsxDownload(Spreadsheet $book, string $name): StreamedResponse
+    {
         return response()->streamDownload(function () use ($book) {
             $writer = new Xlsx($book);
             $writer->save('php://output');
@@ -122,23 +174,43 @@ class SalarySheetExporter
     {
         $tab->setCellValue('A1', $sheet->company?->name ?: 'Salary sheet');
         $tab->setCellValue('A2', $sheet->title.' · '.$sheet->starts_on->format('d M Y').' to '.$sheet->ends_on->format('d M Y'));
-        $headers = ['Code', 'Name', 'Department', 'Category', 'Monthly', 'Hours / day', 'Day pay', 'Attended hours', 'OT hours', 'Paid leave', 'Unpaid leave', 'Absence', 'Earned', 'Advance', 'Other deductions', 'Net'];
+        $headers = [
+            'Code',
+            'Name',
+            'Department',
+            'Category',
+            'Pay type',
+            'Monthly',
+            'Hours / day',
+            'Day pay',
+            'Attended hours',
+            'OT hours',
+            'Paid leave',
+            'Unpaid leave',
+            'Absence',
+            'Earned',
+            'Advance',
+            'Other deductions',
+            'Net',
+        ];
         foreach ($headers as $index => $header) {
             $tab->setCellValue([$index + 1, 4], $header);
         }
-        $tab->getStyle('A4:P4')->applyFromArray($this->headStyle());
+        $tab->getStyle('A4:Q4')->applyFromArray($this->headStyle());
 
         $row = 5;
         foreach ($sheet->lines as $line) {
             $person = $line->employee;
+            $isPiece = $this->isPieceLine($line);
             $tab->fromArray([
                 $person?->employee_code,
                 $person?->full_name,
                 $person?->department?->name,
                 $person?->employeeType?->name,
-                (float) $line->monthly_salary,
-                (float) $line->hours_per_day,
-                (float) $line->hourly_rate,
+                $isPiece ? 'Piece based' : 'Hours based',
+                $isPiece ? '' : (float) $line->monthly_salary,
+                $isPiece ? '' : (float) $line->hours_per_day,
+                $isPiece ? '' : (float) $line->hourly_rate,
                 round($line->attended_minutes / 60, 2),
                 round($line->ot_minutes / 60, 2),
                 (float) $line->paid_leave_days,
@@ -153,14 +225,14 @@ class SalarySheetExporter
         }
 
         if ($sheet->lines->isNotEmpty()) {
-            $tab->setCellValue('L'.$row, 'Total');
-            foreach (['M', 'N', 'O', 'P'] as $column) {
+            $tab->setCellValue('M'.$row, 'Total');
+            foreach (['N', 'O', 'P', 'Q'] as $column) {
                 $tab->setCellValue($column.$row, '=SUM('.$column.'5:'.$column.($row - 1).')');
             }
-            $tab->getStyle('A'.$row.':P'.$row)->getFont()->setBold(true);
+            $tab->getStyle('A'.$row.':Q'.$row)->getFont()->setBold(true);
         }
 
-        foreach (range('A', 'P') as $column) {
+        foreach (range('A', 'Q') as $column) {
             $tab->getColumnDimension($column)->setAutoSize(true);
         }
     }
@@ -230,27 +302,45 @@ class SalarySheetExporter
 
         $tab->setCellValue('A16', 'Summary');
         $tab->getStyle('A16')->getFont()->setBold(true);
-        $pairs = [
-            ['Attended', $this->hours($line->attended_minutes)],
-            ['Paid hours', $this->hours($line->paid_minutes)],
-            ['Overtime', $this->hours($line->ot_minutes)],
-            ['Late', $this->hours($line->late_minutes)],
-            ['Early leave', $this->hours($line->early_minutes)],
-            ['Break', $this->hours($line->break_minutes)],
-            ['Paid leave days', (float) $line->paid_leave_days],
-            ['Unpaid leave days', (float) $line->unpaid_leave_days],
-            ['Absence days', (float) $line->absence_days],
-            ['Monthly salary', (float) $line->monthly_salary],
-            ['Hours per day', (float) $line->hours_per_day],
-            ['Day pay', (float) $line->hourly_rate],
-            ['Salary cutoff', (float) ($line->breakdown['cutoff'] ?? 0)],
-            ['Overtime pay', (float) ($line->breakdown['overtime_pay'] ?? 0)],
-            ['Earned', (float) $line->earned],
-            ['Advance', (float) $line->advance],
-            ['Other deductions', (float) $line->deductions],
-            ['Counted net', (float) ($line->breakdown['computed_net'] ?? $line->net)],
-            ['Net pay', (float) $line->net],
-        ];
+        $isPiece = $this->isPieceLine($line);
+        $pairs = $isPiece
+            ? [
+                ['Pay type', 'Piece based'],
+                ['Attended', $this->hours($line->attended_minutes)],
+                ['Overtime', $this->hours($line->ot_minutes)],
+                ['Late', $this->hours($line->late_minutes)],
+                ['Early leave', $this->hours($line->early_minutes)],
+                ['Break', $this->hours($line->break_minutes)],
+                ['Paid leave days', (float) $line->paid_leave_days],
+                ['Unpaid leave days', (float) $line->unpaid_leave_days],
+                ['Absence days', (float) $line->absence_days],
+                ['Piece salary / Earned', (float) $line->earned],
+                ['Advance', (float) $line->advance],
+                ['Other deductions', (float) $line->deductions],
+                ['Counted net', (float) ($line->breakdown['computed_net'] ?? $line->net)],
+                ['Net pay', (float) $line->net],
+            ]
+            : [
+                ['Attended', $this->hours($line->attended_minutes)],
+                ['Paid hours', $this->hours($line->paid_minutes)],
+                ['Overtime', $this->hours($line->ot_minutes)],
+                ['Late', $this->hours($line->late_minutes)],
+                ['Early leave', $this->hours($line->early_minutes)],
+                ['Break', $this->hours($line->break_minutes)],
+                ['Paid leave days', (float) $line->paid_leave_days],
+                ['Unpaid leave days', (float) $line->unpaid_leave_days],
+                ['Absence days', (float) $line->absence_days],
+                ['Monthly salary', (float) $line->monthly_salary],
+                ['Hours per day', (float) $line->hours_per_day],
+                ['Day pay', (float) $line->hourly_rate],
+                ['Salary cutoff', (float) ($line->breakdown['cutoff'] ?? 0)],
+                ['Overtime pay', (float) ($line->breakdown['overtime_pay'] ?? 0)],
+                ['Earned', (float) $line->earned],
+                ['Advance', (float) $line->advance],
+                ['Other deductions', (float) $line->deductions],
+                ['Counted net', (float) ($line->breakdown['computed_net'] ?? $line->net)],
+                ['Net pay', (float) $line->net],
+            ];
         foreach ($pairs as $index => $pair) {
             $row = 17 + $index;
             $tab->setCellValue('A'.$row, $pair[0]);
@@ -354,6 +444,12 @@ class SalarySheetExporter
         }
 
         return $dates;
+    }
+
+    private function isPieceLine(SalarySheetLine $line): bool
+    {
+        return ($line->breakdown['salary_type'] ?? null) === 'piece'
+            || (bool) $line->employee?->isPieceSalary();
     }
 
     private function hours(int $minutes): float

@@ -49,7 +49,7 @@ class SalarySheetController extends Controller
 
         $sheets = $this->history($request);
         $canDecide = $user->hasPermission('salary.decide');
-        $canDelete = $user->hasPermission('salary.manage') || $user->hasPermission('salary.manage');
+        $canDelete = $user->hasPermission('salary.manage');
         if ($request->ajax() || $request->boolean('partial')) {
             return view('operations.salary-sheets._history', [
                 'sheets' => $sheets,
@@ -58,8 +58,12 @@ class SalarySheetController extends Controller
             ]);
         }
 
+        $starts = (string) $request->input('starts_on', '2026-11-02');
+        $ends = (string) $request->input('ends_on', '2026-11-06');
+        [$startDate, $endDate] = $this->resolveRange($starts, $ends);
+
         $people = $selected > 0
-            ? $this->peopleFor($request, $selected)
+            ? $this->peopleFor($request, $selected, $startDate, $endDate)
             : collect();
 
         return view('operations.salary-sheets.index', [
@@ -70,31 +74,34 @@ class SalarySheetController extends Controller
             'canGenerate' => $canDelete,
             'canDecide' => $canDecide,
             'canDelete' => $canDelete,
-            'starts' => $request->input('starts_on', '2026-11-02'),
-            'ends' => $request->input('ends_on', '2026-11-06'),
+            'starts' => $starts,
+            'ends' => $ends,
         ]);
     }
 
     public function people(Request $request): View
     {
-        $this->authorizeAny('salary.view', 'salary.manage', 'salary.manage');
+        $this->authorizeAny('salary.view', 'salary.manage');
         $departmentId = (int) $request->input('department_id');
         abort_unless($departmentId > 0 && Department::query()->visibleTo($request->user())->whereKey($departmentId)->exists(), 404);
+        [$startDate, $endDate] = $this->resolveRange($request->input('starts_on'), $request->input('ends_on'));
 
         return view('operations.salary-sheets._people', [
-            'people' => $this->peopleFor($request, $departmentId),
+            'people' => $this->peopleFor($request, $departmentId, $startDate, $endDate),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
-        $this->authorizeAny('salary.manage', 'salary.manage');
+        $this->authorizeAny('salary.manage');
         $data = $request->validate([
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
             'department_id' => ['required', 'integer'],
             'employee_ids' => ['required', 'array', 'min:1'],
             'employee_ids.*' => ['integer'],
+            'piece_amounts' => ['nullable', 'array'],
+            'piece_amounts.*' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
         ]);
 
         $start = Carbon::parse($data['starts_on'])->startOfDay();
@@ -110,6 +117,7 @@ class SalarySheetController extends Controller
             ->where('department_id', $department->id)
             ->whereIn('id', $data['employee_ids'])
             ->with('currentSalary')
+            ->reorder('employees.employee_code')
             ->get(['employees.id', 'employees.employee_code', 'employees.first_name', 'employees.middle_name', 'employees.last_name', 'employees.salary_type']);
 
         if ($people->isEmpty()) {
@@ -126,28 +134,39 @@ class SalarySheetController extends Controller
             return back()->withErrors(['employee_ids' => $names.' need a salary type on the employee profile.'])->withInput();
         }
 
-        // Piece based: no salary sheet — open the attendance list for those dates.
-        if ($hoursPeople->isEmpty()) {
-            return redirect()->route('salary-sheets.attendance', [
-                'starts_on' => $start->toDateString(),
-                'ends_on' => $end->toDateString(),
-                'department_id' => $department->id,
-                'employee_ids' => $piecePeople->pluck('id')->all(),
-            ]);
-        }
-
         $errors = [];
+        $fieldErrors = [];
         foreach ($hoursPeople as $person) {
             $amount = (float) ($person->currentSalary?->gross_monthly ?? 0);
             if ($amount <= 0) {
                 $errors[] = $person->full_name.' ('.$person->employee_code.') needs a monthly salary amount on Hours & pay before generate.';
             }
         }
-        if ($errors !== []) {
-            return back()->withErrors(['employee_ids' => implode(' ', $errors)])->withInput();
+
+        $pieceAmounts = $data['piece_amounts'] ?? [];
+        $piecePay = [];
+        $missingPiece = [];
+        foreach ($piecePeople as $person) {
+            $id = (int) $person->id;
+            $amount = isset($pieceAmounts[$id]) && $pieceAmounts[$id] !== '' ? round((float) $pieceAmounts[$id], 2) : 0.0;
+            if ($amount <= 0) {
+                $missingPiece[] = $person->full_name.' ('.$person->employee_code.')';
+                $fieldErrors['piece_amounts.'.$id] = 'Please add salary first.';
+                continue;
+            }
+            $piecePay[$id] = [
+                'amount' => $amount,
+            ];
+        }
+        if ($missingPiece !== []) {
+            $errors[] = 'Please add salary first for selected piece-based employee(s): '.implode(', ', $missingPiece).'.';
         }
 
-        $allowed = $hoursPeople->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if ($errors !== []) {
+            return back()->withErrors(array_merge(['employee_ids' => implode(' ', $errors)], $fieldErrors))->withInput();
+        }
+
+        $allowed = $people->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         $sheet = $this->builder->make(
             (int) $department->company_id,
@@ -157,14 +176,12 @@ class SalarySheetController extends Controller
             $end->toDateString(),
             $request->user()->id,
             $department->name,
+            $piecePay,
         );
 
         $this->notify($sheet, 'requested', $request->user()->id);
 
         $status = 'Salary request sent. The accountant can approve it, or reject it with a reason.';
-        if ($piecePeople->isNotEmpty()) {
-            $status .= ' '.$piecePeople->count().' piece-based '.($piecePeople->count() === 1 ? 'person was' : 'people were').' left off the salary sheet — use Attendance list for them.';
-        }
 
         return redirect()
             ->route('salary-sheets.show', $sheet)
@@ -261,10 +278,8 @@ class SalarySheetController extends Controller
         return view('operations.salary-sheets.show', [
             'sheet' => $salarySheet,
             'canDecide' => $user->hasPermission('salary.decide'),
-            'canAdjustNet' => $user->hasPermission('salary.manage')
-                || $user->hasPermission('salary.manage'),
-            'canDelete' => $user->hasPermission('salary.manage')
-                || $user->hasPermission('salary.manage'),
+            'canAdjustNet' => $user->hasPermission('salary.manage'),
+            'canDelete' => $user->hasPermission('salary.manage'),
         ]);
     }
 
@@ -274,6 +289,15 @@ class SalarySheetController extends Controller
         $this->guard($request, $salarySheet);
 
         return $this->exporter->excel($salarySheet);
+    }
+
+    public function payoutExcel(Request $request, SalarySheet $salarySheet): StreamedResponse
+    {
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        $this->guard($request, $salarySheet);
+        abort_unless($salarySheet->status === 'approved', 422, 'Bank payout Excel is available only after the salary sheet is approved.');
+
+        return $this->exporter->payoutExcel($salarySheet);
     }
 
     public function pdf(Request $request, SalarySheet $salarySheet)
@@ -304,7 +328,7 @@ class SalarySheetController extends Controller
 
     public function adjustNet(Request $request, SalarySheet $salarySheet, SalarySheetLine $line): JsonResponse
     {
-        $this->authorizeAny('salary.manage', 'salary.manage');
+        $this->authorizeAny('salary.manage');
         $this->guard($request, $salarySheet);
         abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
         if (! $salarySheet->isPending()) {
@@ -387,6 +411,7 @@ class SalarySheetController extends Controller
         if ($request->expectsJson()) {
             return response()->json([
                 'message' => $message,
+                'payout_url' => $status === 'approved' ? route('salary-sheets.payout-excel', $sheet) : null,
                 'decision' => view('operations.salary-sheets._decision', [
                     'sheet' => $sheet,
                     'canDecide' => true,
@@ -443,20 +468,59 @@ class SalarySheetController extends Controller
         return $query->latest('id')->paginate(\App\Support\PageSize::resolve($request, 12))->withQueryString();
     }
 
-    private function peopleFor(Request $request, int $departmentId)
+    /**
+     * @return array{0: ?Carbon, 1: ?Carbon}
+     */
+    private function resolveRange(mixed $starts, mixed $ends): array
     {
-        return $this->activeEmployees()
+        try {
+            if (! $starts || ! $ends) {
+                return [null, null];
+            }
+            $start = Carbon::parse((string) $starts)->startOfDay();
+            $end = Carbon::parse((string) $ends)->startOfDay();
+            if ($end->lt($start) || $end->gt($start->copy()->addDays(30))) {
+                return [null, null];
+            }
+
+            return [$start, $end];
+        } catch (\Throwable) {
+            return [null, null];
+        }
+    }
+
+    private function peopleFor(Request $request, int $departmentId, ?Carbon $start = null, ?Carbon $end = null)
+    {
+        $people = $this->activeEmployees()
             ->where('department_id', $departmentId)
-            ->with('currentSalary')
+            ->with(['currentSalary', 'workHour', 'department.workHour', 'shiftSpans'])
             ->reorder('employees.employee_code')
             ->get([
                 'employees.id',
+                'employees.company_id',
+                'employees.department_id',
+                'employees.joining_date',
                 'employees.employee_code',
                 'employees.first_name',
                 'employees.middle_name',
                 'employees.last_name',
                 'employees.salary_type',
             ]);
+
+        if ($start && $end) {
+            $piecePeople = $people->filter(fn ($person) => $person->isPieceSalary())->values();
+            $summaries = $this->pay->pieceAttendanceSummaries($piecePeople, $start, $end);
+            foreach ($piecePeople as $person) {
+                $person->setAttribute('attendance_summary', $summaries[(int) $person->id] ?? [
+                    'present' => 0,
+                    'absent' => 0.0,
+                    'leave' => 0.0,
+                    'attended_minutes' => 0,
+                ]);
+            }
+        }
+
+        return $people;
     }
 
     /**
@@ -464,7 +528,7 @@ class SalarySheetController extends Controller
      */
     private function attendancePayload(Request $request): array|RedirectResponse
     {
-        $this->authorizeAny('salary.view', 'salary.manage', 'salary.manage', 'attendance.view');
+        $this->authorizeAny('salary.view', 'salary.manage', 'attendance.view');
         $data = $request->validate([
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
@@ -485,7 +549,7 @@ class SalarySheetController extends Controller
         $people = $this->activeEmployees()
             ->where('department_id', $department->id)
             ->whereIn('id', $data['employee_ids'])
-            ->with(['department', 'employeeType'])
+            ->with(['department.workHour', 'employeeType', 'workHour', 'shiftSpans'])
             ->reorder('employees.employee_code')
             ->get([
                 'employees.id',
@@ -512,7 +576,7 @@ class SalarySheetController extends Controller
         }
 
         $rows = $people->map(function ($person) use ($start, $end) {
-            $pay = $this->pay->range($person, $start, $end);
+            $pay = $this->pay->range($person, $start, $end, $person->isPieceSalary());
             $days = $pay['days'];
             $present = collect($days)->filter(fn ($cell) => ($cell['status'] ?? '') === 'P')->count();
             $absent = collect($days)->filter(fn ($cell) => ($cell['status'] ?? '') === 'A')->count();

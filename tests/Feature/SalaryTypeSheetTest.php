@@ -17,7 +17,7 @@ class SalaryTypeSheetTest extends TestCase
         $this->seedAccess();
     }
 
-    public function test_generate_requires_hours_type_and_monthly_amount(): void
+    public function test_piece_employees_require_salary_before_generate_and_support_mixed_sheet_and_attendance_list(): void
     {
         $org = $this->makeCompany('STY');
         $hr = $this->makeUser('hr-admin', $org['company']);
@@ -31,27 +31,30 @@ class SalaryTypeSheetTest extends TestCase
             'effective_from' => '2026-11-01',
         ]);
 
+        // Index uses a single range date picker (with hidden starts_on/ends_on) and direct Salary field (no Pieces/Rate inputs).
         $this->actingAsScoped($hr)
-            ->post(route('salary-sheets.store'), [
-                'starts_on' => '2026-11-01',
-                'ends_on' => '2026-11-07',
-                'department_id' => $org['department']->id,
-                'employee_ids' => [$piece->id],
-            ])
-            ->assertRedirect(route('salary-sheets.attendance', [
-                'starts_on' => '2026-11-01',
-                'ends_on' => '2026-11-07',
-                'department_id' => $org['department']->id,
-                'employee_ids' => [$piece->id],
-            ]));
+            ->get(route('salary-sheets.index', ['department_id' => $org['department']->id]))
+            ->assertOk()
+            ->assertSee('id="sgDateRange"', false)
+            ->assertSee('id="sgStartsOn"', false)
+            ->assertSee('id="sgEndsOn"', false)
+            ->assertSee('type="hidden" name="starts_on"', false)
+            ->assertSee('type="hidden" name="ends_on"', false)
+            ->assertSee('piece_amounts['.$piece->id.']', false)
+            ->assertDontSee('id="sgMonth"', false)
+            ->assertDontSee('piece_counts[', false)
+            ->assertDontSee('piece_rates[', false);
+
+        // Attendance list button route still works directly for piece-only employees without salary.
+        $query = [
+            'starts_on' => '2026-11-01',
+            'ends_on' => '2026-11-07',
+            'department_id' => $org['department']->id,
+            'employee_ids' => [$piece->id],
+        ];
 
         $this->actingAsScoped($hr)
-            ->get(route('salary-sheets.attendance', [
-                'starts_on' => '2026-11-01',
-                'ends_on' => '2026-11-07',
-                'department_id' => $org['department']->id,
-                'employee_ids' => [$piece->id],
-            ]))
+            ->get(route('salary-sheets.attendance', $query))
             ->assertOk()
             ->assertSee('Attendance list')
             ->assertSee('PCE')
@@ -64,13 +67,6 @@ class SalaryTypeSheetTest extends TestCase
             ->assertSee('Gate pass')
             ->assertSee('Early Leave');
 
-        $query = [
-            'starts_on' => '2026-11-01',
-            'ends_on' => '2026-11-07',
-            'department_id' => $org['department']->id,
-            'employee_ids' => [$piece->id],
-        ];
-
         $this->actingAsScoped($hr)
             ->get(route('salary-sheets.attendance.excel', $query))
             ->assertOk()
@@ -80,6 +76,17 @@ class SalaryTypeSheetTest extends TestCase
             ->get(route('salary-sheets.attendance.pdf', $query))
             ->assertOk();
 
+        // Checked piece-based employee without piece salary must fail validation asking to add salary first.
+        $this->actingAsScoped($hr)
+            ->post(route('salary-sheets.store'), [
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-07',
+                'department_id' => $org['department']->id,
+                'employee_ids' => [$ready->id, $piece->id],
+            ])
+            ->assertSessionHasErrors(['employee_ids', 'piece_amounts.'.$piece->id]);
+
+        // Hours-based employee without monthly salary still fails validation.
         $this->actingAsScoped($hr)
             ->post(route('salary-sheets.store'), [
                 'starts_on' => '2026-11-01',
@@ -89,17 +96,195 @@ class SalaryTypeSheetTest extends TestCase
             ])
             ->assertSessionHasErrors('employee_ids');
 
+        // Mixed Hours + Piece generation with direct piece salary creates ONE sheet with both people.
         $this->actingAsScoped($hr)
             ->post(route('salary-sheets.store'), [
                 'starts_on' => '2026-11-01',
                 'ends_on' => '2026-11-07',
                 'department_id' => $org['department']->id,
                 'employee_ids' => [$ready->id, $piece->id],
+                'piece_amounts' => [$piece->id => 6000],
             ])
             ->assertRedirect();
 
-        $this->assertDatabaseHas('salary_sheet_lines', ['employee_id' => $ready->id]);
-        $this->assertDatabaseMissing('salary_sheet_lines', ['employee_id' => $piece->id]);
+        $sheet = \App\Models\SalarySheet::query()->latest('id')->firstOrFail();
+        $this->assertDatabaseHas('salary_sheet_lines', ['salary_sheet_id' => $sheet->id, 'employee_id' => $ready->id]);
+        $this->assertDatabaseHas('salary_sheet_lines', ['salary_sheet_id' => $sheet->id, 'employee_id' => $piece->id, 'earned' => 6000, 'net' => 6000]);
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.show', $sheet))
+            ->assertOk()
+            ->assertSee('Piece based')
+            ->assertSee('Hours based')
+            ->assertSee('6,000.00');
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.excel', $sheet))
+            ->assertOk()
+            ->assertHeader('content-disposition');
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.pdf', $sheet))
+            ->assertOk();
+    }
+
+    public function test_approved_sheet_unlocks_clean_payout_excel_for_bank_transfer(): void
+    {
+        $org = $this->makeCompany('PAY');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $accounts = $this->makeUser('accounts', $org['company']);
+        $one = $this->makeEmployee($org, 'BK1');
+        $two = $this->makeEmployee($org, 'BK2');
+        $two->update(['salary_type' => 'piece']);
+
+        \App\Models\EmployeeBankAccount::query()->create([
+            'employee_id' => $one->id,
+            'beneficiary_name' => 'Alpha Account Holder',
+            'bank_name' => 'State Bank',
+            'account_number' => '0012345678901234',
+            'account_last4' => '1234',
+            'ifsc' => 'SBIN0001234',
+            'effective_from' => '2026-11-01',
+            'is_active' => true,
+        ]);
+        \App\Models\EmployeeBankAccount::query()->create([
+            'employee_id' => $two->id,
+            'beneficiary_name' => 'Beta Holder',
+            'bank_name' => 'HDFC Bank',
+            'account_number' => '50100987654321',
+            'account_last4' => '4321',
+            'ifsc' => 'HDFC0000456',
+            'effective_from' => '2026-11-01',
+            'is_active' => true,
+        ]);
+
+        $sheet = \App\Models\SalarySheet::query()->create([
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'created_by' => $hr->id,
+            'title' => '7D Department',
+            'starts_on' => '2026-11-01',
+            'ends_on' => '2026-11-07',
+            'status' => 'pending',
+        ]);
+        \App\Models\SalarySheetLine::query()->create([
+            'salary_sheet_id' => $sheet->id,
+            'employee_id' => $one->id,
+            'earned' => 15000,
+            'net' => 14500.50,
+            'days' => [],
+            'breakdown' => ['salary_type' => 'hours', 'cutoff' => 500],
+        ]);
+        \App\Models\SalarySheetLine::query()->create([
+            'salary_sheet_id' => $sheet->id,
+            'employee_id' => $two->id,
+            'earned' => 6200,
+            'net' => 6200,
+            'days' => [],
+            'breakdown' => ['salary_type' => 'piece', 'piece_count' => 124],
+        ]);
+
+        // Pending sheet cannot download payout Excel and button URL is absent.
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.index'))
+            ->assertOk()
+            ->assertDontSee(route('salary-sheets.payout-excel', $sheet), false);
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.payout-excel', $sheet))
+            ->assertStatus(422);
+
+        // Approve the sheet.
+        $this->actingAsScoped($accounts)
+            ->postJson(route('salary-sheets.approve', $sheet))
+            ->assertOk()
+            ->assertJsonPath('payout_url', route('salary-sheets.payout-excel', $sheet));
+
+        // Button now visible on history row & show page.
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.index'))
+            ->assertOk()
+            ->assertSee(route('salary-sheets.payout-excel', $sheet), false)
+            ->assertSee('Payout Excel');
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.show', $sheet))
+            ->assertOk()
+            ->assertSee(route('salary-sheets.payout-excel', $sheet), false);
+
+        // Download payout Excel and verify exact 6 columns & contents.
+        $response = $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.payout-excel', $sheet));
+        $response->assertOk();
+
+        ob_start();
+        $response->sendContent();
+        $binary = ob_get_clean();
+
+        $tmp = tempnam(sys_get_temp_dir(), 'payout_');
+        file_put_contents($tmp, $binary);
+        try {
+            $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp);
+            $tab = $book->getActiveSheet();
+            $this->assertSame(1, $book->getSheetCount());
+            $this->assertSame('Employee Code', $tab->getCell('A1')->getValue());
+            $this->assertSame('Name', $tab->getCell('B1')->getValue());
+            $this->assertSame('IFSC Code', $tab->getCell('C1')->getValue());
+            $this->assertSame('Account Holder Name', $tab->getCell('D1')->getValue());
+            $this->assertSame('Account Number', $tab->getCell('E1')->getValue());
+            $this->assertSame('Net Salary', $tab->getCell('F1')->getValue());
+            $this->assertNull($tab->getCell('G1')->getValue());
+
+            $this->assertSame($one->employee_code, $tab->getCell('A2')->getValue());
+            $this->assertSame('SBIN0001234', $tab->getCell('C2')->getValue());
+            $this->assertSame('Alpha Account Holder', $tab->getCell('D2')->getValue());
+            $this->assertSame('0012345678901234', (string) $tab->getCell('E2')->getValue());
+            $this->assertSame(14500.5, (float) $tab->getCell('F2')->getValue());
+
+            $this->assertSame($two->employee_code, $tab->getCell('A3')->getValue());
+            $this->assertSame('HDFC0000456', $tab->getCell('C3')->getValue());
+            $this->assertSame('Beta Holder', $tab->getCell('D3')->getValue());
+            $this->assertSame('50100987654321', (string) $tab->getCell('E3')->getValue());
+            $this->assertSame(6200.0, (float) $tab->getCell('F3')->getValue());
+        } finally {
+            @unlink($tmp);
+        }
+
+        // Single-person approved sheet also exports the same clean 6-column Payout Excel.
+        $singleSheet = \App\Models\SalarySheet::query()->create([
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'created_by' => $hr->id,
+            'title' => 'Single Piece Person',
+            'starts_on' => '2026-11-01',
+            'ends_on' => '2026-11-07',
+            'status' => 'approved',
+        ]);
+        \App\Models\SalarySheetLine::query()->create([
+            'salary_sheet_id' => $singleSheet->id,
+            'employee_id' => $two->id,
+            'earned' => 4500,
+            'net' => 4500,
+            'days' => [],
+            'breakdown' => ['salary_type' => 'piece'],
+        ]);
+
+        $singleResp = $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.payout-excel', $singleSheet));
+        $singleResp->assertOk();
+        ob_start();
+        $singleResp->sendContent();
+        $singleBin = ob_get_clean();
+        $singleTmp = tempnam(sys_get_temp_dir(), 'payout_single_');
+        file_put_contents($singleTmp, $singleBin);
+        try {
+            $singleBook = \PhpOffice\PhpSpreadsheet\IOFactory::load($singleTmp);
+            $singleTab = $singleBook->getActiveSheet();
+            $this->assertSame($two->employee_code, $singleTab->getCell('A2')->getValue());
+            $this->assertSame('50100987654321', (string) $singleTab->getCell('E2')->getValue());
+            $this->assertSame(4500.0, (float) $singleTab->getCell('F2')->getValue());
+            $this->assertNull($singleTab->getCell('A3')->getValue());
+        } finally {
+            @unlink($singleTmp);
+        }
     }
 
     public function test_piece_based_person_cannot_save_monthly_salary(): void
@@ -170,5 +355,44 @@ class SalaryTypeSheetTest extends TestCase
 
         $this->assertDatabaseMissing('salary_sheets', ['id' => $sheet->id]);
         $this->assertDatabaseMissing('salary_sheet_lines', ['salary_sheet_id' => $sheet->id]);
+    }
+
+    public function test_piece_batch_attendance_summaries_match_pay_day_math_range(): void
+    {
+        $org = $this->makeCompany('BAT');
+        $pieceOne = $this->makeEmployee($org, 'PB1');
+        $pieceTwo = $this->makeEmployee($org, 'PB2');
+        $pieceOne->update(['salary_type' => 'piece']);
+        $pieceTwo->update(['salary_type' => 'piece']);
+
+        \App\Models\AttendanceDay::query()->create([
+            'employee_id' => $pieceOne->id,
+            'work_date' => '2026-11-02',
+            'punch_in' => '09:05:00',
+            'punch_out' => '18:00:00',
+            'minutes_worked' => 535,
+        ]);
+        \App\Models\AttendanceDay::query()->create([
+            'employee_id' => $pieceTwo->id,
+            'work_date' => '2026-11-02',
+            'punch_in' => '09:00:00',
+            'punch_out' => '18:00:00',
+            'minutes_worked' => 540,
+        ]);
+
+        $from = \Carbon\Carbon::parse('2026-11-02')->startOfDay();
+        $to = \Carbon\Carbon::parse('2026-11-04')->startOfDay();
+        $math = app(\App\Services\Operations\PayDayMath::class);
+
+        $batch = $math->pieceAttendanceSummaries(collect([$pieceOne, $pieceTwo]), $from, $to);
+        $singleOne = $math->range($pieceOne, $from, $to, true);
+
+        $this->assertSame(
+            collect($singleOne['days'])->filter(fn ($cell) => ($cell['status'] ?? '') === 'P')->count(),
+            $batch[$pieceOne->id]['present']
+        );
+        $this->assertSame((float) $singleOne['absence_days'], $batch[$pieceOne->id]['absent']);
+        $this->assertSame((int) $singleOne['attended_minutes'], $batch[$pieceOne->id]['attended_minutes']);
+        $this->assertSame(540, $batch[$pieceTwo->id]['attended_minutes']);
     }
 }
