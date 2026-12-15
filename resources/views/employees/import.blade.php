@@ -186,8 +186,24 @@
 @endsection
 
 @push('scripts')
+@php
+    $eiText = [
+        'chooseTitle' => __('Click to choose spreadsheet or drag & drop here'),
+        'chooseMeta' => __('Accepted formats: .xlsx, .xls, .csv (max 5 MB, up to 500 rows per batch)'),
+        'readyMeta' => __('Ready to preview or import'),
+        'checking' => __('Checking file...'),
+        'importing' => __('Importing...'),
+        'previewTitle' => __('Preview rows'),
+        'importedTitle' => __('Imported summary'),
+        'checkedTitle' => __('Rows checked'),
+        'checkedSub' => __('Fix the highlighted error rows and try again.'),
+        'employeeBase' => url('employees'),
+        'templateBase' => route('employees.import.template'),
+    ];
+@endphp
 <script>
 (function ($) {
+    var txt = {{ \Illuminate\Support\Js::from($eiText) }};
     var form = $('#eiImportForm');
     var fileInput = document.getElementById('eiFile');
     var dropzone = document.getElementById('eiDropzone');
@@ -200,7 +216,7 @@
     var errorList = $('#eiErrorList');
     var previewCard = $('#eiPreviewCard');
     var previewBody = $('#eiPreviewBody');
-    var templateBase = @json(route('employees.import.template'));
+    var templateBase = txt.templateBase;
     var busy = false;
 
     function esc(text) {
@@ -209,8 +225,8 @@
 
     function setFileUI(file) {
         if (!file) {
-            $('#eiFileTitle').text(@json(__('Click to choose spreadsheet or drag & drop here')));
-            $('#eiFileMeta').text(@json(__('Accepted formats: .xlsx, .xls, .csv (max 5 MB, up to 500 rows per batch)')));
+            $('#eiFileTitle').text(txt.chooseTitle);
+            $('#eiFileMeta').text(txt.chooseMeta);
             dropzone.classList.remove('has-file');
             clearBtn.hidden = true;
             previewBtn.prop('disabled', true);
@@ -220,7 +236,7 @@
         var sizeKb = Math.max(1, Math.round(file.size / 1024));
         var sizeText = sizeKb >= 1024 ? (sizeKb / 1024).toFixed(2) + ' MB' : sizeKb + ' KB';
         $('#eiFileTitle').text(file.name);
-        $('#eiFileMeta').text(sizeText + ' · ' + @json(__('Ready to preview or import')));
+        $('#eiFileMeta').text(sizeText + ' · ' + txt.readyMeta);
         dropzone.classList.add('has-file');
         clearBtn.hidden = false;
         previewBtn.prop('disabled', false);
@@ -253,7 +269,7 @@
                 : '<span class="b ok">New</span>';
             var saved = savedMap[String(r.employee_id || '').toUpperCase()];
             var nameHtml = saved
-                ? '<a class="ei-emp-link" href="' + esc(@json(url('employees')) + '/' + saved.id) + '">' + esc(r.full_name) + '</a>'
+                ? '<a class="ei-emp-link" href="' + esc(txt.employeeBase + '/' + saved.id) + '">' + esc(r.full_name) + '</a>'
                 : esc(r.full_name || '—');
             var statusHtml = hasErr
                 ? '<span class="b er" title="' + esc(r.errors.join(', ')) + '">Error</span>'
@@ -288,7 +304,7 @@
         submitBtn.prop('disabled', true);
         var originalSubmitText = submitBtn.html();
         var originalPreviewText = previewBtn.html();
-        (dryRun ? previewBtn : submitBtn).text(dryRun ? @json(__('Checking file...')) : @json(__('Importing...')));
+        (dryRun ? previewBtn : submitBtn).text(dryRun ? txt.checking : txt.importing);
 
         var fd = new FormData(form[0]);
         fd.set('dry_run', dryRun ? '1' : '0');
@@ -307,7 +323,7 @@
                 '<b>' + esc(res.message || 'Done') + '</b>'
                 + (dryRun ? ' <span>Click <b>Import &amp; update now</b> to apply these changes.</span>' : '')
             );
-            $('#eiPreviewTitle').text(dryRun ? @json(__('Preview rows')) : @json(__('Imported summary')));
+            $('#eiPreviewTitle').text(dryRun ? txt.previewTitle : txt.importedTitle);
             $('#eiPreviewSub').text((res.created || 0) + ' new · ' + (res.updated || 0) + ' existing update');
             $('#eiGoEmployees').prop('hidden', !!dryRun);
             renderRows(res.preview || [], res.saved || []);
@@ -327,8 +343,8 @@
                 errorList.append('<li>' + esc(err) + '</li>');
             });
             if (json.preview && json.preview.length) {
-                $('#eiPreviewTitle').text(@json(__('Rows checked')));
-                $('#eiPreviewSub').text(@json(__('Fix the highlighted error rows and try again.')));
+                $('#eiPreviewTitle').text(txt.checkedTitle);
+                $('#eiPreviewSub').text(txt.checkedSub);
                 $('#eiGoEmployees').prop('hidden', true);
                 renderRows(json.preview, []);
             }
