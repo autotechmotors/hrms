@@ -533,6 +533,7 @@
         if (!deptSelect.length || !deptHint.length) return;
         if (!match || !match.department_id) {
             if (!manualDeptLocked) {
+                deptSelect.val('').trigger('change.select2');
                 deptHint.text(@json(__('No pattern rule matched — please select a department.'))).css('color', '');
             }
             return;
@@ -541,9 +542,9 @@
             ? @json(__('Auto-matched:')) + ' ' + match.pattern_label + ' \u2192 ' + match.department_name
             : @json(__('Default fallback:')) + ' ' + match.department_name;
 
-        if (!manualDeptLocked && (match.matched || !deptSelect.val())) {
+        if (!manualDeptLocked) {
             suppressDeptChange = true;
-            deptSelect.val(String(match.department_id)).trigger('change');
+            deptSelect.val(String(match.department_id)).trigger('change.select2');
             suppressDeptChange = false;
             deptHint.text(label).css('color', match.matched ? '#15803d' : '');
         } else {
@@ -556,6 +557,9 @@
         manualDeptLocked = Boolean(deptSelect.val());
         if (manualDeptLocked) {
             deptHint.text(@json(__('Manual department selected.'))).css('color', '');
+        } else {
+            deptHint.text(@json(__('Auto-assigned from Employee ID when matched.'))).css('color', '');
+            runCodeCheck();
         }
     });
 
@@ -585,6 +589,12 @@
         if (raw === '' && initialCode === '') {
             verifiedCode = '';
             setCodeStatus('neutral', @json(__('Set a custom ID or leave blank to auto-generate.')));
+            if (!manualDeptLocked && deptSelect.length) {
+                suppressDeptChange = true;
+                deptSelect.val('').trigger('change.select2');
+                suppressDeptChange = false;
+                deptHint.text(@json(__('Auto-assigned from Employee ID when matched.'))).css('color', '');
+            }
             if (onDone) onDone(true);
             return;
         }
@@ -626,7 +636,7 @@
         }
         codeTimer = window.setTimeout(function () {
             runCodeCheck();
-        }, 220);
+        }, 150);
     });
 
     codeInput.on('blur', function () {
@@ -636,6 +646,10 @@
             runCodeCheck();
         }
     });
+
+    if (!ignoreId && String(codeInput.val() || '').trim() !== '' && !deptSelect.val()) {
+        runCodeCheck();
+    }
 
     form.on('submit', function (e) {
         if (form.data('code-verified-submit')) return;

@@ -17,6 +17,7 @@
             <button class="btn" type="button" data-door="out_door_closed" data-value="0">{{ __('OUT Open') }}</button>
             <button class="btn" type="button" data-door="out_door_closed" data-value="1">{{ __('OUT Close') }}</button>
             <button class="btn" type="button" data-sync-bulk="1">{{ __('Sync face & finger') }}</button>
+            <button class="btn pr" type="button" data-bulk-assign-toggle="1" aria-expanded="false" aria-controls="elBulkAssignPanel"><x-i name="pen" :size="13" /> {{ __('Assign Role / Parent / Person') }}</button>
             <span class="el-bulk-progress"></span>
         </div>
     @endif
@@ -60,8 +61,9 @@
                     $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
                     $parentEmp = $employee->manager;
                     $assignInfo = $assignedCounts[$employee->id] ?? ['direct' => 0, 'total' => 0];
+                    $rowHasChild = (bool) (($employee->role ?? $employee->user?->roles?->first())?->appearsInManagerList());
                 @endphp
-                <tr class="{{ $pending ? 'el-pending' : '' }} {{ $blocked ? 'el-blocked' : '' }}" data-employee-row="{{ $employee->id }}">
+                <tr class="{{ $pending ? 'el-pending' : '' }} {{ $blocked ? 'el-blocked' : '' }}" data-employee-row="{{ $employee->id }}" data-has-child="{{ $rowHasChild ? '1' : '0' }}">
                     @if($canBlock)
                         <td class="el-pick"><input type="checkbox" class="el-pick-row" value="{{ $employee->id }}" aria-label="{{ __('Select :name', ['name' => $employee->full_name]) }}"></td>
                     @endif
@@ -202,8 +204,9 @@
                 $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
                 $parentEmp = $employee->manager;
                 $assignInfo = $assignedCounts[$employee->id] ?? ['direct' => 0, 'total' => 0];
+                $rowHasChild = (bool) (($employee->role ?? $employee->user?->roles?->first())?->appearsInManagerList());
             @endphp
-            <article class="el-card {{ $pending ? 'el-pending' : '' }} {{ $blocked ? 'el-blocked' : '' }}" data-employee-row="{{ $employee->id }}">
+            <article class="el-card {{ $pending ? 'el-pending' : '' }} {{ $blocked ? 'el-blocked' : '' }}" data-employee-row="{{ $employee->id }}" data-has-child="{{ $rowHasChild ? '1' : '0' }}">
                 @if($canBlock)
                     <label class="el-pick el-card-pick"><input type="checkbox" class="el-pick-row" value="{{ $employee->id }}" aria-label="{{ __('Select :name', ['name' => $employee->full_name]) }}"> {{ __('Select') }}</label>
                 @endif

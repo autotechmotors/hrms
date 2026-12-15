@@ -514,7 +514,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 width: '100%',
                 dropdownParent: jQuery(document.body),
                 minimumResultsForSearch: (alwaysSearch || optionCount > 5) ? 0 : Infinity,
-                placeholder: blank.length ? blank.text() : undefined,
+                placeholder: select.attr('data-placeholder') || (blank.length ? blank.text() : undefined),
                 scrollAfterSelect: false,
             });
             el.setAttribute('tabindex', '-1');
@@ -999,6 +999,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const did = String(deptId || '');
         host.attr('data-active-role', rid).attr('data-active-dept', did);
         if (loaded) renderTree(rid, did);
+    };
+
+    window.__hrmsReloadSidebarEmployeeTree = function () {
+        if (loaded) {
+            loadTree(false);
+        }
     };
 
     const autoOpen = String(host.attr('data-auto-open')) === '1' || localStorage.getItem(storageKey) === '1';

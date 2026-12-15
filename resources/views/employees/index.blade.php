@@ -77,6 +77,66 @@
             </div>
         </form>
 
+        @if($canEdit)
+            <div class="el-bulk-assign" id="elBulkAssignPanel" data-url="{{ route('employees.bulk-assign') }}" data-options-url="{{ route('employees.bulk-assign.options') }}" hidden>
+                <div class="el-ba-head">
+                    <div class="el-ba-title">
+                        <b>{{ __('Bulk assign Role, Parent & Team') }}</b>
+                        <span class="b" id="elBulkAssignBadge">{{ __('0 selected') }}</span>
+                        <small>{{ __('Departments auto-fill from Employee ID. Leave Role/Parent on "Keep existing" to skip changing them.') }}</small>
+                    </div>
+                    <button class="ib" type="button" id="elBulkAssignClose" aria-label="{{ __('Close bulk assign') }}">×</button>
+                </div>
+                <div class="el-ba-grid">
+                    <div class="el-ba-field">
+                        <label for="bulkAssignRole">{{ __('Role') }}</label>
+                        <select id="bulkAssignRole" class="form-select" data-search>
+                            <option value="" data-has-parent="1" data-has-child="0">{{ __('— Keep existing role —') }}</option>
+                            <option value="__clear__" data-has-parent="0" data-has-child="0">{{ __('× Clear role (No role)') }}</option>
+                            @foreach($assignRoles as $roleOption)
+                                <option
+                                    value="{{ $roleOption->id }}"
+                                    data-has-parent="{{ $roleOption->has_parent ? '1' : '0' }}"
+                                    data-has-child="{{ $roleOption->has_child ? '1' : '0' }}"
+                                >{{ $roleOption->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="el-ba-field" id="bulkAssignParentWrap">
+                        <label for="bulkAssignParent">{{ __('Parent / Reporting Manager') }}</label>
+                        <select id="bulkAssignParent" class="form-select" data-search>
+                            <option value="">{{ __('— Keep existing parent —') }}</option>
+                            <option value="__clear__">{{ __('× Clear parent (None)') }}</option>
+                        </select>
+                    </div>
+                    <div class="el-ba-field el-ba-children" id="bulkAssignChildrenWrap" hidden>
+                        <label for="bulkAssignChildren">{{ __('Assign Person (Under this role)') }}</label>
+                        <select
+                            id="bulkAssignChildren"
+                            class="form-select"
+                            multiple
+                            data-search
+                            data-placeholder="{{ __('Search & choose employees to assign under this person...') }}"
+                        ></select>
+                        <small class="el-ba-note" id="bulkAssignChildrenHint">{{ __('Pick 1 employee row above to assign subordinates under them.') }}</small>
+                    </div>
+                    <div class="el-ba-field">
+                        <label for="bulkAssignReason">{{ __('Reason (optional)') }}</label>
+                        <input type="text" id="bulkAssignReason" class="form-control" maxlength="255" placeholder="{{ __('Bulk update from employees list') }}">
+                    </div>
+                    <div class="el-ba-act">
+                        <button type="button" class="btn pr" id="elBulkAssignApply">
+                            <x-i name="check" :size="14" /> {{ __('Apply changes') }}
+                        </button>
+                    </div>
+                </div>
+                <div class="el-ba-foot">
+                    <span class="el-ba-progress" id="elBulkAssignProgress"></span>
+                    <div class="el-ba-msg" id="elBulkAssignMsg" hidden></div>
+                </div>
+            </div>
+        @endif
+
         <div class="el-wrap" id="employeeResults" data-view="list">
             @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? []])
         </div>
@@ -140,8 +200,30 @@
 @endsection
 
 @push('scripts')
+@php
+    $elBulkText = [
+        'selectedSuffix' => __('selected'),
+        'selectPeopleFirst' => __('Select employees first.'),
+        'pickChangeFirst' => __('Choose at least one change: Role, Parent, or Assign Person.'),
+        'confirmAssign' => __('Apply changes to :count? (:changes)'),
+        'applyLabel' => __('Apply changes'),
+        'labelRole' => __('Role'),
+        'labelParent' => __('Parent'),
+        'labelAssign' => __('Assign Person'),
+        'childHintReady' => __('Search and choose one or multiple employees to assign under this selected person.'),
+        'childHintSingleOnly' => __('Select exactly 1 employee row above to assign subordinates under them.'),
+        'updatedWord' => __('updated'),
+        'assignedWord' => __('assigned'),
+        'unchangedWord' => __('unchanged'),
+        'skippedWord' => __('skipped'),
+        'doneFallback' => __('Bulk assignment completed.'),
+        'preparing' => __('Loading matching employees...'),
+        'genericError' => __('Bulk update could not be saved. Try again.'),
+    ];
+@endphp
 <script>
 (function ($) {
+    const elBulkText = {{ \Illuminate\Support\Js::from($elBulkText) }};
     const root = $('#employeeList');
     if (!root.length) return;
 
@@ -222,6 +304,7 @@
             }
             bindRowActions();
             paintFilterMark();
+            paintPickCount();
             if (typeof window.__hrmsSyncSidebarEmployeeTree === 'function') {
                 window.__hrmsSyncSidebarEmployeeTree(
                     form.find('[name="role_id"]').val(),
@@ -362,6 +445,15 @@
         const total = parseInt(results.find('.el-body').attr('data-total') || '0', 10);
         const count = everyone ? total : selectedIds().length;
         results.find('.el-bulk-count').text(count ? count + ' selected' : '');
+        const badge = $('#elBulkAssignBadge');
+        if (badge.length) {
+            badge.text(count + ' ' + elBulkText.selectedSuffix).toggleClass('ok', count > 0);
+        }
+        const assignOpen = $('#elBulkAssignPanel').length && !$('#elBulkAssignPanel').prop('hidden');
+        results.find('[data-bulk-assign-toggle]')
+            .attr('aria-expanded', assignOpen ? 'true' : 'false')
+            .toggleClass('is-open', assignOpen);
+        syncBulkAssignControls();
     }
 
     results.on('change', '.el-pick-all', function () {
@@ -379,6 +471,385 @@
         }
         return message;
     }
+
+    let bulkParentsLoaded = false;
+
+    function syncBulkAssignControls() {
+        const panel = $('#elBulkAssignPanel');
+        if (!panel.length) return;
+
+        const roleEl = $('#bulkAssignRole');
+        const parentWrap = $('#bulkAssignParentWrap');
+        const parentEl = $('#bulkAssignParent');
+        const childrenWrap = $('#bulkAssignChildrenWrap');
+        const childrenEl = $('#bulkAssignChildren');
+        const childrenHint = $('#bulkAssignChildrenHint');
+
+        const roleVal = String(roleEl.val() || '');
+        const selectedOpt = roleEl.find('option:selected');
+        const hasParent = selectedOpt.attr('data-has-parent') === '1';
+        const hasChild = selectedOpt.attr('data-has-child') === '1';
+
+        const showParent = roleVal === '' || (roleVal !== '__clear__' && hasParent);
+        parentWrap.prop('hidden', !showParent);
+        if (!showParent && parentEl.val() !== '') {
+            parentEl.val('').trigger('change.select2');
+        } else if (showParent && !panel.prop('hidden') && !parentEl.hasClass('select2-hidden-accessible')) {
+            if (window.HRMS && typeof window.HRMS.initSelect2 === 'function') {
+                window.HRMS.initSelect2(parentWrap[0]);
+            }
+        }
+
+        const everyone = results.find('.el-bulk-all').is(':checked');
+        const scope = results.attr('data-view') === 'block' ? '.el-card' : '.el-table';
+        const checkedBoxes = results.find(scope + ' .el-pick-row:checked');
+        const total = parseInt(results.find('.el-body').attr('data-total') || '0', 10);
+        const count = everyone ? total : checkedBoxes.length;
+
+        let allCheckedHaveChild = false;
+        if (!everyone && checkedBoxes.length > 0) {
+            allCheckedHaveChild = checkedBoxes.toArray().every(function (box) {
+                return $(box).closest('[data-employee-row]').attr('data-has-child') === '1';
+            });
+        }
+
+        const showChildren = roleVal === ''
+            ? (!everyone && checkedBoxes.length > 0 && allCheckedHaveChild)
+            : (roleVal !== '__clear__' && hasChild);
+
+        childrenWrap.prop('hidden', !showChildren);
+        if (!showChildren) {
+            if ((childrenEl.val() || []).length) {
+                childrenEl.val([]).trigger('change.select2');
+            }
+            return;
+        }
+
+        const singleMode = !everyone && count === 1;
+        childrenEl.prop('disabled', !singleMode);
+        if (!singleMode && (childrenEl.val() || []).length) {
+            childrenEl.val([]).trigger('change.select2');
+        }
+        if (childrenHint.length) {
+            childrenHint.text(singleMode ? elBulkText.childHintReady : elBulkText.childHintSingleOnly)
+                .toggleClass('is-warn', !singleMode);
+        }
+        if (!panel.prop('hidden') && !childrenEl.hasClass('select2-hidden-accessible')) {
+            if (window.HRMS && typeof window.HRMS.initSelect2 === 'function') {
+                window.HRMS.initSelect2(childrenWrap[0]);
+            }
+        } else if (childrenEl.hasClass('select2-hidden-accessible')) {
+            childrenEl.trigger('change.select2');
+        }
+    }
+
+    $('#bulkAssignRole').on('change', syncBulkAssignControls);
+
+    results.on('click', '[data-bulk-assign-toggle]', function () {
+        const panel = $('#elBulkAssignPanel');
+        if (!panel.length) return;
+        const willOpen = panel.prop('hidden');
+        panel.prop('hidden', !willOpen);
+        if (willOpen) {
+            syncBulkAssignControls();
+            if (window.HRMS && typeof window.HRMS.initSelect2 === 'function') {
+                window.HRMS.initSelect2(panel[0]);
+            }
+            if (!bulkParentsLoaded) {
+                const optionsUrl = panel.data('optionsUrl');
+                if (optionsUrl) {
+                    $.getJSON(optionsUrl).done(function (res) {
+                        bulkParentsLoaded = true;
+                        if (res) {
+                            refreshBulkOptionLists(res.parent_options || null, null, res.child_options || null);
+                        }
+                    });
+                }
+            }
+        }
+        paintPickCount();
+    });
+
+    $('#elBulkAssignClose').on('click', function () {
+        $('#elBulkAssignPanel').prop('hidden', true);
+        paintPickCount();
+    });
+
+    function refreshBulkOptionLists(parentOptions, filterRoles, childOptions) {
+        if (Array.isArray(parentOptions)) {
+            const parentEl = $('#bulkAssignParent');
+            if (parentEl.length) {
+                const prev = String(parentEl.val() || '');
+                parentEl.find('option').filter(function () {
+                    const v = String(this.value || '');
+                    return v !== '' && v !== '__clear__';
+                }).remove();
+                parentOptions.forEach(function (item) {
+                    $('<option>').val(String(item.id)).text(item.label).appendTo(parentEl);
+                });
+                parentEl.val(prev && parentEl.find('option[value="' + prev.replace(/"/g, '') + '"]').length ? prev : '');
+                if (parentEl.data('select2')) parentEl.trigger('change.select2');
+            }
+        }
+        if (Array.isArray(childOptions)) {
+            const childrenEl = $('#bulkAssignChildren');
+            if (childrenEl.length) {
+                const prevChildren = (childrenEl.val() || []).map(String);
+                childrenEl.empty();
+                childOptions.forEach(function (item) {
+                    $('<option>').val(String(item.id)).text(item.label).appendTo(childrenEl);
+                });
+                const kept = prevChildren.filter(function (id) {
+                    return childrenEl.find('option[value="' + id.replace(/"/g, '') + '"]').length > 0;
+                });
+                childrenEl.val(kept);
+                if (childrenEl.data('select2')) childrenEl.trigger('change.select2');
+            }
+        }
+        if (Array.isArray(filterRoles)) {
+            const roleFilter = form.find('[name="role_id"]');
+            if (roleFilter.length) {
+                const prevFilter = String(roleFilter.val() || '');
+                roleFilter.find('option').filter(function () { return String(this.value || '') !== ''; }).remove();
+                filterRoles.forEach(function (item) {
+                    $('<option>').val(String(item.id)).text(item.name).appendTo(roleFilter);
+                });
+                roleFilter.val(prevFilter && roleFilter.find('option[value="' + prevFilter.replace(/"/g, '') + '"]').length ? prevFilter : '');
+                if (roleFilter.data('select2')) roleFilter.trigger('change.select2');
+            }
+        }
+    }
+
+    function bulkAssignError(xhr) {
+        const json = xhr.responseJSON || {};
+        if (json.errors && typeof json.errors === 'object') {
+            const first = Object.values(json.errors).flat()[0];
+            if (first) return String(first);
+        }
+        const msg = json.message;
+        if (!msg || /SQLSTATE|Connection: mysql/i.test(msg)) {
+            return elBulkText.genericError;
+        }
+        return msg;
+    }
+
+    $('#elBulkAssignApply').on('click', function () {
+        const panel = $('#elBulkAssignPanel');
+        const applyBtn = $(this);
+        if (!panel.length || applyBtn.prop('disabled')) return;
+
+        const everyone = results.find('.el-bulk-all').is(':checked');
+        const picked = selectedIds();
+        if (!everyone && !picked.length) {
+            if (window.toast) toast(elBulkText.selectPeopleFirst, 'er');
+            return;
+        }
+
+        const roleVal = String($('#bulkAssignRole').val() || '');
+        const parentVisible = !$('#bulkAssignParentWrap').prop('hidden');
+        const parentVal = parentVisible ? String($('#bulkAssignParent').val() || '') : '';
+        const childrenVisible = !$('#bulkAssignChildrenWrap').prop('hidden') && !$('#bulkAssignChildren').prop('disabled');
+        const childVals = childrenVisible ? ($('#bulkAssignChildren').val() || []) : [];
+        const childIds = childVals.map(function (v) { return parseInt(v, 10); }).filter(function (id) {
+            return id > 0 && !(picked.length === 1 && id === picked[0]);
+        });
+        const reasonVal = String($('#bulkAssignReason').val() || '').trim();
+
+        const roleAction = roleVal === '__clear__' ? 'clear' : (roleVal ? 'set' : 'keep');
+        const parentAction = parentVal === '__clear__' ? 'clear' : (parentVal ? 'set' : 'keep');
+
+        if (roleAction === 'keep' && parentAction === 'keep' && !childIds.length) {
+            if (window.toast) toast(elBulkText.pickChangeFirst, 'er');
+            return;
+        }
+
+        const parts = [];
+        if (roleAction !== 'keep') parts.push(elBulkText.labelRole + ': ' + $('#bulkAssignRole option:selected').text().trim());
+        if (parentAction !== 'keep') parts.push(elBulkText.labelParent + ': ' + $('#bulkAssignParent option:selected').text().trim());
+        if (childIds.length) parts.push(elBulkText.labelAssign + ': ' + childIds.length);
+
+        const total = everyone ? parseInt(results.find('.el-body').attr('data-total') || '0', 10) : picked.length;
+        const countText = total + ' ' + elBulkText.selectedSuffix;
+        const msgEl = $('#elBulkAssignMsg');
+        const progressEl = $('#elBulkAssignProgress');
+        const urlAssign = panel.data('url');
+
+        window.askConfirm(
+            elBulkText.confirmAssign.replace(':count', countText).replace(':changes', parts.join(', ')),
+            { label: elBulkText.applyLabel }
+        ).then(function (ok) {
+            if (!ok) return;
+
+            applyBtn.prop('disabled', true);
+            results.find('.el-bulk button').prop('disabled', true);
+            msgEl.prop('hidden', true).removeClass('is-ok is-warn').empty();
+
+            let totalUpdated = 0;
+            let totalAssigned = 0;
+            let totalUnchanged = 0;
+            let totalSkipped = 0;
+            let allErrors = [];
+            let latestParents = null;
+            let latestChildren = null;
+            let latestRoles = null;
+            const chunkSize = 25;
+            const childChunkSize = 50;
+
+            const finishBatch = function (failedFatal) {
+                applyBtn.prop('disabled', false);
+                results.find('.el-bulk button').prop('disabled', false);
+                progressEl.text('');
+                if (latestParents || latestRoles || latestChildren) {
+                    bulkParentsLoaded = true;
+                    refreshBulkOptionLists(latestParents, latestRoles, latestChildren);
+                }
+
+                if (failedFatal) {
+                    msgEl.prop('hidden', false).addClass('is-warn').text(failedFatal);
+                    if (window.toast) toast(failedFatal, 'er');
+                    return;
+                }
+
+                const summaryBits = [];
+                if (totalUpdated > 0) summaryBits.push(totalUpdated + ' ' + elBulkText.updatedWord);
+                if (totalAssigned > 0) summaryBits.push(totalAssigned + ' ' + elBulkText.assignedWord);
+                if (totalUnchanged > 0) summaryBits.push(totalUnchanged + ' ' + elBulkText.unchangedWord);
+                if (totalSkipped > 0) summaryBits.push(totalSkipped + ' ' + elBulkText.skippedWord);
+                const summaryText = summaryBits.length ? summaryBits.join(' · ') : elBulkText.doneFallback;
+
+                if (totalSkipped > 0 && allErrors.length) {
+                    const previewErrors = allErrors.slice(0, 5).map(escHtml).join('<br>');
+                    const extraMore = allErrors.length > 5 ? '<br><small>+' + (allErrors.length - 5) + ' more</small>' : '';
+                    msgEl.prop('hidden', false).addClass('is-warn').html('<b>' + escHtml(summaryText) + '</b><div>' + previewErrors + extraMore + '</div>');
+                    if (window.toast) toast(summaryText, 'wn', 6000);
+                } else {
+                    msgEl.prop('hidden', false).addClass('is-ok').html('<b>' + escHtml(summaryText) + '</b>');
+                    if (window.toast) toast(summaryText, 'ok');
+                    $('#bulkAssignRole, #bulkAssignParent').val('').trigger('change.select2');
+                    $('#bulkAssignChildren').val([]).trigger('change.select2');
+                    $('#bulkAssignReason').val('');
+                    syncBulkAssignControls();
+                }
+
+                load();
+                if (typeof window.__hrmsReloadSidebarEmployeeTree === 'function') {
+                    window.__hrmsReloadSidebarEmployeeTree();
+                }
+            };
+
+            const applyChildChunk = function (parentId, remainingChildren, processedChildren) {
+                if (!remainingChildren.length) {
+                    finishBatch(null);
+                    return;
+                }
+                const slice = remainingChildren.slice(0, childChunkSize);
+                const grandChildTotal = processedChildren + remainingChildren.length;
+                progressEl.text(Math.min(processedChildren + slice.length, grandChildTotal) + ' / ' + grandChildTotal);
+
+                $.ajax({
+                    url: urlAssign,
+                    method: 'POST',
+                    data: {
+                        _token: csrf,
+                        ids: [parentId],
+                        role_action: processedChildren === 0 ? roleAction : 'keep',
+                        role_id: processedChildren === 0 && roleAction === 'set' ? roleVal : '',
+                        parent_action: processedChildren === 0 ? parentAction : 'keep',
+                        reporting_manager_id: processedChildren === 0 && parentAction === 'set' ? parentVal : '',
+                        child_ids: slice,
+                        movement_reason: reasonVal,
+                    },
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                }).done(function (res) {
+                    totalUpdated += parseInt((res && res.updated) || 0, 10);
+                    totalAssigned += parseInt((res && res.assigned) || 0, 10);
+                    totalUnchanged += parseInt((res && res.unchanged) || 0, 10);
+                    totalSkipped += parseInt((res && res.skipped) || 0, 10);
+                    if (res && Array.isArray(res.errors) && res.errors.length) {
+                        allErrors = allErrors.concat(res.errors);
+                    }
+                    if (res && Array.isArray(res.parent_options)) latestParents = res.parent_options;
+                    if (res && Array.isArray(res.child_options)) latestChildren = res.child_options;
+                    if (res && Array.isArray(res.filter_roles)) latestRoles = res.filter_roles;
+                    applyChildChunk(parentId, remainingChildren.slice(childChunkSize), processedChildren + slice.length);
+                }).fail(function (xhr) {
+                    finishBatch(bulkAssignError(xhr));
+                });
+            };
+
+            const applyChunk = function (ids, processed) {
+                if (!ids.length) {
+                    finishBatch(null);
+                    return;
+                }
+                const chunk = ids.slice(0, chunkSize);
+                const grandTotal = processed + ids.length;
+                progressEl.text(Math.min(processed + chunk.length, grandTotal) + ' / ' + grandTotal);
+
+                $.ajax({
+                    url: urlAssign,
+                    method: 'POST',
+                    data: {
+                        _token: csrf,
+                        ids: chunk,
+                        role_action: roleAction,
+                        role_id: roleAction === 'set' ? roleVal : '',
+                        parent_action: parentAction,
+                        reporting_manager_id: parentAction === 'set' ? parentVal : '',
+                        movement_reason: reasonVal,
+                    },
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                }).done(function (res) {
+                    totalUpdated += parseInt((res && res.updated) || 0, 10);
+                    totalAssigned += parseInt((res && res.assigned) || 0, 10);
+                    totalUnchanged += parseInt((res && res.unchanged) || 0, 10);
+                    totalSkipped += parseInt((res && res.skipped) || 0, 10);
+                    if (res && Array.isArray(res.errors) && res.errors.length) {
+                        allErrors = allErrors.concat(res.errors);
+                    }
+                    if (res && Array.isArray(res.parent_options)) latestParents = res.parent_options;
+                    if (res && Array.isArray(res.child_options)) latestChildren = res.child_options;
+                    if (res && Array.isArray(res.filter_roles)) latestRoles = res.filter_roles;
+                    applyChunk(ids.slice(chunkSize), processed + chunk.length);
+                }).fail(function (xhr) {
+                    finishBatch(bulkAssignError(xhr));
+                });
+            };
+
+            if (!everyone && picked.length === 1 && childIds.length > 0) {
+                applyChildChunk(picked[0], childIds, 0);
+                return;
+            }
+
+            if (!everyone) {
+                applyChunk(picked, 0);
+                return;
+            }
+
+            const filters = {};
+            form.serializeArray().forEach(function (item) {
+                if (String(item.value || '').trim() !== '') filters[item.name] = item.value;
+            });
+            filters._token = csrf;
+            filters.preview = 1;
+            progressEl.text(elBulkText.preparing);
+            $.ajax({
+                url: urlAssign,
+                method: 'POST',
+                data: filters,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            }).done(function (res) {
+                const resolvedIds = (res && res.ids) || [];
+                if (!resolvedIds.length) {
+                    finishBatch(elBulkText.selectPeopleFirst);
+                    return;
+                }
+                applyChunk(resolvedIds, 0);
+            }).fail(function (xhr) {
+                finishBatch(bulkAssignError(xhr));
+            });
+        });
+    });
 
     results.on('click', '.el-bulk [data-door]', function () {
         const button = $(this);

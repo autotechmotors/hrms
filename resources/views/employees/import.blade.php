@@ -63,6 +63,28 @@
                     </div>
                 </form>
 
+                <div class="ei-progress-card" id="eiProgressCard" hidden>
+                    <div class="ei-prog-head">
+                        <div class="ei-prog-title">
+                            <span class="ei-prog-orb" id="eiProgOrb" aria-hidden="true"></span>
+                            <div>
+                                <b id="eiProgStage">{{ __('Preparing workbook...') }}</b>
+                                <small id="eiProgDetail">{{ __('Validating rows before saving...') }}</small>
+                            </div>
+                        </div>
+                        <span class="ei-prog-pct" id="eiProgPct">0%</span>
+                    </div>
+                    <div class="ei-prog-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="eiProgBar">
+                        <div class="ei-prog-fill" id="eiProgFill" style="width:0%"></div>
+                    </div>
+                    <div class="ei-prog-kpis">
+                        <div class="ei-kpi"><span>{{ __('Processed') }}</span><b id="eiKpiProcessed">0 / 0</b></div>
+                        <div class="ei-kpi"><span>{{ __('New hires') }}</span><b id="eiKpiCreated">0</b></div>
+                        <div class="ei-kpi"><span>{{ __('Updated') }}</span><b id="eiKpiUpdated">0</b></div>
+                        <div class="ei-kpi"><span>{{ __('Stage') }}</span><b id="eiKpiStatus">{{ __('Ready') }}</b></div>
+                    </div>
+                </div>
+
                 <div class="ei-feedback" id="eiFeedback" hidden>
                     <div class="ei-banner" id="eiBanner" hidden></div>
                     <div class="ei-error-box" id="eiErrorBox" hidden>
@@ -80,7 +102,7 @@
                     </div>
                     <a class="btn sm" href="{{ route('employees.index') }}" id="eiGoEmployees" hidden>{{ __('Open Employees list') }}</a>
                 </header>
-                <div class="tw ei-preview-scroll">
+                <div class="tw ei-preview-scroll" id="eiPreviewScroll">
                     <table class="sg-table ei-preview-table">
                         <thead>
                         <tr>
@@ -98,6 +120,10 @@
                         </thead>
                         <tbody id="eiPreviewBody"></tbody>
                     </table>
+                </div>
+                <div class="ei-lazy-foot" id="eiLazyFoot" hidden>
+                    <span id="eiLazyInfo"></span>
+                    <button type="button" class="btn sm" id="eiLoadMoreBtn">{{ __('Load next 25 rows') }}</button>
                 </div>
             </section>
         </div>
@@ -129,7 +155,7 @@
                             <span class="ei-chip is-opt">gender</span>
                             <span class="ei-chip is-opt">date_of_birth</span>
                             <span class="ei-chip is-opt">joining_date</span>
-                            <span class="ei-chip is-opt">blood_group</span>
+                            <span class="ei-chip is-opt">blood_group <em>{{ implode(', ', $bloodGroups ?? []) }}</em></span>
                         </div>
                     </div>
 
@@ -163,9 +189,9 @@
                         </div>
                     </div>
 
-                    @if($departments->isNotEmpty() || $types->isNotEmpty() || $statuses->isNotEmpty() || ($roles ?? collect())->isNotEmpty())
+                    @if($departments->isNotEmpty() || $types->isNotEmpty() || $statuses->isNotEmpty() || ($roles ?? collect())->isNotEmpty() || !empty($bloodGroups))
                         <div class="ei-col-group">
-                            <small>{{ __('Valid Full Names (Departments, Categories, Statuses & Roles)') }}</small>
+                            <small>{{ __('Valid Full Names & Allowed Values') }}</small>
                             <div class="ei-quick-list">
                                 @if($departments->isNotEmpty())
                                     <div><b>{{ __('Departments:') }}</b> {{ $departments->map(fn ($d) => $d->name)->implode(', ') }}</div>
@@ -178,6 +204,9 @@
                                 @endif
                                 @if(($roles ?? collect())->isNotEmpty())
                                     <div><b>{{ __('Roles:') }}</b> {{ $roles->map(fn ($r) => $r->name)->implode(', ') }}</div>
+                                @endif
+                                @if(!empty($bloodGroups))
+                                    <div><b>{{ __('Blood Groups:') }}</b> {{ implode(', ', $bloodGroups) }}</div>
                                 @endif
                             </div>
                         </div>
@@ -200,8 +229,21 @@
         'importedTitle' => __('Imported summary'),
         'checkedTitle' => __('Rows checked'),
         'checkedSub' => __('Fix the highlighted error rows and try again.'),
+        'validatingStage' => __('Validating workbook & checking duplicates...'),
+        'validatingDetail' => __('Parsing all rows before saving to database'),
+        'writingStage' => __('Importing employees in chunks...'),
+        'completedStage' => __('Import completed cleanly'),
+        'errorStage' => __('Import stopped before completion'),
+        'stageChecking' => __('Validating'),
+        'stageWriting' => __('Importing'),
+        'stagePreview' => __('Preview ready'),
+        'stageDone' => __('Completed'),
+        'stageErr' => __('Needs attention'),
+        'showingRows' => __('Showing :shown of :total rows'),
+        'loadMore' => __('Load next 25 rows (:left remaining)'),
         'employeeBase' => url('employees'),
         'templateBase' => route('employees.import.template'),
+        'csrf' => csrf_token(),
     ];
 @endphp
 <script>
@@ -218,9 +260,28 @@
     var errorBox = $('#eiErrorBox');
     var errorList = $('#eiErrorList');
     var previewCard = $('#eiPreviewCard');
+    var previewScroll = document.getElementById('eiPreviewScroll');
     var previewBody = $('#eiPreviewBody');
+    var lazyFoot = $('#eiLazyFoot');
+    var lazyInfo = $('#eiLazyInfo');
+    var loadMoreBtn = $('#eiLoadMoreBtn');
+    var progressCard = $('#eiProgressCard');
+    var progOrb = $('#eiProgOrb');
+    var progStage = $('#eiProgStage');
+    var progDetail = $('#eiProgDetail');
+    var progPct = $('#eiProgPct');
+    var progBar = $('#eiProgBar');
+    var progFill = $('#eiProgFill');
+    var kpiProcessed = $('#eiKpiProcessed');
+    var kpiCreated = $('#eiKpiCreated');
+    var kpiUpdated = $('#eiKpiUpdated');
+    var kpiStatus = $('#eiKpiStatus');
     var templateBase = txt.templateBase;
     var busy = false;
+    var allPreviewRows = [];
+    var renderedCount = 0;
+    var savedByRow = {};
+    var LAZY_PAGE = 25;
 
     function esc(text) {
         return $('<div>').text(text == null ? '' : String(text)).html();
@@ -253,64 +314,181 @@
         errorList.empty();
     }
 
-    function renderRows(rows, savedList) {
-        previewBody.empty();
-        if (!rows || !rows.length) {
-            previewCard.prop('hidden', true);
-            return;
-        }
-        var savedMap = {};
-        (savedList || []).forEach(function (item) {
-            savedMap[String(item.code || '').toUpperCase()] = item;
-        });
-
-        rows.forEach(function (r) {
-            var hasErr = r.errors && r.errors.length > 0;
-            var isUpdate = r.action === 'update';
-            var actionBadge = isUpdate
-                ? '<span class="b wn">Update</span>'
-                : '<span class="b ok">New</span>';
-            var saved = savedMap[String(r.employee_id || '').toUpperCase()];
-            var nameHtml = saved
-                ? '<a class="ei-emp-link" href="' + esc(txt.employeeBase + '/' + saved.id) + '">' + esc(r.full_name) + '</a>'
-                : esc(r.full_name || '—');
-            var statusHtml = hasErr
-                ? '<span class="b er" title="' + esc(r.errors.join(', ')) + '">Error</span>'
-                : (saved ? '<span class="b ok">Saved</span>' : '<span class="b ok">Ready</span>');
-            var salaryText = r.salary !== null && r.salary !== undefined && r.salary !== ''
-                ? '₹' + Number(r.salary).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                : '—';
-
-            previewBody.append(
-                '<tr class="' + (hasErr ? 'is-err' : '') + '">'
-                + '<td>' + esc(r.row) + '</td>'
-                + '<td>' + actionBadge + '</td>'
-                + '<td><b>' + esc(r.employee_id) + '</b></td>'
-                + '<td>' + nameHtml + '</td>'
-                + '<td>' + esc(r.department || '—') + '</td>'
-                + '<td>' + esc(r.salary_type || '—') + '</td>'
-                + '<td>' + esc(salaryText) + '</td>'
-                + '<td>' + esc(r.bank || '—') + '</td>'
-                + '<td>' + esc(r.blood_group || '—') + '</td>'
-                + '<td>' + statusHtml + '</td>'
-                + '</tr>'
-            );
-        });
-        previewCard.prop('hidden', false);
+    function setProgress(opts) {
+        progressCard.prop('hidden', false);
+        var pct = Math.max(0, Math.min(100, Math.round(opts.pct || 0)));
+        progStage.text(opts.stage || '');
+        progDetail.text(opts.detail || '');
+        progPct.text(pct + '%');
+        progBar.attr('aria-valuenow', pct);
+        progFill.css('width', pct + '%');
+        progFill.toggleClass('is-done', opts.state === 'done').toggleClass('is-err', opts.state === 'err').toggleClass('is-active', opts.state === 'active');
+        progOrb.toggleClass('is-done', opts.state === 'done').toggleClass('is-err', opts.state === 'err').toggleClass('is-active', opts.state === 'active');
+        kpiProcessed.text((opts.processed || 0) + ' / ' + (opts.total || 0));
+        kpiCreated.text(String(opts.created || 0));
+        kpiUpdated.text(String(opts.updated || 0));
+        kpiStatus.text(opts.statusLabel || '');
     }
 
-    function sendImport(dryRun) {
+    function buildRowHtml(r) {
+        var hasErr = r.errors && r.errors.length > 0;
+        var isUpdate = r.action === 'update';
+        var actionBadge = isUpdate
+            ? '<span class="b wn">Update</span>'
+            : '<span class="b ok">New</span>';
+        var saved = savedByRow[String(r.row)] || savedByRow['code:' + String(r.employee_id || '').toUpperCase()];
+        var nameHtml = saved
+            ? '<a class="ei-emp-link" href="' + esc(txt.employeeBase + '/' + saved.id) + '">' + esc(r.full_name) + '</a>'
+            : esc(r.full_name || '—');
+        var statusHtml = hasErr
+            ? '<span class="b er" title="' + esc(r.errors.join(', ')) + '">Error</span>'
+            : (saved ? '<span class="b ok">Saved</span>' : (r._saving ? '<span class="b wn">Saving…</span>' : '<span class="b ok">Ready</span>'));
+        var salaryText = r.salary !== null && r.salary !== undefined && r.salary !== ''
+            ? '₹' + Number(r.salary).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : '—';
+
+        return '<tr data-ei-row="' + esc(r.row) + '" class="' + (hasErr ? 'is-err' : (saved ? 'is-saved' : '')) + '">'
+            + '<td>' + esc(r.row) + '</td>'
+            + '<td>' + actionBadge + '</td>'
+            + '<td><b>' + esc(saved ? saved.code : r.employee_id) + '</b></td>'
+            + '<td class="ei-cell-name">' + nameHtml + '</td>'
+            + '<td>' + esc(r.department || '—') + '</td>'
+            + '<td>' + esc(r.salary_type || '—') + '</td>'
+            + '<td>' + esc(salaryText) + '</td>'
+            + '<td>' + esc(r.bank || '—') + '</td>'
+            + '<td>' + esc(r.blood_group || '—') + '</td>'
+            + '<td class="ei-cell-status">' + statusHtml + '</td>'
+            + '</tr>';
+    }
+
+    function updateLazyFooter() {
+        var total = allPreviewRows.length;
+        if (!total || renderedCount >= total) {
+            lazyFoot.prop('hidden', true);
+            return;
+        }
+        var remaining = total - renderedCount;
+        lazyInfo.text(txt.showingRows.replace(':shown', String(renderedCount)).replace(':total', String(total)));
+        loadMoreBtn.text(txt.loadMore.replace(':left', String(Math.min(LAZY_PAGE, remaining))));
+        lazyFoot.prop('hidden', false);
+    }
+
+    function appendNextSlice() {
+        if (renderedCount >= allPreviewRows.length) return;
+        var nextEnd = Math.min(allPreviewRows.length, renderedCount + LAZY_PAGE);
+        var html = '';
+        for (var i = renderedCount; i < nextEnd; i++) {
+            html += buildRowHtml(allPreviewRows[i]);
+        }
+        previewBody.append(html);
+        renderedCount = nextEnd;
+        updateLazyFooter();
+    }
+
+    function initLazyTable(rows, savedList) {
+        previewBody.empty();
+        allPreviewRows = Array.isArray(rows) ? rows : [];
+        renderedCount = 0;
+        savedByRow = {};
+        (savedList || []).forEach(function (item) {
+            if (item.line) savedByRow[String(item.line)] = item;
+            if (item.code) savedByRow['code:' + String(item.code).toUpperCase()] = item;
+        });
+
+        if (!allPreviewRows.length) {
+            previewCard.prop('hidden', true);
+            lazyFoot.prop('hidden', true);
+            return;
+        }
+        previewCard.prop('hidden', false);
+        if (previewScroll) previewScroll.scrollTop = 0;
+        appendNextSlice();
+    }
+
+    function markSavedChunk(savedList) {
+        (savedList || []).forEach(function (item) {
+            if (item.line) savedByRow[String(item.line)] = item;
+            if (item.code) savedByRow['code:' + String(item.code).toUpperCase()] = item;
+
+            if (item.line) {
+                var tr = previewBody.find('tr[data-ei-row="' + item.line + '"]');
+                if (tr.length) {
+                    tr.addClass('is-saved');
+                    tr.find('.ei-cell-status').html('<span class="b ok">Saved</span>');
+                    if (item.id) {
+                        var existingText = tr.find('.ei-cell-name').text();
+                        tr.find('.ei-cell-name').html('<a class="ei-emp-link" href="' + esc(txt.employeeBase + '/' + item.id) + '">' + esc(item.name || existingText) + '</a>');
+                    }
+                    if (item.code) {
+                        tr.find('td').eq(2).html('<b>' + esc(item.code) + '</b>');
+                    }
+                }
+            }
+        });
+    }
+
+    if (previewScroll) {
+        previewScroll.addEventListener('scroll', function () {
+            if (renderedCount >= allPreviewRows.length) return;
+            if (previewScroll.scrollTop + previewScroll.clientHeight >= previewScroll.scrollHeight - 40) {
+                appendNextSlice();
+            }
+        });
+    }
+    loadMoreBtn.on('click', appendNextSlice);
+
+    function extractErrors(xhr) {
+        var json = xhr.responseJSON || {};
+        var errs = json.errors;
+        return Array.isArray(errs)
+            ? errs
+            : (errs && typeof errs === 'object' ? Object.values(errs).flat() : [json.message || 'Import failed.']);
+    }
+
+    function renderErrors(list, previewRows) {
+        feedback.prop('hidden', false);
+        errorBox.prop('hidden', false);
+        list.forEach(function (err) {
+            errorList.append('<li>' + esc(err) + '</li>');
+        });
+        if (previewRows && previewRows.length) {
+            $('#eiPreviewTitle').text(txt.checkedTitle);
+            $('#eiPreviewSub').text(txt.checkedSub);
+            $('#eiGoEmployees').prop('hidden', true);
+            initLazyTable(previewRows, []);
+        }
+    }
+
+    function finishBusy(previewHtml, submitHtml) {
+        busy = false;
+        var hasFile = !!(fileInput.files && fileInput.files.length);
+        previewBtn.html(previewHtml).prop('disabled', !hasFile);
+        submitBtn.html(submitHtml).prop('disabled', !hasFile);
+    }
+
+    function runPreview() {
         if (busy || !fileInput.files || !fileInput.files.length) return;
         busy = true;
         clearFeedback();
-        previewBtn.prop('disabled', true);
-        submitBtn.prop('disabled', true);
-        var originalSubmitText = submitBtn.html();
         var originalPreviewText = previewBtn.html();
-        (dryRun ? previewBtn : submitBtn).text(dryRun ? txt.checking : txt.importing);
+        var originalSubmitText = submitBtn.html();
+        previewBtn.prop('disabled', true).text(txt.checking);
+        submitBtn.prop('disabled', true);
+
+        setProgress({
+            pct: 25,
+            state: 'active',
+            stage: txt.validatingStage,
+            detail: txt.validatingDetail,
+            processed: 0,
+            total: 0,
+            created: 0,
+            updated: 0,
+            statusLabel: txt.stageChecking,
+        });
 
         var fd = new FormData(form[0]);
-        fd.set('dry_run', dryRun ? '1' : '0');
+        fd.set('dry_run', '1');
 
         $.ajax({
             url: form.attr('action'),
@@ -321,43 +499,191 @@
             dataType: 'json',
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
         }).done(function (res) {
+            var totalRows = (res.created || 0) + (res.updated || 0);
+            setProgress({
+                pct: 100,
+                state: 'done',
+                stage: res.message || txt.previewTitle,
+                detail: txt.validatingDetail,
+                processed: totalRows,
+                total: totalRows,
+                created: res.created || 0,
+                updated: res.updated || 0,
+                statusLabel: txt.stagePreview,
+            });
             feedback.prop('hidden', false);
             banner.prop('hidden', false).addClass('is-ok').html(
                 '<b>' + esc(res.message || 'Done') + '</b>'
-                + (dryRun ? ' <span>Click <b>Import &amp; update now</b> to apply these changes.</span>' : '')
+                + ' <span>Click <b>Import &amp; update now</b> to apply these changes.</span>'
             );
-            $('#eiPreviewTitle').text(dryRun ? txt.previewTitle : txt.importedTitle);
+            $('#eiPreviewTitle').text(txt.previewTitle);
             $('#eiPreviewSub').text((res.created || 0) + ' new · ' + (res.updated || 0) + ' existing update');
-            $('#eiGoEmployees').prop('hidden', !!dryRun);
-            renderRows(res.preview || [], res.saved || []);
+            $('#eiGoEmployees').prop('hidden', true);
+            initLazyTable(res.preview || [], []);
             if (window.toast && res.message) {
                 window.toast(res.message, 'ok');
             }
         }).fail(function (xhr) {
             var json = xhr.responseJSON || {};
-            var errs = json.errors;
-            var list = Array.isArray(errs)
-                ? errs
-                : (errs && typeof errs === 'object' ? Object.values(errs).flat() : [json.message || 'Import failed.']);
-
-            feedback.prop('hidden', false);
-            errorBox.prop('hidden', false);
-            list.forEach(function (err) {
-                errorList.append('<li>' + esc(err) + '</li>');
+            var list = extractErrors(xhr);
+            setProgress({
+                pct: 100,
+                state: 'err',
+                stage: json.message || txt.errorStage,
+                detail: list[0] || '',
+                processed: 0,
+                total: (json.preview || []).length,
+                created: 0,
+                updated: 0,
+                statusLabel: txt.stageErr,
             });
-            if (json.preview && json.preview.length) {
-                $('#eiPreviewTitle').text(txt.checkedTitle);
-                $('#eiPreviewSub').text(txt.checkedSub);
-                $('#eiGoEmployees').prop('hidden', true);
-                renderRows(json.preview, []);
-            }
+            renderErrors(list, json.preview || []);
             if (window.toast) {
                 window.toast(json.message || 'Please fix the errors in your spreadsheet.', 'er');
             }
         }).always(function () {
-            busy = false;
-            previewBtn.html(originalPreviewText).prop('disabled', !(fileInput.files && fileInput.files.length));
-            submitBtn.html(originalSubmitText).prop('disabled', !(fileInput.files && fileInput.files.length));
+            finishBusy(originalPreviewText, originalSubmitText);
+        });
+    }
+
+    function runChunkedImport() {
+        if (busy || !fileInput.files || !fileInput.files.length) return;
+        busy = true;
+        clearFeedback();
+        var originalPreviewText = previewBtn.html();
+        var originalSubmitText = submitBtn.html();
+        previewBtn.prop('disabled', true);
+        submitBtn.prop('disabled', true).text(txt.importing);
+
+        setProgress({
+            pct: 12,
+            state: 'active',
+            stage: txt.validatingStage,
+            detail: txt.validatingDetail,
+            processed: 0,
+            total: 0,
+            created: 0,
+            updated: 0,
+            statusLabel: txt.stageChecking,
+        });
+
+        var fd = new FormData(form[0]);
+        fd.set('prepare', '1');
+        var companyId = form.find('[name="company_id"]').val();
+
+        $.ajax({
+            url: form.attr('action'),
+            method: 'POST',
+            data: fd,
+            processData: false,
+            contentType: false,
+            dataType: 'json',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+        }).done(function (prep) {
+            var total = prep.total || 0;
+            var token = prep.batch_token;
+            $('#eiPreviewTitle').text(txt.importedTitle);
+            $('#eiPreviewSub').text((prep.created || 0) + ' new · ' + (prep.updated || 0) + ' existing update');
+            $('#eiGoEmployees').prop('hidden', true);
+            initLazyTable(prep.preview || [], []);
+
+            var doneCreated = 0;
+            var doneUpdated = 0;
+            var limit = 20;
+
+            function sendChunk(offset) {
+                var pct = total > 0 ? (15 + Math.round((offset / total) * 85)) : 50;
+                setProgress({
+                    pct: pct,
+                    state: 'active',
+                    stage: txt.writingStage,
+                    detail: 'Batch rows ' + (offset + 1) + '–' + Math.min(total, offset + limit) + ' of ' + total,
+                    processed: offset,
+                    total: total,
+                    created: doneCreated,
+                    updated: doneUpdated,
+                    statusLabel: txt.stageWriting,
+                });
+
+                $.ajax({
+                    url: form.attr('action'),
+                    method: 'POST',
+                    dataType: 'json',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                    data: {
+                        _token: txt.csrf,
+                        company_id: companyId,
+                        batch_token: token,
+                        offset: offset,
+                        limit: limit,
+                    }
+                }).done(function (chunkRes) {
+                    doneCreated += chunkRes.created || 0;
+                    doneUpdated += chunkRes.updated || 0;
+                    markSavedChunk(chunkRes.saved || []);
+
+                    if (!chunkRes.done && (chunkRes.processed || 0) < total) {
+                        sendChunk(chunkRes.processed || (offset + limit));
+                        return;
+                    }
+
+                    var finalMsg = (doneCreated + doneUpdated) + ' employee' + ((doneCreated + doneUpdated) === 1 ? '' : 's') + ' imported (' + doneCreated + ' created, ' + doneUpdated + ' updated).';
+                    setProgress({
+                        pct: 100,
+                        state: 'done',
+                        stage: txt.completedStage,
+                        detail: finalMsg,
+                        processed: total,
+                        total: total,
+                        created: doneCreated,
+                        updated: doneUpdated,
+                        statusLabel: txt.stageDone,
+                    });
+                    feedback.prop('hidden', false);
+                    banner.prop('hidden', false).addClass('is-ok').html('<b>' + esc(finalMsg) + '</b>');
+                    $('#eiGoEmployees').prop('hidden', false);
+                    if (window.toast) window.toast(finalMsg, 'ok');
+                    finishBusy(originalPreviewText, originalSubmitText);
+                }).fail(function (xhr) {
+                    var json = xhr.responseJSON || {};
+                    var list = extractErrors(xhr);
+                    setProgress({
+                        pct: total > 0 ? Math.round((offset / total) * 100) : 100,
+                        state: 'err',
+                        stage: txt.errorStage,
+                        detail: list[0] || (json.message || 'Import stopped.'),
+                        processed: offset,
+                        total: total,
+                        created: doneCreated,
+                        updated: doneUpdated,
+                        statusLabel: txt.stageErr,
+                    });
+                    renderErrors(list, null);
+                    if (window.toast) window.toast(json.message || 'Import stopped due to an error.', 'er');
+                    finishBusy(originalPreviewText, originalSubmitText);
+                });
+            }
+
+            sendChunk(0);
+        }).fail(function (xhr) {
+            var json = xhr.responseJSON || {};
+            var list = extractErrors(xhr);
+            setProgress({
+                pct: 100,
+                state: 'err',
+                stage: json.message || txt.errorStage,
+                detail: list[0] || '',
+                processed: 0,
+                total: (json.preview || []).length,
+                created: 0,
+                updated: 0,
+                statusLabel: txt.stageErr,
+            });
+            renderErrors(list, json.preview || []);
+            if (window.toast) {
+                window.toast(json.message || 'Please fix the errors in your spreadsheet.', 'er');
+            }
+            finishBusy(originalPreviewText, originalSubmitText);
         });
     }
 
@@ -390,12 +716,14 @@
         dt.items.add(dropped);
         fileInput.files = dt.files;
         clearFeedback();
+        progressCard.prop('hidden', true);
         previewCard.prop('hidden', true);
         setFileUI(dropped);
     });
 
     fileInput.addEventListener('change', function () {
         clearFeedback();
+        progressCard.prop('hidden', true);
         previewCard.prop('hidden', true);
         setFileUI(this.files && this.files[0] ? this.files[0] : null);
     });
@@ -404,14 +732,15 @@
         e.stopPropagation();
         fileInput.value = '';
         clearFeedback();
+        progressCard.prop('hidden', true);
         previewCard.prop('hidden', true);
         setFileUI(null);
     });
 
-    previewBtn.on('click', function () { sendImport(true); });
+    previewBtn.on('click', runPreview);
     form.on('submit', function (e) {
         e.preventDefault();
-        sendImport(false);
+        runChunkedImport();
     });
 
     $('#eiCompany').on('change', function () {

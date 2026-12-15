@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\GuardsCompany;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\EmployeeRequest;
 use App\Models\AttendanceDay;
+use App\Models\Company;
 use App\Models\Department;
 use App\Models\Device;
 use App\Models\DeviceTerminalUser;
@@ -79,6 +80,8 @@ class EmployeeController extends Controller
             ]);
         }
 
+        $multiCompany = Company::query()->visibleTo($request->user())->count() > 1;
+
         return view('employees.index', [
             'employees' => $employees,
             'canEdit' => $canEdit,
@@ -86,12 +89,14 @@ class EmployeeController extends Controller
             'canBlock' => $canBlock,
             'canSalary' => $canSalary,
             'departments' => Department::query()->visibleTo($request->user())->orderBy('name')->get(),
-            'roles' => Role::query()
-                ->where('is_active', true)
-                ->whereHas('employees', fn ($query) => $query->visibleTo($request->user()))
-                ->orderBy('name')
-                ->get(['id', 'name', 'has_parent', 'has_child']),
+            'roles' => $this->filterRoleOptions($request->user()),
             'statuses' => EmploymentStatus::query()->visibleTo($request->user())->orderBy('name')->get(),
+            'assignRoles' => Role::query()
+                ->where('is_active', true)
+                ->when(! $request->user()->isSuperAdmin(), fn ($query) => $query->where('slug', '!=', 'super-admin'))
+                ->orderBy('name')
+                ->get(['id', 'name', 'slug', 'has_parent', 'has_child']),
+            'multiCompany' => $multiCompany,
             'credentialCounts' => $credentialCounts,
             'credentialSlots' => $credentialSlots,
             'deviceParity' => $deviceParity,
@@ -625,6 +630,62 @@ class EmployeeController extends Controller
         ]);
     }
 
+    public function bulkAssignOptions(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', Employee::class);
+        abort_unless($request->user()->hasPermission('employees.edit'), 403);
+
+        return response()->json([
+            'parent_options' => $this->formattedEmployeeOptions($this->bulkParentOptions($request->user()), $request->user()),
+            'child_options' => $this->formattedEmployeeOptions($this->bulkChildOptions($request->user()), $request->user()),
+        ]);
+    }
+
+    public function bulkAssign(Request $request, HikvisionCredentials $credentials): JsonResponse
+    {
+        $this->authorize('viewAny', Employee::class);
+        abort_unless($request->user()->hasPermission('employees.edit'), 403);
+
+        if ($request->boolean('preview')) {
+            $ids = $this->scopedEmployeeListQuery($request, $credentials)
+                ->orderBy('employee_code')
+                ->limit(2000)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            return response()->json(['ids' => $ids]);
+        }
+
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:40'],
+            'ids.*' => ['integer'],
+            'role_action' => ['required', 'in:keep,set,clear'],
+            'role_id' => ['nullable', 'integer', 'exists:roles,id'],
+            'parent_action' => ['required', 'in:keep,set,clear'],
+            'reporting_manager_id' => ['nullable', 'integer', 'exists:employees,id'],
+            'child_ids' => ['sometimes', 'array', 'max:200'],
+            'child_ids.*' => ['integer', 'exists:employees,id'],
+            'movement_reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $ids = array_values(array_unique(array_map('intval', $data['ids'])));
+        $result = $this->employees->bulkAssign($request->user(), $ids, $data);
+
+        $filterRoles = $this->filterRoleOptions($request->user());
+
+        return response()->json([
+            'updated' => $result['updated'],
+            'assigned' => $result['assigned'],
+            'unchanged' => $result['unchanged'],
+            'skipped' => $result['skipped'],
+            'errors' => $result['errors'],
+            'parent_options' => $this->formattedEmployeeOptions($this->bulkParentOptions($request->user()), $request->user()),
+            'child_options' => $this->formattedEmployeeOptions($this->bulkChildOptions($request->user()), $request->user()),
+            'filter_roles' => $filterRoles->map(fn (Role $r) => ['id' => (int) $r->id, 'name' => $r->name])->values()->all(),
+        ]);
+    }
+
     public function toggleSuspended(Request $request, Employee $employee, FaceAccess $faces): JsonResponse|RedirectResponse
     {
         return $this->toggleDoor($request, $employee, $faces, 'in_suspended', true);
@@ -753,18 +814,70 @@ class EmployeeController extends Controller
                 ->when(! $user->isSuperAdmin(), fn ($query) => $query->where('slug', '!=', 'super-admin'))
                 ->orderBy('name')
                 ->get(['id', 'name', 'slug']),
+            'bloodGroups' => $this->importer->allowedBloodGroups($activeCompanyId),
         ]);
     }
 
     public function import(Request $request): JsonResponse|RedirectResponse
     {
         abort_unless($request->user()->hasPermission('employees.create'), 403);
+
+        if ($request->filled('batch_token')) {
+            $chunkData = $request->validate([
+                'company_id' => ['required', 'integer', 'exists:companies,id'],
+                'batch_token' => ['required', 'uuid'],
+                'offset' => ['required', 'integer', 'min:0'],
+                'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
+            ]);
+            $this->guardCompany((int) $chunkData['company_id']);
+
+            $result = $this->importer->commitBatchChunk(
+                (string) $chunkData['batch_token'],
+                (int) $chunkData['company_id'],
+                $request->user(),
+                (int) $chunkData['offset'],
+                (int) ($chunkData['limit'] ?? 20),
+            );
+
+            if ($result['errors'] !== []) {
+                return response()->json([
+                    'message' => 'Import stopped because a row failed validation.',
+                    'errors' => $result['errors'],
+                ], 422);
+            }
+
+            return response()->json($result);
+        }
+
         $data = $request->validate([
             'company_id' => ['required', 'integer', 'exists:companies,id'],
             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:5120'],
             'dry_run' => ['sometimes', 'boolean'],
+            'prepare' => ['sometimes', 'boolean'],
         ]);
         $this->guardCompany((int) $data['company_id']);
+
+        if ($request->boolean('prepare')) {
+            $prepared = $this->importer->prepareBatch($request->file('file'), (int) $data['company_id'], $request->user());
+            if ($prepared['errors'] !== []) {
+                return response()->json([
+                    'message' => 'Some rows need attention before importing.',
+                    'errors' => $prepared['errors'],
+                    'preview' => $prepared['preview'],
+                ], 422);
+            }
+
+            $total = $prepared['total'];
+
+            return response()->json([
+                'message' => $total.' row'.($total === 1 ? '' : 's').' verified ('.$prepared['created'].' new, '.$prepared['updated'].' update).',
+                'batch_token' => $prepared['batch_token'],
+                'total' => $total,
+                'created' => $prepared['created'],
+                'updated' => $prepared['updated'],
+                'preview' => $prepared['preview'],
+            ]);
+        }
 
         $dryRun = $request->boolean('dry_run');
         $result = $this->importer->import($request->file('file'), (int) $data['company_id'], $request->user(), $dryRun);
@@ -1086,6 +1199,62 @@ class EmployeeController extends Controller
         ]);
     }
 
+    private function filterRoleOptions(\App\Models\User $actor): Collection
+    {
+        return Role::query()
+            ->where('is_active', true)
+            ->whereHas('employees', fn ($query) => $query->visibleTo($actor))
+            ->orderBy('name')
+            ->get(['id', 'name', 'has_parent', 'has_child']);
+    }
+
+    /**
+     * @param  Collection<int, Employee>  $employees
+     * @return list<array{id: int, label: string}>
+     */
+    private function formattedEmployeeOptions(Collection $employees, \App\Models\User $actor): array
+    {
+        $multiCompany = Company::query()->visibleTo($actor)->count() > 1;
+
+        return $employees->map(function (Employee $emp) use ($multiCompany): array {
+            $label = $emp->full_name.' ('.$emp->employee_code.')'
+                .($emp->department ? ' · '.$emp->department->name : '')
+                .($emp->role ? ' · '.$emp->role->name : '')
+                .($multiCompany && $emp->company ? ' — '.$emp->company->name : '');
+
+            return ['id' => (int) $emp->id, 'label' => $label];
+        })->values()->all();
+    }
+
+    /**
+     * @return Collection<int, Employee>
+     */
+    private function bulkParentOptions(\App\Models\User $actor): Collection
+    {
+        $hasCatalog = Employee::query()->visibleTo($actor)->parentCandidates()->exists();
+
+        return Employee::query()
+            ->visibleTo($actor)
+            ->when($hasCatalog, fn ($query) => $query->parentCandidates())
+            ->with(['role:id,name', 'department:id,name', 'company:id,name'])
+            ->orderBy('first_name')
+            ->orderBy('employee_code')
+            ->get(['id', 'company_id', 'department_id', 'first_name', 'middle_name', 'last_name', 'employee_code', 'role_id']);
+    }
+
+    /**
+     * @return Collection<int, Employee>
+     */
+    private function bulkChildOptions(\App\Models\User $actor): Collection
+    {
+        return Employee::query()
+            ->visibleTo($actor)
+            ->with(['role:id,name', 'department:id,name', 'company:id,name'])
+            ->orderBy('first_name')
+            ->orderBy('employee_code')
+            ->get(['id', 'company_id', 'department_id', 'first_name', 'middle_name', 'last_name', 'employee_code', 'role_id']);
+    }
+
     private function employeeListQuery(Request $request)
     {
         return Employee::query()
@@ -1107,7 +1276,9 @@ class EmployeeController extends Controller
             'workHour',
             'shiftSpans',
             'manager:id,first_name,middle_name,last_name,employee_code',
-            'role:id,name',
+            'role:id,name,has_parent,has_child,is_active',
+            'user:id',
+            'user.roles:id,name,has_parent,has_child,is_active',
         ];
     }
 

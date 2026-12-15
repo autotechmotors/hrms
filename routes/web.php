@@ -239,6 +239,8 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::post('employees/{employee}/exit', [EmployeeExitController::class, 'store'])->name('employees.exit.store');
     Route::post('employees/{employee}/bank-accounts', [EmployeeBankAccountController::class, 'store'])->name('employees.bank-accounts.store');
     Route::post('employees/doors', [EmployeeController::class, 'bulkDoors'])->name('employees.doors');
+    Route::get('employees/bulk-assign', [EmployeeController::class, 'bulkAssignOptions'])->name('employees.bulk-assign.options');
+    Route::post('employees/bulk-assign', [EmployeeController::class, 'bulkAssign'])->name('employees.bulk-assign');
     Route::post('employees/biometrics', [EmployeeController::class, 'bulkBiometrics'])->name('employees.biometrics.bulk');
     Route::patch('employees/{employee}/blocked', [EmployeeController::class, 'toggleBlocked'])->name('employees.blocked');
     Route::patch('employees/{employee}/suspended', [EmployeeController::class, 'toggleSuspended'])->name('employees.suspended');

@@ -173,7 +173,7 @@ class EmployeeImportAndBankTest extends TestCase
         $org = $this->makeCompany('UPS');
         $hr = $this->makeUser('hr-admin', $org['company']);
 
-        // 0. Import page renders without Blade errors and lists valid full names including system roles.
+        // 0. Import page renders without Blade errors and lists valid full names including system roles and blood groups.
         $this->actingAsScoped($hr)->get(route('employees.import'))
             ->assertOk()
             ->assertSee('Valid Full Names')
@@ -183,7 +183,9 @@ class EmployeeImportAndBankTest extends TestCase
             ->assertSee('Roles:')
             ->assertSee('HR Admin')
             ->assertSee('Manager')
-            ->assertSee('Employee');
+            ->assertSee('Employee')
+            ->assertSee('Blood Groups:')
+            ->assertSee('A+, A-, B+, B-, O+, O-, AB+, AB-');
 
         // 1. Sample template contains expected headers, 2 demo employees with full names, and Guide & Codes tab.
         $tplResp = $this->actingAsScoped($hr)->get(route('employees.import.template', ['company_id' => $org['company']->id]));
@@ -326,6 +328,58 @@ class EmployeeImportAndBankTest extends TestCase
             ->assertJsonPath('preview.0.errors.1', 'employee_type_code "Unknown Type" was not found (use exact full name or code)')
             ->assertJsonPath('preview.0.errors.2', 'employment_status_code "Unknown Status" was not found (use exact full name or code)')
             ->assertJsonPath('preview.0.errors.3', 'role "Unknown Role" was not found (use active role name or slug)');
+    }
+
+    public function test_chunked_prepare_and_batch_commit_imports_progressively(): void
+    {
+        $org = $this->makeCompany('CHK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $headers = ['employee_id', 'first_name', 'last_name', 'role', 'reporting_manager_id', 'blood_group'];
+        $rows = [
+            $headers,
+            ['CHK001', 'Asha', 'Lead', 'Director', '', 'A+'],
+            ['CHK002', 'Vijay', 'Staff', 'Employee', 'CHK001', 'O-'],
+        ];
+
+        $prep = $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'prepare' => 1,
+            'file' => $this->spreadsheet($rows),
+        ])->assertOk()
+            ->assertJsonPath('total', 2)
+            ->assertJsonPath('created', 2)
+            ->assertJsonPath('updated', 0);
+
+        $token = (string) $prep->json('batch_token');
+        $this->assertNotSame('', $token);
+
+        $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'batch_token' => $token,
+            'offset' => 0,
+            'limit' => 1,
+        ])->assertOk()
+            ->assertJsonPath('done', false)
+            ->assertJsonPath('processed', 1)
+            ->assertJsonPath('created', 1)
+            ->assertJsonPath('saved.0.line', 2);
+
+        $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'batch_token' => $token,
+            'offset' => 1,
+            'limit' => 1,
+        ])->assertOk()
+            ->assertJsonPath('done', true)
+            ->assertJsonPath('processed', 2)
+            ->assertJsonPath('created', 1)
+            ->assertJsonPath('saved.0.line', 3);
+
+        $lead = Employee::query()->where('employee_code', 'CHK001')->firstOrFail();
+        $staff = Employee::query()->where('employee_code', 'CHK002')->firstOrFail();
+        $this->assertSame($lead->id, $staff->reporting_manager_id);
+        $this->assertSame('O-', $staff->customValues()->first()?->value);
     }
 
     /**

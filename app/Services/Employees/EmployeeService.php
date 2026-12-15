@@ -175,6 +175,307 @@ class EmployeeService
     }
 
     /**
+     * Bulk-assign role, parent (reporting manager), and/or subordinate employees under a child-enabled parent.
+     *
+     * @param  list<int>  $employeeIds
+     * @param  array{
+     *     role_action?: string,
+     *     role_id?: ?int,
+     *     parent_action?: string,
+     *     reporting_manager_id?: ?int,
+     *     child_ids?: list<int>,
+     *     movement_reason?: ?string,
+     * }  $options
+     * @return array{updated: int, assigned: int, unchanged: int, skipped: int, errors: list<string>}
+     */
+    public function bulkAssign(User $actor, array $employeeIds, array $options): array
+    {
+        $roleAction = (string) ($options['role_action'] ?? 'keep');
+        $roleId = ! empty($options['role_id']) ? (int) $options['role_id'] : null;
+        $parentAction = (string) ($options['parent_action'] ?? 'keep');
+        $parentId = ! empty($options['reporting_manager_id']) ? (int) $options['reporting_manager_id'] : null;
+        $childIds = array_values(array_unique(array_filter(array_map('intval', $options['child_ids'] ?? []), fn (int $id) => $id > 0)));
+        $reason = trim((string) ($options['movement_reason'] ?? '')) ?: 'Bulk update from employees list';
+
+        if ($roleAction === 'keep' && $parentAction === 'keep' && $childIds === []) {
+            throw ValidationException::withMessages([
+                'role_id' => 'Choose at least one change (Role, Parent, or Assign Person).',
+            ]);
+        }
+
+        $targetRole = null;
+        if ($roleAction === 'set') {
+            $targetRole = $roleId ? Role::query()->where('is_active', true)->find($roleId) : null;
+            if (! $targetRole) {
+                throw ValidationException::withMessages(['role_id' => 'Select an active role.']);
+            }
+            if ($targetRole->slug === 'super-admin' && ! $actor->isSuperAdmin()) {
+                throw ValidationException::withMessages(['role_id' => 'Only a Super Admin can assign the Super Admin role.']);
+            }
+        }
+
+        $targetParent = null;
+        if ($parentAction === 'set') {
+            $targetParent = $parentId
+                ? Employee::query()->visibleTo($actor)->with(['role', 'user.roles'])->find($parentId)
+                : null;
+            if (! $targetParent) {
+                throw ValidationException::withMessages(['reporting_manager_id' => 'Selected parent was not found.']);
+            }
+        }
+
+        $employees = Employee::query()
+            ->visibleTo($actor)
+            ->whereIn('id', $employeeIds)
+            ->with(['role', 'user.roles'])
+            ->orderBy('employee_code')
+            ->get();
+
+        if ($childIds !== [] && $employees->count() !== 1) {
+            throw ValidationException::withMessages([
+                'child_ids' => 'Select a single employee row when assigning people under them.',
+            ]);
+        }
+
+        $updated = 0;
+        $assigned = 0;
+        $unchanged = 0;
+        $skipped = 0;
+        $errors = [];
+        $hasCatalogByCompany = [];
+
+        DB::transaction(function () use (
+            $actor,
+            $employees,
+            $roleAction,
+            $targetRole,
+            $parentAction,
+            $targetParent,
+            $childIds,
+            $reason,
+            &$updated,
+            &$assigned,
+            &$unchanged,
+            &$skipped,
+            &$errors,
+            &$hasCatalogByCompany,
+        ): void {
+            foreach ($employees as $employee) {
+                if (! $actor->can('update', $employee)) {
+                    $skipped++;
+                    $errors[] = $employee->employee_code.': You cannot update this employee.';
+
+                    continue;
+                }
+
+                $companyId = (int) $employee->company_id;
+                $nextRoleId = match ($roleAction) {
+                    'set' => $targetRole->id,
+                    'clear' => null,
+                    default => $employee->role_id,
+                };
+
+                if ($roleAction !== 'keep' && (int) ($employee->role_id ?? 0) !== (int) ($nextRoleId ?? 0)) {
+                    $wasSuperAdmin = ($employee->user?->isSuperAdmin() ?? false) || $employee->role?->slug === 'super-admin';
+                    $becomesSuperAdmin = $roleAction === 'set' && $targetRole?->slug === 'super-admin';
+                    if ($wasSuperAdmin && ! $becomesSuperAdmin) {
+                        if (! $actor->isSuperAdmin()) {
+                            $skipped++;
+                            $errors[] = $employee->employee_code.': Only a Super Admin can remove the Super Admin role.';
+
+                            continue;
+                        }
+                        if ($employee->user) {
+                            $remaining = User::query()
+                                ->whereKeyNot($employee->user->id)
+                                ->where('is_active', true)
+                                ->whereHas('roles', fn ($query) => $query->where('slug', 'super-admin'))
+                                ->exists();
+                            if (! $remaining) {
+                                $skipped++;
+                                $errors[] = $employee->employee_code.': The last active Super Admin must keep that role.';
+
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                $nextParentId = $employee->reporting_manager_id;
+                if ($parentAction === 'clear') {
+                    $nextParentId = null;
+                } elseif ($parentAction === 'set') {
+                    if ((int) $targetParent->company_id !== $companyId) {
+                        $skipped++;
+                        $errors[] = $employee->employee_code.': Selected parent belongs to another company.';
+
+                        continue;
+                    }
+                    if ((int) $targetParent->id === (int) $employee->id) {
+                        $skipped++;
+                        $errors[] = $employee->employee_code.' ('.$employee->full_name.') skipped: cannot be their own parent.';
+
+                        continue;
+                    }
+
+                    if (! array_key_exists($companyId, $hasCatalogByCompany)) {
+                        $hasCatalogByCompany[$companyId] = Employee::query()
+                            ->where('company_id', $companyId)
+                            ->parentCandidates()
+                            ->exists();
+                    }
+                    $keepingCurrentParent = (int) ($employee->reporting_manager_id ?? 0) === (int) $targetParent->id;
+                    if ($hasCatalogByCompany[$companyId] && ! $keepingCurrentParent && ! $targetParent->isParentCandidate()) {
+                        $skipped++;
+                        $errors[] = $targetParent->full_name.' cannot be assigned as parent based on their role.';
+
+                        continue;
+                    }
+
+                    $freshParent = $targetParent->fresh() ?? $targetParent;
+                    if ($this->createsManagerCycle($employee, $freshParent)) {
+                        $skipped++;
+                        $errors[] = $employee->employee_code.': Assigning '.$targetParent->full_name.' would create a reporting cycle.';
+
+                        continue;
+                    }
+                    $nextParentId = $targetParent->id;
+                }
+
+                $effectiveRole = match ($roleAction) {
+                    'set' => $targetRole,
+                    'clear' => null,
+                    default => $employee->role ?? $employee->user?->roles?->first(),
+                };
+                if (($roleAction !== 'keep' || $parentAction !== 'keep') && $effectiveRole?->requiresReportingManager() && empty($nextParentId)) {
+                    $skipped++;
+                    $errors[] = $employee->employee_code.': Role '.$effectiveRole->name.' requires a parent / reporting manager.';
+
+                    continue;
+                }
+
+                $roleChanged = $roleAction !== 'keep' && (int) ($employee->role_id ?? 0) !== (int) ($nextRoleId ?? 0);
+                $parentChanged = $parentAction !== 'keep' && (int) ($employee->reporting_manager_id ?? 0) !== (int) ($nextParentId ?? 0);
+
+                if (! $roleChanged && ! $parentChanged) {
+                    if ($childIds === []) {
+                        $unchanged++;
+                    }
+
+                    continue;
+                }
+
+                if ($parentChanged) {
+                    EmploymentEvent::query()->create([
+                        'employee_id' => $employee->id,
+                        'event_type' => 'transfer',
+                        'effective_date' => now()->toDateString(),
+                        'reason' => $reason,
+                        'from_department_id' => $employee->department_id,
+                        'to_department_id' => $employee->department_id,
+                        'from_manager_id' => $employee->reporting_manager_id,
+                        'to_manager_id' => $nextParentId,
+                        'created_by' => $actor->id,
+                    ]);
+                }
+
+                $updates = [];
+                if ($roleChanged) {
+                    $updates['role_id'] = $nextRoleId;
+                }
+                if ($parentChanged) {
+                    $updates['reporting_manager_id'] = $nextParentId;
+                }
+                $employee->update($updates);
+
+                if ($roleChanged) {
+                    $fresh = $employee->fresh(['role', 'user.roles']);
+                    if ($roleAction === 'clear') {
+                        if ($fresh?->user) {
+                            $fresh->user->roles()->detach();
+                            $fresh->user->unsetRelation('roles');
+                        }
+                    } elseif ($fresh && $nextRoleId !== null) {
+                        $this->syncStaffFromRole($fresh, $actor);
+                    }
+                }
+
+                $updated++;
+            }
+
+            if ($childIds !== []) {
+                $managerEmployee = $employees->first()->fresh(['role', 'user.roles']);
+                $managerRole = $managerEmployee?->role ?? $managerEmployee?->user?->roles?->first();
+                if (! $managerRole || ! $managerRole->appearsInManagerList()) {
+                    throw ValidationException::withMessages([
+                        'child_ids' => 'Assigning subordinates requires a role with "It has child" enabled.',
+                    ]);
+                }
+
+                $children = Employee::query()
+                    ->visibleTo($actor)
+                    ->whereIn('id', $childIds)
+                    ->orderBy('employee_code')
+                    ->get();
+
+                foreach ($children as $child) {
+                    if (! $actor->can('update', $child)) {
+                        $skipped++;
+                        $errors[] = $child->employee_code.': You cannot update this employee.';
+
+                        continue;
+                    }
+                    if ((int) $child->company_id !== (int) $managerEmployee->company_id) {
+                        $skipped++;
+                        $errors[] = $child->employee_code.': Belongs to another company.';
+
+                        continue;
+                    }
+                    if ((int) $child->id === (int) $managerEmployee->id) {
+                        $skipped++;
+                        $errors[] = $child->employee_code.': Cannot assign an employee under themselves.';
+
+                        continue;
+                    }
+                    if ($this->createsManagerCycle($child, $managerEmployee)) {
+                        $skipped++;
+                        $errors[] = $child->employee_code.': Assigning under '.$managerEmployee->full_name.' would create a reporting cycle.';
+
+                        continue;
+                    }
+                    if ((int) ($child->reporting_manager_id ?? 0) === (int) $managerEmployee->id) {
+                        $unchanged++;
+
+                        continue;
+                    }
+
+                    EmploymentEvent::query()->create([
+                        'employee_id' => $child->id,
+                        'event_type' => 'transfer',
+                        'effective_date' => now()->toDateString(),
+                        'reason' => $reason,
+                        'from_department_id' => $child->department_id,
+                        'to_department_id' => $child->department_id,
+                        'from_manager_id' => $child->reporting_manager_id,
+                        'to_manager_id' => $managerEmployee->id,
+                        'created_by' => $actor->id,
+                    ]);
+                    $child->update(['reporting_manager_id' => $managerEmployee->id]);
+                    $assigned++;
+                }
+            }
+        });
+
+        return [
+            'updated' => $updated,
+            'assigned' => $assigned,
+            'unchanged' => $unchanged,
+            'skipped' => $skipped,
+            'errors' => $errors,
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>|null
      */

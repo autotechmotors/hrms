@@ -7,7 +7,7 @@ Department create, edit, and delete stay company-scoped. A department that emplo
 - **Button & Screen:** The Departments list exposes a **Department Settings** button linking to `/departments/settings` (`DepartmentSettingsController`).
 - **Dynamic Departments:** Admins can create new departments, edit names/codes, activate/deactivate departments, and select a fallback `default_department_id` (e.g., `General`) on `company_settings`.
 - **Database-Driven Mapping Rules:** `department_assignment_rules` maps normalized uppercase Employee ID prefixes and patterns (such as `AT` / `AUT` + `7D`, `O`, `B`, `L`, `S`, `X`, `CAD`, `GEN`, or future formats) to active departments. Longer/more specific patterns win before shorter prefixes.
-- **Automatic Workflows:** `DepartmentAssignmentService` resolves departments during Employee Create, Employee ID updates (`employees.check-code` live form preview + `EmployeeService`), Excel imports (`EmployeeImporter` when `department_code` is blank), and biometric terminal pulls (`DevicePeople`).
+- **Automatic Workflows:** `DepartmentAssignmentService` resolves departments during Employee Create, Employee ID updates (`employees.check-code` live form Select2 auto-fill + `EmployeeService`), Excel imports (`EmployeeImporter` when `department_code` is blank), and biometric terminal pulls (`DevicePeople`). Bulk department assignment was removed from the `/employees` list so placement follows Employee ID rules cleanly.
 - **Safe Bulk Sync:** `/departments/settings` provides a **Scan & Preview** and confirmed **Apply Sync** tool (`DB::transaction`, `EmploymentEvent` audit logs) that skips manually overridden employees unless explicitly confirmed, and highlights unmatched Employee IDs / prefix gaps.
 
 ## Code

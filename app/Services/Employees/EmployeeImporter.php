@@ -16,6 +16,7 @@ use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -153,13 +154,34 @@ class EmployeeImporter
         'blood' => 'blood_group',
     ];
 
-    private const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+    public const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
 
     public function __construct(
         private readonly EmployeeService $employees,
         private readonly AccessScope $access,
         private readonly DepartmentAssignmentService $departmentRules,
     ) {}
+
+    /**
+     * @return list<string>
+     */
+    public function allowedBloodGroups(int $companyId): array
+    {
+        if ($companyId > 0) {
+            $bloodField = EmployeeCustomField::query()
+                ->where('company_id', $companyId)
+                ->where(function ($query): void {
+                    $query->where('code', 'BLOOD')->orWhereRaw('LOWER(name) = ?', ['blood group']);
+                })
+                ->where('is_active', true)
+                ->first();
+            if ($bloodField && is_array($bloodField->options) && $bloodField->options !== []) {
+                return array_values(array_map('strval', $bloodField->options));
+            }
+        }
+
+        return self::BLOOD_GROUPS;
+    }
 
     /**
      * Import or preview employees from Excel/CSV. Matching employee_id updates existing employees in place.
@@ -169,19 +191,231 @@ class EmployeeImporter
      *     updated: int,
      *     errors: list<string>,
      *     preview: list<array<string, mixed>>,
-     *     saved: list<array{id: int, code: string, name: string, action: string}>
+     *     saved: list<array{id: int, code: string, name: string, action: string, line: int}>
      * }
      */
     public function import(UploadedFile $file, int $companyId, User $actor, bool $dryRun = false): array
     {
+        $parsed = $this->preparePlans($file, $companyId, $actor);
+        if ($parsed['errors'] !== []) {
+            return [
+                'created' => 0,
+                'updated' => 0,
+                'errors' => $parsed['errors'],
+                'preview' => $parsed['preview'],
+                'saved' => [],
+            ];
+        }
+
+        $plans = $parsed['plans'];
+        $preview = $parsed['preview'];
+        $bloodField = $parsed['blood_field'];
+
+        if ($dryRun) {
+            $createdCount = count(array_filter($plans, fn (array $p) => $p['existing'] === null));
+            $updatedCount = count($plans) - $createdCount;
+
+            return [
+                'created' => $createdCount,
+                'updated' => $updatedCount,
+                'errors' => [],
+                'preview' => $preview,
+                'saved' => [],
+            ];
+        }
+
+        try {
+            $createdInBatch = [];
+            $persisted = DB::transaction(fn (): array => $this->persistPlans($plans, $companyId, $actor, $bloodField, $createdInBatch));
+        } catch (ValidationException $exception) {
+            return $this->fail(collect($exception->errors())->flatten()->values()->all());
+        }
+
+        return [
+            'created' => $persisted['created'],
+            'updated' => $persisted['updated'],
+            'errors' => [],
+            'preview' => $preview,
+            'saved' => $persisted['saved'],
+        ];
+    }
+
+    /**
+     * Parse and validate a workbook once, storing a temporary batch for chunked progress commits.
+     *
+     * @return array{
+     *     batch_token: ?string,
+     *     total: int,
+     *     created: int,
+     *     updated: int,
+     *     errors: list<string>,
+     *     preview: list<array<string, mixed>>
+     * }
+     */
+    public function prepareBatch(UploadedFile $file, int $companyId, User $actor): array
+    {
+        $parsed = $this->preparePlans($file, $companyId, $actor);
+        if ($parsed['errors'] !== []) {
+            return [
+                'batch_token' => null,
+                'total' => count($parsed['preview']),
+                'created' => 0,
+                'updated' => 0,
+                'errors' => $parsed['errors'],
+                'preview' => $parsed['preview'],
+            ];
+        }
+
+        $plans = $parsed['plans'];
+        $createdCount = count(array_filter($plans, fn (array $p) => $p['existing'] === null));
+        $updatedCount = count($plans) - $createdCount;
+        $token = (string) Str::uuid();
+
+        $serializable = array_map(fn (array $plan): array => [
+            'line' => (int) $plan['line'],
+            'existing_id' => $plan['existing']?->id ? (int) $plan['existing']->id : null,
+            'payload' => $plan['payload'],
+            'manager_code' => $plan['manager_code'],
+            'salary' => $plan['salary'],
+            'starts_on' => $plan['starts_on'],
+            'blood_group' => $plan['blood_group'],
+        ], $plans);
+
+        $dir = storage_path('app/private/import-batches');
+        if (! is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+        foreach (glob($dir.'/*.json') ?: [] as $oldFile) {
+            if (@filemtime($oldFile) < now()->subHours(2)->timestamp) {
+                @unlink($oldFile);
+            }
+        }
+
+        file_put_contents($dir.'/'.$token.'.json', json_encode([
+            'user_id' => (int) $actor->id,
+            'company_id' => $companyId,
+            'created_at' => now()->timestamp,
+            'plans' => $serializable,
+        ], JSON_THROW_ON_ERROR));
+
+        return [
+            'batch_token' => $token,
+            'total' => count($plans),
+            'created' => $createdCount,
+            'updated' => $updatedCount,
+            'errors' => [],
+            'preview' => $parsed['preview'],
+        ];
+    }
+
+    /**
+     * Commit a single slice of a prepared import batch inside a transaction.
+     *
+     * @return array{
+     *     done: bool,
+     *     total: int,
+     *     offset: int,
+     *     processed: int,
+     *     created: int,
+     *     updated: int,
+     *     saved: list<array{id: int, code: string, name: string, action: string, line: int}>,
+     *     errors: list<string>
+     * }
+     */
+    public function commitBatchChunk(string $token, int $companyId, User $actor, int $offset, int $limit = 20): array
+    {
         if (! $this->access->canAccessCompany($actor, $companyId)) {
-            return $this->fail(['You cannot import into this company.']);
+            return ['done' => true, 'total' => 0, 'offset' => $offset, 'processed' => 0, 'created' => 0, 'updated' => 0, 'saved' => [], 'errors' => ['You cannot import into this company.']];
+        }
+        if (! preg_match('/^[0-9a-f\-]{36}$/i', $token)) {
+            return ['done' => true, 'total' => 0, 'offset' => $offset, 'processed' => 0, 'created' => 0, 'updated' => 0, 'saved' => [], 'errors' => ['Invalid import batch token.']];
+        }
+
+        $path = storage_path('app/private/import-batches/'.$token.'.json');
+        if (! is_file($path)) {
+            return ['done' => true, 'total' => 0, 'offset' => $offset, 'processed' => 0, 'created' => 0, 'updated' => 0, 'saved' => [], 'errors' => ['This import batch expired. Upload the file again.']];
+        }
+
+        $batch = json_decode((string) file_get_contents($path), true);
+        if (! is_array($batch) || (int) ($batch['user_id'] ?? 0) !== (int) $actor->id || (int) ($batch['company_id'] ?? 0) !== $companyId) {
+            return ['done' => true, 'total' => 0, 'offset' => $offset, 'processed' => 0, 'created' => 0, 'updated' => 0, 'saved' => [], 'errors' => ['You cannot commit this import batch.']];
+        }
+
+        $allPlans = $batch['plans'] ?? [];
+        $total = count($allPlans);
+        $slice = array_slice($allPlans, $offset, $limit);
+        $existingIds = array_values(array_filter(array_map(fn (array $row) => $row['existing_id'] ?? null, $slice)));
+        $existingMap = $existingIds !== []
+            ? Employee::query()->where('company_id', $companyId)->whereIn('id', $existingIds)->with(['customValues.field'])->get()->keyBy('id')
+            : collect();
+
+        $chunkPlans = array_map(fn (array $row): array => [
+            'line' => (int) $row['line'],
+            'existing' => ! empty($row['existing_id']) ? $existingMap->get((int) $row['existing_id']) : null,
+            'payload' => $row['payload'],
+            'manager_code' => (string) ($row['manager_code'] ?? ''),
+            'salary' => $row['salary'],
+            'starts_on' => (string) $row['starts_on'],
+            'blood_group' => $row['blood_group'],
+        ], $slice);
+
+        $bloodField = EmployeeCustomField::query()
+            ->where('company_id', $companyId)
+            ->where(function ($query): void {
+                $query->where('code', 'BLOOD')->orWhereRaw('LOWER(name) = ?', ['blood group']);
+            })
+            ->where('is_active', true)
+            ->first();
+
+        try {
+            $createdInBatch = [];
+            $persisted = DB::transaction(fn (): array => $this->persistPlans($chunkPlans, $companyId, $actor, $bloodField, $createdInBatch));
+        } catch (ValidationException $exception) {
+            @unlink($path);
+
+            return [
+                'done' => true,
+                'total' => $total,
+                'offset' => $offset,
+                'processed' => $offset,
+                'created' => 0,
+                'updated' => 0,
+                'saved' => [],
+                'errors' => collect($exception->errors())->flatten()->values()->all(),
+            ];
+        }
+
+        $processed = min($total, $offset + count($slice));
+        $done = $processed >= $total;
+        if ($done) {
+            @unlink($path);
+        }
+
+        return [
+            'done' => $done,
+            'total' => $total,
+            'offset' => $offset,
+            'processed' => $processed,
+            'created' => $persisted['created'],
+            'updated' => $persisted['updated'],
+            'saved' => $persisted['saved'],
+            'errors' => [],
+        ];
+    }
+
+    /**
+     * @return array{plans: list<array<string, mixed>>, preview: list<array<string, mixed>>, errors: list<string>, blood_field: ?EmployeeCustomField}
+     */
+    private function preparePlans(UploadedFile $file, int $companyId, User $actor): array
+    {
+        if (! $this->access->canAccessCompany($actor, $companyId)) {
+            return ['plans' => [], 'preview' => [], 'errors' => ['You cannot import into this company.'], 'blood_field' => null];
         }
 
         try {
             $spreadsheet = IOFactory::load($file->getRealPath());
         } catch (\Throwable) {
-            return $this->fail(['Could not read the uploaded spreadsheet. Upload a valid .xlsx, .xls, or .csv file.']);
+            return ['plans' => [], 'preview' => [], 'errors' => ['Could not read the uploaded spreadsheet. Upload a valid .xlsx, .xls, or .csv file.'], 'blood_field' => null];
         }
 
         $sheet = $spreadsheet->getActiveSheet();
@@ -197,7 +431,7 @@ class EmployeeImporter
         }
 
         if (! isset($indexes['first_name']) && ! isset($indexes['employee_id'])) {
-            return $this->fail(['The file must contain the first_name or employee_id column header in row 1.']);
+            return ['plans' => [], 'preview' => [], 'errors' => ['The file must contain the first_name or employee_id column header in row 1.'], 'blood_field' => null];
         }
 
         $departments = Department::query()->where('company_id', $companyId)->get();
@@ -217,11 +451,18 @@ class EmployeeImporter
         $roles = Role::query()->where('is_active', true)->get();
         $roleLookup = $this->buildCodedLookup($roles, 'slug');
 
-        $existingByCode = Employee::query()
+        $existingEmployees = Employee::query()
             ->where('company_id', $companyId)
-            ->with(['activeBankAccount', 'currentSalary', 'salaries', 'customValues.field'])
-            ->get()
+            ->with(['activeBankAccount', 'currentSalary', 'salaries', 'customValues.field', 'role', 'user.roles'])
+            ->get();
+        $existingByCode = $existingEmployees
             ->keyBy(fn (Employee $employee) => strtoupper(trim((string) $employee->employee_code)));
+        $existingByEmail = [];
+        foreach ($existingEmployees as $emp) {
+            if (filled($emp->email)) {
+                $existingByEmail[strtolower(trim((string) $emp->email))] = $emp;
+            }
+        }
 
         $bloodField = EmployeeCustomField::query()
             ->where('company_id', $companyId)
@@ -235,6 +476,7 @@ class EmployeeImporter
         $preview = [];
         $errors = [];
         $seenCodes = [];
+        $seenEmails = [];
 
         foreach (array_slice($rows, 1, 500) as $offset => $row) {
             $line = $offset + 2;
@@ -280,6 +522,16 @@ class EmployeeImporter
                 $rowErrors[] = 'email is not valid';
             }
             $email = $emailRaw !== '' ? $emailRaw : $existing?->email;
+            if (filled($email)) {
+                $emailKey = strtolower(trim((string) $email));
+                if (isset($seenEmails[$emailKey]) && $seenEmails[$emailKey] !== $line) {
+                    $rowErrors[] = 'email "'.$email.'" is duplicated within this file (row '.$seenEmails[$emailKey].')';
+                } elseif (isset($existingByEmail[$emailKey]) && (int) $existingByEmail[$emailKey]->id !== (int) ($existing?->id ?? 0)) {
+                    $rowErrors[] = 'email "'.$email.'" already belongs to '.$existingByEmail[$emailKey]->employee_code;
+                } else {
+                    $seenEmails[$emailKey] = $line;
+                }
+            }
 
             $phoneRaw = $read('phone');
             $phone = $phoneRaw !== '' ? $phoneRaw : $existing?->phone;
@@ -395,12 +647,16 @@ class EmployeeImporter
             // Role
             $roleRaw = $read('role');
             $roleId = $existing?->role_id;
+            $resolvedRole = null;
             if ($roleRaw !== '') {
                 $role = $this->resolveCodedRecord($roleLookup, $roleRaw);
                 if (! $role) {
                     $rowErrors[] = 'role "'.$roleRaw.'" was not found (use active role name or slug)';
+                } elseif ($role->slug === 'super-admin' && ! $actor->isSuperAdmin()) {
+                    $rowErrors[] = 'only a Super Admin can assign the Super Admin role';
                 } else {
                     $roleId = $role->id;
+                    $resolvedRole = $role;
                 }
             }
 
@@ -421,6 +677,11 @@ class EmployeeImporter
                         $rowErrors[] = 'reporting_manager_id "'.$managerRaw.'" was not found';
                     }
                 }
+            }
+
+            $effectiveRole = $resolvedRole ?? ($existing?->role ?? $existing?->user?->roles?->first());
+            if ($effectiveRole?->requiresReportingManager() && $managerId === null && $managerCode === '') {
+                $rowErrors[] = 'reporting_manager_id is required for role '.$effectiveRole->name;
             }
 
             // Salary type & optional salary
@@ -566,101 +827,86 @@ class EmployeeImporter
         }
 
         if ($preview === [] && $errors === []) {
-            return $this->fail(['The file has no employee rows.']);
+            return ['plans' => [], 'preview' => [], 'errors' => ['The file has no employee rows.'], 'blood_field' => $bloodField];
         }
 
-        if ($errors !== []) {
-            return [
-                'created' => 0,
-                'updated' => 0,
-                'errors' => $errors,
-                'preview' => $preview,
-                'saved' => [],
-            ];
-        }
+        return [
+            'plans' => $errors === [] ? $plans : [],
+            'preview' => $preview,
+            'errors' => $errors,
+            'blood_field' => $bloodField,
+        ];
+    }
 
-        if ($dryRun) {
-            $createdCount = count(array_filter($plans, fn (array $p) => $p['existing'] === null));
-            $updatedCount = count($plans) - $createdCount;
-
-            return [
-                'created' => $createdCount,
-                'updated' => $updatedCount,
-                'errors' => [],
-                'preview' => $preview,
-                'saved' => [],
-            ];
-        }
-
+    /**
+     * Persist validated plans inside an active transaction and return created/updated counts & saved rows.
+     *
+     * @param  list<array<string, mixed>>  $plans
+     * @param  array<string, Employee>  $createdInBatch
+     * @return array{created: int, updated: int, saved: list<array{id: int, code: string, name: string, action: string, line: int}>}
+     */
+    private function persistPlans(array $plans, int $companyId, User $actor, ?EmployeeCustomField $bloodField, array &$createdInBatch): array
+    {
         $created = 0;
         $updated = 0;
         $saved = [];
 
-        try {
-            DB::transaction(function () use ($plans, $companyId, $actor, &$created, &$updated, &$saved, &$bloodField): void {
-                $createdInBatch = [];
+        foreach ($plans as $plan) {
+            /** @var Employee|null $existing */
+            $existing = $plan['existing'];
+            $payload = $plan['payload'];
 
-                foreach ($plans as $plan) {
-                    /** @var Employee|null $existing */
-                    $existing = $plan['existing'];
-                    $payload = $plan['payload'];
-
-                    if ($payload['reporting_manager_id'] === null && $plan['manager_code'] !== '') {
-                        $deferredManager = $createdInBatch[$plan['manager_code']]
-                            ?? Employee::query()->where('company_id', $companyId)->whereRaw('LOWER(employee_code) = ?', [strtolower($plan['manager_code'])])->first();
-                        if (! $deferredManager) {
-                            throw ValidationException::withMessages(['reporting_manager_id' => 'Row '.$plan['line'].': reporting_manager_id "'.$plan['manager_code'].'" was not found.']);
-                        }
-                        $payload['reporting_manager_id'] = $deferredManager->id;
-                    }
-
-                    if ($plan['blood_group'] !== null) {
-                        $bloodField ??= $this->ensureBloodGroupField($companyId);
-                        $payload['field_values'] = ($payload['field_values'] ?? []);
-                        $payload['field_values'][$bloodField->id] = $plan['blood_group'];
-                    }
-
-                    if ($existing) {
-                        $fresh = $existing->fresh();
-                        $employee = $this->employees->update($fresh, $payload, $actor);
-                        $updated++;
-                        $action = 'updated';
-                    } else {
-                        $employee = $this->employees->create($payload, $actor);
-                        $created++;
-                        $action = 'created';
-                    }
-
-                    $createdInBatch[strtoupper((string) $employee->employee_code)] = $employee;
-
-                    if ($plan['salary'] !== null && $plan['salary'] > 0 && $employee->isHoursSalary()) {
-                        $this->upsertSalary($employee, (float) $plan['salary'], (string) $plan['starts_on']);
-                    }
-
-                    if ($plan['blood_group'] !== null && $bloodField) {
-                        EmployeeCustomFieldValue::query()->updateOrCreate(
-                            ['employee_id' => $employee->id, 'employee_custom_field_id' => $bloodField->id],
-                            ['value' => $plan['blood_group']],
-                        );
-                    }
-
-                    $saved[] = [
-                        'id' => (int) $employee->id,
-                        'code' => (string) $employee->employee_code,
-                        'name' => (string) $employee->full_name,
-                        'action' => $action,
-                    ];
+            if ($payload['reporting_manager_id'] === null && $plan['manager_code'] !== '') {
+                $deferredManager = $createdInBatch[$plan['manager_code']]
+                    ?? Employee::query()->where('company_id', $companyId)->whereRaw('LOWER(employee_code) = ?', [strtolower($plan['manager_code'])])->first();
+                if (! $deferredManager) {
+                    throw ValidationException::withMessages(['reporting_manager_id' => 'Row '.$plan['line'].': reporting_manager_id "'.$plan['manager_code'].'" was not found.']);
                 }
-            });
-        } catch (ValidationException $exception) {
-            return $this->fail(collect($exception->errors())->flatten()->values()->all());
+                $payload['reporting_manager_id'] = $deferredManager->id;
+            }
+
+            if ($plan['blood_group'] !== null) {
+                $bloodField ??= $this->ensureBloodGroupField($companyId);
+                $payload['field_values'] = ($payload['field_values'] ?? []);
+                $payload['field_values'][$bloodField->id] = $plan['blood_group'];
+            }
+
+            if ($existing) {
+                $fresh = $existing->fresh();
+                $employee = $this->employees->update($fresh, $payload, $actor);
+                $updated++;
+                $action = 'updated';
+            } else {
+                $employee = $this->employees->create($payload, $actor);
+                $created++;
+                $action = 'created';
+            }
+
+            $createdInBatch[strtoupper((string) $employee->employee_code)] = $employee;
+
+            if ($plan['salary'] !== null && $plan['salary'] > 0 && $employee->isHoursSalary()) {
+                $this->upsertSalary($employee, (float) $plan['salary'], (string) $plan['starts_on']);
+            }
+
+            if ($plan['blood_group'] !== null && $bloodField) {
+                EmployeeCustomFieldValue::query()->updateOrCreate(
+                    ['employee_id' => $employee->id, 'employee_custom_field_id' => $bloodField->id],
+                    ['value' => $plan['blood_group']],
+                );
+            }
+
+            $saved[] = [
+                'id' => (int) $employee->id,
+                'code' => (string) $employee->employee_code,
+                'name' => (string) $employee->full_name,
+                'action' => $action,
+                'line' => (int) $plan['line'],
+            ];
         }
 
         return [
             'created' => $created,
             'updated' => $updated,
-            'errors' => [],
-            'preview' => $preview,
             'saved' => $saved,
         ];
     }
