@@ -173,7 +173,15 @@ class EmployeeImportAndBankTest extends TestCase
         $org = $this->makeCompany('UPS');
         $hr = $this->makeUser('hr-admin', $org['company']);
 
-        // 1. Sample template contains expected headers, 2 demo employees, and Guide & Codes tab.
+        // 0. Import page renders without Blade errors and lists valid full names.
+        $this->actingAsScoped($hr)->get(route('employees.import'))
+            ->assertOk()
+            ->assertSee('Valid Full Names')
+            ->assertSee('Dept')
+            ->assertSee('Permanent')
+            ->assertSee('Confirmed');
+
+        // 1. Sample template contains expected headers, 2 demo employees with full names, and Guide & Codes tab.
         $tplResp = $this->actingAsScoped($hr)->get(route('employees.import.template', ['company_id' => $org['company']->id]));
         $tplResp->assertOk();
         $tplPath = $tplResp->baseResponse->getFile()->getPathname();
@@ -184,6 +192,9 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertSame('blood_group', $tplBook->getSheet(0)->getCell('AC1')->getValue());
         $this->assertSame('Rahul', $tplBook->getSheet(0)->getCell('B2')->getValue());
         $this->assertSame('Suresh', $tplBook->getSheet(0)->getCell('B3')->getValue());
+        $this->assertSame('Dept', $tplBook->getSheet(0)->getCell('O2')->getValue());
+        $this->assertSame('Permanent', $tplBook->getSheet(0)->getCell('P2')->getValue());
+        $this->assertSame('Confirmed', $tplBook->getSheet(0)->getCell('Q2')->getValue());
 
         // 2. Import using user header variants (employe_id, optional parenthetical labels, acccount_number, efective_from).
         $headers = [
@@ -230,7 +241,12 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertSame('001122334455', (string) $emp->activeBankAccount?->account_number);
         $this->assertSame('O+', $emp->customValues()->first()?->value);
 
-        // 3. Re-importing same employee_id updates existing record in place without creating duplicate.
+        // 3. Re-importing same employee_id updates existing record in place using full names without creating duplicate.
+        $bondingDept = \App\Models\Department::query()->create(['company_id' => $org['company']->id, 'name' => "Men's Bonding", 'code' => 'B', 'is_active' => true]);
+        $contractType = \App\Models\EmployeeType::query()->create(['company_id' => $org['company']->id, 'name' => 'Contract', 'code' => 'CONT', 'is_active' => true]);
+        $probationStatus = \App\Models\EmploymentStatus::query()->create(['company_id' => $org['company']->id, 'name' => 'Probation', 'code' => 'PROB', 'is_exit' => false, 'is_active' => true]);
+
+        $updateHeaders = array_merge($headers, ['department_code', 'employee_type_code', 'employment_status_code']);
         $rowUpdate = [
             'AT7D501', 'Karan', 'Kumar', 'Patel',
             '', '9999988888', '', 'New Ring Road',
@@ -238,10 +254,11 @@ class EmployeeImportAndBankTest extends TestCase
             'hours', 'Karan Patel', 'HDFC Bank',
             '555566667777', 'HDFC0000123', 'SG Highway',
             '2026-12-01', 'AB+', '25000', '2026-12-01',
+            "Men\u{2019}s   Bonding", 'contract', 'Probation',
         ];
         $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
             'company_id' => $org['company']->id,
-            'file' => $this->spreadsheet([$headers, $rowUpdate]),
+            'file' => $this->spreadsheet([$updateHeaders, $rowUpdate]),
         ])->assertOk()
             ->assertJsonPath('created', 0)
             ->assertJsonPath('updated', 1);
@@ -252,11 +269,14 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertSame('karan@example.test', $emp->email); // Blank preserved existing email
         $this->assertSame('9999988888', $emp->phone);
         $this->assertSame('Ahmedabad', $emp->city);
+        $this->assertSame($bondingDept->id, $emp->department_id);
+        $this->assertSame($contractType->id, $emp->employee_type_id);
+        $this->assertSame($probationStatus->id, $emp->employment_status_id);
         $this->assertSame('AB+', $emp->customValues()->first()?->value);
         $this->assertSame('555566667777', (string) $emp->activeBankAccount?->account_number);
         $this->assertSame(25000.0, (float) $emp->salaries()->latest('id')->firstOrFail()->gross_monthly);
 
-        // 4. Export includes all filled values matching round-trip schema.
+        // 4. Export includes all filled values + full names matching round-trip schema.
         $exportResp = $this->actingAsScoped($hr)->get(route('employees.export'));
         $exportResp->assertOk();
         ob_start();
@@ -270,6 +290,9 @@ class EmployeeImportAndBankTest extends TestCase
             $this->assertSame('AT7D501', $expSheet->getCell('A2')->getValue());
             $this->assertSame('Karan', $expSheet->getCell('B2')->getValue());
             $this->assertSame('Ahmedabad', $expSheet->getCell('L2')->getValue());
+            $this->assertSame("Men's Bonding", $expSheet->getCell('O2')->getValue());
+            $this->assertSame('Contract', $expSheet->getCell('P2')->getValue());
+            $this->assertSame('Probation', $expSheet->getCell('Q2')->getValue());
             $this->assertSame('hours', $expSheet->getCell('T2')->getValue());
             $this->assertSame(25000.0, (float) $expSheet->getCell('U2')->getValue());
             $this->assertSame('2026-12-01', $expSheet->getCell('V2')->getValue());
@@ -279,6 +302,20 @@ class EmployeeImportAndBankTest extends TestCase
         } finally {
             @unlink($tmp);
         }
+
+        // 5. Unknown full name in department_code / employee_type_code / employment_status_code is rejected on import.
+        $badRow = $rowUpdate;
+        $badRow[count($badRow) - 3] = 'Unknown Dept';
+        $badRow[count($badRow) - 2] = 'Unknown Type';
+        $badRow[count($badRow) - 1] = 'Unknown Status';
+        $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'file' => $this->spreadsheet([$updateHeaders, $badRow]),
+        ])->assertStatus(422)
+            ->assertJsonCount(1, 'errors')
+            ->assertJsonPath('preview.0.errors.0', 'department_code "Unknown Dept" was not found (use exact full name or code)')
+            ->assertJsonPath('preview.0.errors.1', 'employee_type_code "Unknown Type" was not found (use exact full name or code)')
+            ->assertJsonPath('preview.0.errors.2', 'employment_status_code "Unknown Status" was not found (use exact full name or code)');
     }
 
     /**

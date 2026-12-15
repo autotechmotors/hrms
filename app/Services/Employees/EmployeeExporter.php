@@ -35,7 +35,11 @@ class EmployeeExporter
         $sheet->getRowDimension(1)->setRowHeight(24);
         $sheet->freezePane('A2');
 
-        $stringCols = ['employee_id', 'phone', 'alternate_phone', 'postal_code', 'account_number', 'ifsc', 'reporting_manager_id'];
+        $stringCols = [
+            'employee_id', 'phone', 'alternate_phone', 'postal_code',
+            'department_code', 'employee_type_code', 'employment_status_code',
+            'account_number', 'ifsc', 'reporting_manager_id',
+        ];
         $relations = [
             'department:id,code,name',
             'employeeType:id,code,name',
@@ -77,9 +81,9 @@ class EmployeeExporter
                         'city' => (string) ($employee->city ?? ''),
                         'state' => (string) ($employee->state ?? ''),
                         'postal_code' => (string) ($employee->postal_code ?? ''),
-                        'department_code' => (string) ($employee->department?->code ?? ''),
-                        'employee_type_code' => (string) ($employee->employeeType?->code ?? ''),
-                        'employment_status_code' => (string) ($employee->employmentStatus?->code ?? ''),
+                        'department_code' => (string) ($employee->department?->name ?: ($employee->department?->code ?? '')),
+                        'employee_type_code' => (string) ($employee->employeeType?->name ?: ($employee->employeeType?->code ?? '')),
+                        'employment_status_code' => (string) ($employee->employmentStatus?->name ?: ($employee->employmentStatus?->code ?? '')),
                         'role' => (string) ($employee->role?->slug ?? ''),
                         'reporting_manager_id' => (string) ($employee->manager?->employee_code ?? ''),
                         'salary_type' => (string) ($employee->salary_type ?? Employee::SALARY_HOURS),

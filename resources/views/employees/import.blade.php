@@ -140,9 +140,9 @@
                             <span class="ei-chip is-opt">city</span>
                             <span class="ei-chip is-opt">state</span>
                             <span class="ei-chip is-opt">postal_code</span>
-                            <span class="ei-chip is-opt">department_code</span>
-                            <span class="ei-chip is-opt">employee_type_code</span>
-                            <span class="ei-chip is-opt">employment_status_code</span>
+                            <span class="ei-chip is-opt">department_code <em>full name</em></span>
+                            <span class="ei-chip is-opt">employee_type_code <em>full name</em></span>
+                            <span class="ei-chip is-opt">employment_status_code <em>full name</em></span>
                             <span class="ei-chip is-opt">role</span>
                             <span class="ei-chip is-opt">reporting_manager_id</span>
                         </div>
@@ -165,16 +165,16 @@
 
                     @if($departments->isNotEmpty() || $types->isNotEmpty() || $statuses->isNotEmpty())
                         <div class="ei-col-group">
-                            <small>{{ __('Company Quick Codes') }}</small>
+                            <small>{{ __('Valid Full Names (Departments, Categories & Statuses)') }}</small>
                             <div class="ei-quick-list">
                                 @if($departments->isNotEmpty())
-                                    <div><b>{{ __('Departments:') }}</b> {{ $departments->map(fn ($d) => $d->code)->implode(', ') }}</div>
+                                    <div><b>{{ __('Departments:') }}</b> {{ $departments->map(fn ($d) => $d->name)->implode(', ') }}</div>
                                 @endif
                                 @if($types->isNotEmpty())
-                                    <div><b>{{ __('Categories:') }}</b> {{ $types->map(fn ($t) => $t->code)->implode(', ') }}</div>
+                                    <div><b>{{ __('Categories:') }}</b> {{ $types->map(fn ($t) => $t->name)->implode(', ') }}</div>
                                 @endif
                                 @if($statuses->isNotEmpty())
-                                    <div><b>{{ __('Statuses:') }}</b> {{ $statuses->map(fn ($s) => $s->code)->implode(', ') }}</div>
+                                    <div><b>{{ __('Statuses:') }}</b> {{ $statuses->map(fn ($s) => $s->name)->implode(', ') }}</div>
                                 @endif
                             </div>
                         </div>

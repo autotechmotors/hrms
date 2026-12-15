@@ -259,10 +259,19 @@ class DepartmentAutoAssignmentTest extends TestCase
         $this->assertSame('CAD Office', $pulled->department?->name);
 
         // 6. Excel import with blank department_code resolves from employee_code ATX011 -> X-Liner.
+        $importRow = array_map(fn (string $header) => match ($header) {
+            'employee_id' => 'ATX011',
+            'first_name' => 'Neha',
+            'last_name' => 'Shah',
+            'joining_date' => '2026-04-01',
+            'employee_type_code' => 'Permanent',
+            'employment_status_code' => 'Confirmed',
+            default => '',
+        }, EmployeeImporter::HEADERS);
         $spreadsheet = new Spreadsheet();
         $spreadsheet->getActiveSheet()->fromArray([
             EmployeeImporter::HEADERS,
-            ['ATX011', 'Neha', 'Shah', '', '', '2026-04-01', '', 'PERM', 'CONF', ''],
+            $importRow,
         ], null, 'A1');
         $tmpPath = sys_get_temp_dir().'/dept-import-test.xlsx';
         (new Xlsx($spreadsheet))->save($tmpPath);
@@ -270,7 +279,8 @@ class DepartmentAutoAssignmentTest extends TestCase
 
         $importResult = app(EmployeeImporter::class)->import($upload, $org['company']->id, $hr);
         @unlink($tmpPath);
-        $this->assertSame(['created' => 1, 'errors' => []], $importResult);
+        $this->assertSame(1, $importResult['created']);
+        $this->assertSame([], $importResult['errors']);
         $imported = Employee::query()->where('employee_code', 'ATX011')->firstOrFail();
         $this->assertSame('X-Liner', $imported->department?->name);
     }

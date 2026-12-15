@@ -100,13 +100,16 @@ class EmployeeImporter
         'zip' => 'postal_code',
         'postal' => 'postal_code',
         'department_code' => 'department_code',
+        'department_name' => 'department_code',
         'department' => 'department_code',
         'dept_code' => 'department_code',
         'employee_type_code' => 'employee_type_code',
+        'employee_type_name' => 'employee_type_code',
         'employee_type' => 'employee_type_code',
         'category_code' => 'employee_type_code',
         'category' => 'employee_type_code',
         'employment_status_code' => 'employment_status_code',
+        'employment_status_name' => 'employment_status_code',
         'employment_status' => 'employment_status_code',
         'status_code' => 'employment_status_code',
         'status' => 'employment_status_code',
@@ -198,18 +201,15 @@ class EmployeeImporter
         }
 
         $departments = Department::query()->where('company_id', $companyId)->get();
-        $departmentsByCode = $departments->keyBy(fn (Department $d) => strtoupper(trim($d->code)));
-        $departmentsByName = $departments->keyBy(fn (Department $d) => mb_strtolower(trim($d->name)));
+        $departmentLookup = $this->buildCodedLookup($departments);
         $defaultDepartment = $departments->firstWhere('is_active', true) ?? $departments->first();
 
         $types = EmployeeType::query()->where('company_id', $companyId)->get();
-        $typesByCode = $types->keyBy(fn (EmployeeType $t) => strtoupper(trim($t->code)));
-        $typesByName = $types->keyBy(fn (EmployeeType $t) => mb_strtolower(trim($t->name)));
+        $typeLookup = $this->buildCodedLookup($types);
         $defaultType = $types->firstWhere('is_active', true) ?? $types->first();
 
         $statuses = EmploymentStatus::query()->where('company_id', $companyId)->get();
-        $statusesByCode = $statuses->keyBy(fn (EmploymentStatus $s) => strtoupper(trim($s->code)));
-        $statusesByName = $statuses->keyBy(fn (EmploymentStatus $s) => mb_strtolower(trim($s->name)));
+        $statusLookup = $this->buildCodedLookup($statuses);
         $defaultStatus = $statuses->first(fn (EmploymentStatus $s) => $s->is_active && ! $s->is_exit)
             ?? $statuses->firstWhere('is_active', true)
             ?? $statuses->first();
@@ -336,10 +336,9 @@ class EmployeeImporter
             $autoAssignDept = false;
 
             if ($deptRaw !== '') {
-                $dept = $departmentsByCode->get(strtoupper($deptRaw))
-                    ?? $departmentsByName->get(mb_strtolower($deptRaw));
+                $dept = $this->resolveCodedRecord($departmentLookup, $deptRaw);
                 if (! $dept) {
-                    $rowErrors[] = 'department_code "'.$deptRaw.'" was not found';
+                    $rowErrors[] = 'department_code "'.$deptRaw.'" was not found (use exact full name or code)';
                 } else {
                     $departmentId = $dept->id;
                     $departmentLabel = $dept->name;
@@ -365,9 +364,9 @@ class EmployeeImporter
             $typeRaw = $read('employee_type_code');
             $typeId = $existing?->employee_type_id;
             if ($typeRaw !== '') {
-                $type = $typesByCode->get(strtoupper($typeRaw)) ?? $typesByName->get(mb_strtolower($typeRaw));
+                $type = $this->resolveCodedRecord($typeLookup, $typeRaw);
                 if (! $type) {
-                    $rowErrors[] = 'employee_type_code "'.$typeRaw.'" was not found';
+                    $rowErrors[] = 'employee_type_code "'.$typeRaw.'" was not found (use exact full name or code)';
                 } else {
                     $typeId = $type->id;
                 }
@@ -383,9 +382,9 @@ class EmployeeImporter
             $statusRaw = $read('employment_status_code');
             $statusId = $existing?->employment_status_id;
             if ($statusRaw !== '') {
-                $status = $statusesByCode->get(strtoupper($statusRaw)) ?? $statusesByName->get(mb_strtolower($statusRaw));
+                $status = $this->resolveCodedRecord($statusLookup, $statusRaw);
                 if (! $status) {
-                    $rowErrors[] = 'employment_status_code "'.$statusRaw.'" was not found';
+                    $rowErrors[] = 'employment_status_code "'.$statusRaw.'" was not found (use exact full name or code)';
                 } else {
                     $statusId = $status->id;
                 }
@@ -691,18 +690,20 @@ class EmployeeImporter
         $sheet->freezePane('A2');
 
         $depts = $companyId
-            ? Department::query()->where('company_id', $companyId)->where('is_active', true)->orderBy('code')->get(['code', 'name'])
+            ? Department::query()->where('company_id', $companyId)->where('is_active', true)->orderBy('name')->get(['code', 'name'])
             : collect();
         $types = $companyId
-            ? EmployeeType::query()->where('company_id', $companyId)->where('is_active', true)->orderBy('code')->get(['code', 'name'])
+            ? EmployeeType::query()->where('company_id', $companyId)->where('is_active', true)->orderBy('name')->get(['code', 'name'])
             : collect();
         $statuses = $companyId
-            ? EmploymentStatus::query()->where('company_id', $companyId)->where('is_active', true)->where('is_exit', false)->orderBy('code')->get(['code', 'name'])
+            ? EmploymentStatus::query()->where('company_id', $companyId)->where('is_active', true)->where('is_exit', false)->orderBy('name')->get(['code', 'name'])
             : collect();
 
-        $deptCode = $depts->first()?->code ?: '7D';
-        $typeCode = $types->first()?->code ?: 'PERM';
-        $statusCode = $statuses->first()?->code ?: 'CONF';
+        $firstDept = $depts->first();
+        $deptName = $firstDept?->name ?: '7D Department';
+        $deptCode = strtoupper((string) ($firstDept?->code ?? '7D'));
+        $typeName = $types->first()?->name ?: 'Permanent';
+        $statusName = $statuses->first()?->name ?: 'Confirmed';
         $demoOneId = $deptCode === '7D' ? 'AT7D901' : 'EMP901';
         $demoTwoId = $deptCode === '7D' ? 'AT7D902' : 'EMP902';
 
@@ -722,9 +723,9 @@ class EmployeeImporter
                 'city' => 'Rajkot',
                 'state' => 'Gujarat',
                 'postal_code' => '360003',
-                'department_code' => $deptCode,
-                'employee_type_code' => $typeCode,
-                'employment_status_code' => $statusCode,
+                'department_code' => $deptName,
+                'employee_type_code' => $typeName,
+                'employment_status_code' => $statusName,
                 'role' => 'employee',
                 'reporting_manager_id' => '',
                 'salary_type' => 'hours',
@@ -753,9 +754,9 @@ class EmployeeImporter
                 'city' => 'Rajkot',
                 'state' => 'Gujarat',
                 'postal_code' => '360002',
-                'department_code' => $deptCode,
-                'employee_type_code' => $typeCode,
-                'employment_status_code' => $statusCode,
+                'department_code' => $deptName,
+                'employee_type_code' => $typeName,
+                'employment_status_code' => $statusName,
                 'role' => 'employee',
                 'reporting_manager_id' => $demoOneId,
                 'salary_type' => 'piece',
@@ -771,7 +772,11 @@ class EmployeeImporter
             ],
         ];
 
-        $stringCols = ['employee_id', 'phone', 'alternate_phone', 'postal_code', 'account_number', 'ifsc', 'reporting_manager_id'];
+        $stringCols = [
+            'employee_id', 'phone', 'alternate_phone', 'postal_code',
+            'department_code', 'employee_type_code', 'employment_status_code',
+            'account_number', 'ifsc', 'reporting_manager_id',
+        ];
         foreach ($demoRows as $rowIndex => $demo) {
             $excelRow = $rowIndex + 2;
             foreach (self::HEADERS as $colIndex => $colName) {
@@ -803,12 +808,13 @@ class EmployeeImporter
         $guideRows = [
             ['Update rule', 'If employee_id matches an existing employee, all provided columns update that record in place (no duplicate ID created).'],
             ['Auto ID rule', 'Leave employee_id blank for new hires to auto-generate the next ID cleanly.'],
+            ['Dept / Type / Status', 'Use the full name (exported in Excel by default) in department_code, employee_type_code, and employment_status_code. Short codes also remain valid on import.'],
             ['Dates format', 'Use YYYY-MM-DD (e.g. 2026-11-01) for joining_date, date_of_birth, starts_on, and effective_from.'],
             ['salary_type', 'Allowed values: hours or piece (optional, defaults to hours). Salary amount applies to hours only.'],
             ['blood_group', 'Allowed values: '.implode(', ', self::BLOOD_GROUPS)],
-            ['Departments', $depts->isNotEmpty() ? $depts->map(fn ($d) => $d->code.' ('.$d->name.')')->implode(', ') : 'Use department codes configured in Organization → Departments'],
-            ['Categories (Type)', $types->isNotEmpty() ? $types->map(fn ($t) => $t->code.' ('.$t->name.')')->implode(', ') : 'Optional — defaults to first active employee type'],
-            ['Statuses', $statuses->isNotEmpty() ? $statuses->map(fn ($s) => $s->code.' ('.$s->name.')')->implode(', ') : 'Optional — defaults to Confirmed / active status'],
+            ['Departments', $depts->isNotEmpty() ? $depts->map(fn ($d) => $d->name)->implode(', ') : 'Use full department names configured in Organization → Departments'],
+            ['Categories (Type)', $types->isNotEmpty() ? $types->map(fn ($t) => $t->name)->implode(', ') : 'Optional — defaults to first active employee type'],
+            ['Statuses', $statuses->isNotEmpty() ? $statuses->map(fn ($s) => $s->name)->implode(', ') : 'Optional — defaults to Confirmed / active status'],
         ];
         $guide->fromArray($guideRows, null, 'A2');
         $guide->getColumnDimension('A')->setWidth(24);
@@ -837,6 +843,69 @@ class EmployeeImporter
             'preview' => [],
             'saved' => [],
         ];
+    }
+
+    /**
+     * Build normalized name & code lookup maps, letting active records win when names or codes collide.
+     *
+     * @param  Collection<int, object>  $items
+     * @return array{by_name: array<string, object>, by_code: array<string, object>}
+     */
+    private function buildCodedLookup(Collection $items): array
+    {
+        $byName = [];
+        $byCode = [];
+
+        foreach ($items->sortBy(fn ($item) => [($item->is_active ?? true) ? 1 : 0, (int) $item->id]) as $item) {
+            $nameKey = $this->normalizeLookup((string) ($item->name ?? ''));
+            $codeKey = strtoupper(trim((string) ($item->code ?? '')));
+            if ($nameKey !== '') {
+                $byName[$nameKey] = $item;
+            }
+            if ($codeKey !== '') {
+                $byCode[$codeKey] = $item;
+            }
+        }
+
+        return ['by_name' => $byName, 'by_code' => $byCode];
+    }
+
+    /**
+     * Resolve a department, category, or status by full name first, with code fallback for legacy sheets.
+     *
+     * @param  array{by_name: array<string, object>, by_code: array<string, object>}  $lookup
+     */
+    private function resolveCodedRecord(array $lookup, string $raw): ?object
+    {
+        $nameKey = $this->normalizeLookup($raw);
+        if ($nameKey !== '' && isset($lookup['by_name'][$nameKey])) {
+            return $lookup['by_name'][$nameKey];
+        }
+
+        $codeKey = strtoupper(trim((string) (preg_replace('/\s+/', '', $raw) ?? '')));
+        if ($codeKey !== '' && isset($lookup['by_code'][$codeKey])) {
+            return $lookup['by_code'][$codeKey];
+        }
+
+        $stripped = preg_replace('/\s*[\(\[][^()\]]+[\)\]]\s*$/', '', $raw) ?? '';
+        $strippedKey = $this->normalizeLookup($stripped);
+        if ($strippedKey !== '' && isset($lookup['by_name'][$strippedKey])) {
+            return $lookup['by_name'][$strippedKey];
+        }
+
+        return null;
+    }
+
+    private function normalizeLookup(string $value): string
+    {
+        $clean = str_replace(
+            ["\u{00A0}", "\u{2018}", "\u{2019}", "\u{201C}", "\u{201D}", "\u{2013}", "\u{2014}"],
+            [' ', "'", "'", '"', '"', '-', '-'],
+            $value
+        );
+        $clean = preg_replace('/\s+/', ' ', trim($clean)) ?? '';
+
+        return mb_strtolower($clean);
     }
 
     private function normalizeHeader(mixed $raw): string

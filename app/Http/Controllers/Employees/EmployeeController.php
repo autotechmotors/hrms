@@ -739,13 +739,13 @@ class EmployeeController extends Controller
             'companies' => $companies,
             'activeCompanyId' => $activeCompanyId,
             'departments' => $activeCompanyId > 0
-                ? Department::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('code')->get(['code', 'name'])
+                ? Department::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('name')->get(['code', 'name'])
                 : collect(),
             'types' => $activeCompanyId > 0
-                ? EmployeeType::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('code')->get(['code', 'name'])
+                ? EmployeeType::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('name')->get(['code', 'name'])
                 : collect(),
             'statuses' => $activeCompanyId > 0
-                ? EmploymentStatus::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('code')->get(['code', 'name', 'is_exit'])
+                ? EmploymentStatus::query()->where('company_id', $activeCompanyId)->where('is_active', true)->orderBy('name')->get(['code', 'name', 'is_exit'])
                 : collect(),
         ]);
     }
