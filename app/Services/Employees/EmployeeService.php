@@ -70,7 +70,8 @@ class EmployeeService
             $this->assertPlacement($actor, $data, null);
             $data = $this->nullBlanks($data);
 
-            $bank = $this->pullBank($data);
+            $fallbackName = trim(implode(' ', array_filter([$data['first_name'] ?? '', $data['middle_name'] ?? '', $data['last_name'] ?? ''])));
+            $bank = $this->pullBank($data, $fallbackName);
             $employee = Employee::query()->create($data);
             $this->syncCustomFields($employee, $data['field_values'] ?? []);
             $this->syncBank($employee, $bank, $actor);
@@ -147,7 +148,12 @@ class EmployeeService
                 ]);
             }
 
-            $bank = $this->pullBank($data);
+            $fallbackName = trim(implode(' ', array_filter([
+                $data['first_name'] ?? $employee->first_name,
+                $data['middle_name'] ?? $employee->middle_name,
+                $data['last_name'] ?? $employee->last_name,
+            ])));
+            $bank = $this->pullBank($data, $fallbackName);
             unset($data['field_values'], $data['movement_reason'], $data['movement_effective_date']);
             $employee->update($data);
             $this->syncCustomFields($employee, $fieldValues);
@@ -479,7 +485,7 @@ class EmployeeService
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>|null
      */
-    private function pullBank(array &$data): ?array
+    private function pullBank(array &$data, ?string $fallbackBeneficiary = null): ?array
     {
         $keys = ['beneficiary_name', 'bank_name', 'account_number', 'ifsc', 'branch_name', 'effective_from'];
         $bank = [];
@@ -490,7 +496,9 @@ class EmployeeService
             }
         }
 
-        if (blank($bank['account_number'] ?? null) || blank($bank['bank_name'] ?? null) || blank($bank['ifsc'] ?? null) || blank($bank['beneficiary_name'] ?? null)) {
+        $bank['beneficiary_name'] = trim((string) ($bank['beneficiary_name'] ?? '')) ?: trim((string) $fallbackBeneficiary);
+
+        if (blank($bank['account_number'] ?? null) || blank($bank['bank_name'] ?? null) || blank($bank['ifsc'] ?? null) || blank($bank['beneficiary_name'])) {
             return null;
         }
 

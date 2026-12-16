@@ -17,7 +17,7 @@ These are on the employee form and are saved with the employee.
 - `address`, `city`, `state`, `postal_code`
 - `salary_type` — `hours` (Hours based) or `piece` (Piece based). Required on create and edit. Piece based people stay on attendance only and are not put on salary sheets. Hours based people need a monthly amount on Hours & pay before generate.
 - `employee_code` and `login_password` — Editable in Identity on both create and edit (`employees/check-code` checks uniqueness and returns `department_match` live via jQuery AJAX without page reload, auto-filling the `Department` Select2 field on create whenever not manually overridden; clearing the ID or resetting Department re-enables auto-fill). Leaving them blank on create auto-generates them; leaving `login_password` blank on edit keeps the existing password. Changing `employee_code` also updates device terminal links and drops the old ID from active terminals before pushing the updated code.
-- Bank account — beneficiary, bank, account number, IFSC, branch, effective from. Optional on create and edit. Saving a changed account keeps the previous row as history. Also editable from the profile when `employees.edit` or `bank_accounts.manage` is allowed.
+- Bank account — beneficiary, bank, account number, IFSC, branch, effective from. Optional on create and edit (fields stay blank when unset with no minimum-length or cross-field required blockers so create/edit saves cleanly without bank details). Saving a changed account keeps the previous row as history and defaults empty beneficiary/effective date when omitted. Also editable from the profile when `employees.edit` or `bank_accounts.manage` is allowed.
 
 ## List & Search
 

@@ -92,6 +92,72 @@ class EmployeeImportAndBankTest extends TestCase
             'account_last4' => '5566',
             'is_active' => 1,
         ]);
+
+        // Create and edit without bank details save cleanly (no required / min validation blockers).
+        $this->actingAsScoped($hr)->post(route('employees.store'), [
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'first_name' => 'NoBank',
+            'last_name' => 'Hire',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+            'beneficiary_name' => '',
+            'bank_name' => '',
+            'account_number' => '',
+            'ifsc' => '',
+            'effective_from' => '',
+        ])->assertRedirect();
+
+        $noBank = Employee::query()->where('first_name', 'NoBank')->firstOrFail();
+        $this->assertSame(0, $noBank->bankAccounts()->count());
+
+        $editHtml = $this->actingAsScoped($hr)->get(route('employees.edit', $noBank))->assertOk()->getContent();
+        $this->assertStringContainsString('name="beneficiary_name"', $editHtml);
+        $this->assertStringNotContainsString('value="NoBank Hire"', $editHtml);
+
+        $this->actingAsScoped($hr)->put(route('employees.update', $noBank), [
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'first_name' => 'NoBank',
+            'last_name' => 'Edited',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+            'beneficiary_name' => 'NoBank Edited',
+            'bank_name' => '',
+            'account_number' => '',
+            'ifsc' => '',
+            'effective_from' => '2026-12-16',
+        ])->assertRedirect(route('employees.show', $noBank));
+
+        $this->assertSame('Edited', $noBank->fresh()->last_name);
+        $this->assertSame(0, $noBank->bankAccounts()->count());
+
+        // Short account number & IFSC without min:6/size:11 blockers or blank beneficiary save cleanly when Bank/Acc/IFSC provided.
+        $this->actingAsScoped($hr)->put(route('employees.update', $noBank), [
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'first_name' => 'NoBank',
+            'last_name' => 'Edited',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+            'beneficiary_name' => '',
+            'bank_name' => 'Local Coop',
+            'account_number' => '1234',
+            'ifsc' => 'COOP01',
+            'effective_from' => '',
+        ])->assertRedirect(route('employees.show', $noBank));
+
+        $this->assertDatabaseHas('employee_bank_accounts', [
+            'employee_id' => $noBank->id,
+            'beneficiary_name' => 'NoBank Edited',
+            'bank_name' => 'Local Coop',
+            'ifsc' => 'COOP01',
+            'account_last4' => '1234',
+            'is_active' => 1,
+        ]);
     }
 
     public function test_bank_account_is_masked_and_replaced_without_losing_history(): void

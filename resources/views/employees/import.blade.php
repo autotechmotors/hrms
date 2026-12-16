@@ -43,9 +43,9 @@
 
                     <div class="ei-drop" id="eiDropzone" tabindex="0" role="button" aria-label="{{ __('Choose Excel or CSV file') }}">
                         <input type="file" name="file" id="eiFile" accept=".xlsx,.xls,.csv" hidden required>
-                        <div class="ei-drop-icon">
+                        {{-- <div class="ei-drop-icon">
                             <x-i name="dl" :size="22" />
-                        </div>
+                        </div> --}}
                         <div class="ei-drop-copy">
                             <b id="eiFileTitle">{{ __('Click to choose spreadsheet or drag & drop here') }}</b>
                             <small id="eiFileMeta">{{ __('Accepted formats: .xlsx, .xls, .csv (max 5 MB, up to 500 rows per batch)') }}</small>
