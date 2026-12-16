@@ -196,6 +196,10 @@ class EmployeeImporter
      */
     public function import(UploadedFile $file, int $companyId, User $actor, bool $dryRun = false): array
     {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(180);
+        }
+
         $parsed = $this->preparePlans($file, $companyId, $actor);
         if ($parsed['errors'] !== []) {
             return [
@@ -254,6 +258,10 @@ class EmployeeImporter
      */
     public function prepareBatch(UploadedFile $file, int $companyId, User $actor): array
     {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(180);
+        }
+
         $parsed = $this->preparePlans($file, $companyId, $actor);
         if ($parsed['errors'] !== []) {
             return [
@@ -478,7 +486,7 @@ class EmployeeImporter
         $seenCodes = [];
         $seenEmails = [];
 
-        foreach (array_slice($rows, 1, 500) as $offset => $row) {
+        foreach (array_slice($rows, 1) as $offset => $row) {
             $line = $offset + 2;
             if ($this->rowIsEmpty($row)) {
                 continue;

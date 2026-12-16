@@ -448,6 +448,33 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertSame('O-', $staff->customValues()->first()?->value);
     }
 
+    public function test_import_allows_more_than_500_rows(): void
+    {
+        $org = $this->makeCompany('BIG');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $this->actingAsScoped($hr)->get(route('employees.import'))
+            ->assertOk()
+            ->assertSee('multiple rows supported')
+            ->assertDontSee('up to 500 rows per batch');
+
+        $rows = [['employee_id', 'first_name', 'last_name']];
+        for ($i = 1; $i <= 505; $i++) {
+            $rows[] = ['BIG'.str_pad((string) $i, 4, '0', STR_PAD_LEFT), 'Worker', (string) $i];
+        }
+
+        $prep = $this->actingAsScoped($hr)->postJson(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'prepare' => 1,
+            'file' => $this->spreadsheet($rows),
+        ])->assertOk()
+            ->assertJsonPath('total', 505)
+            ->assertJsonPath('created', 505)
+            ->assertJsonPath('preview.504.employee_id', 'BIG0505');
+
+        $this->assertNotEmpty($prep->json('batch_token'));
+    }
+
     /**
      * @param  list<list<string>>  $rows
      */

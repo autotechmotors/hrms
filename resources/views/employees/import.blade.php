@@ -48,7 +48,7 @@
                         </div> --}}
                         <div class="ei-drop-copy">
                             <b id="eiFileTitle">{{ __('Click to choose spreadsheet or drag & drop here') }}</b>
-                            <small id="eiFileMeta">{{ __('Accepted formats: .xlsx, .xls, .csv (max 5 MB, up to 500 rows per batch)') }}</small>
+                            <small id="eiFileMeta">{{ __('Accepted formats: .xlsx, .xls, .csv (max 10 MB · multiple rows supported)') }}</small>
                         </div>
                         <button class="btn sm ei-clear" type="button" id="eiClearFile" hidden>{{ __('Remove') }}</button>
                     </div>
@@ -221,7 +221,7 @@
 @php
     $eiText = [
         'chooseTitle' => __('Click to choose spreadsheet or drag & drop here'),
-        'chooseMeta' => __('Accepted formats: .xlsx, .xls, .csv (max 5 MB, up to 500 rows per batch)'),
+        'chooseMeta' => __('Accepted formats: .xlsx, .xls, .csv (max 10 MB · multiple rows supported)'),
         'readyMeta' => __('Ready to preview or import'),
         'checking' => __('Checking file...'),
         'importing' => __('Importing...'),

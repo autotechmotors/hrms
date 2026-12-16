@@ -851,7 +851,7 @@ class EmployeeController extends Controller
 
         $data = $request->validate([
             'company_id' => ['required', 'integer', 'exists:companies,id'],
-            'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:5120'],
+            'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],
             'dry_run' => ['sometimes', 'boolean'],
             'prepare' => ['sometimes', 'boolean'],
         ]);
