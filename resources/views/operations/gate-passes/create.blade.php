@@ -30,7 +30,7 @@
                         <x-select-field name="employee_id" :label="__('Employee')" required>
                             <option value="">Select employee</option>
                             @foreach($employees as $employee)
-                                <option value="{{ $employee->id }}" @selected((string) old('employee_id', $selfEmployee?->id) === (string) $employee->id)>
+                                <option value="{{ $employee->id }}" data-auto="{{ in_array($employee->id, $autoApproveIds, true) ? 1 : 0 }}" @selected((string) old('employee_id', $selfEmployee?->id) === (string) $employee->id)>
                                     {{ $employee->employee_code }} — {{ $employee->full_name }}
                                     @if($selfEmployee && (int) $selfEmployee->id === (int) $employee->id) (Self)@endif
                                 </option>
@@ -109,6 +109,14 @@
                             <small class="gp-hint">How long they may stay out. Minimum 15 minutes. This is not a clock time.</small>
                         </div>
                         <p class="gp-hint" id="earlyLeaveNote" hidden>Not returning today. Pass stays valid until end of day.</p>
+
+                        <label class="gp-cut-check" id="noCutoffWrap" hidden>
+                            <input type="checkbox" name="no_cutoff" value="1" @checked(old('no_cutoff'))>
+                            <span>
+                                <b>{{ __('No cutoff') }}</b>
+                                <small>{{ __('This pass is approved right away. Checked: do not cut working hours. Empty: cut the time outside break.') }}</small>
+                            </span>
+                        </label>
                     </div>
                 </section>
 
@@ -156,10 +164,26 @@
         note.hidden = !early;
         mark(grid);
         mark(workGrid);
+        cutoff();
+    }
+
+    const employee = document.querySelector('select[name="employee_id"]');
+    const cutWrap = document.getElementById('noCutoffWrap');
+
+    function cutoff() {
+        const personal = document.querySelector('input[name="work_type"]:checked')?.value === 'personal';
+        const auto = employee?.selectedOptions[0]?.getAttribute('data-auto') === '1';
+        const show = personal && auto;
+        cutWrap.hidden = !show;
+        cutWrap.querySelector('input').disabled = !show;
     }
 
     grid.addEventListener('change', sync);
     workGrid.addEventListener('change', sync);
+    if (employee) {
+        employee.addEventListener('change', cutoff);
+        if (window.jQuery) window.jQuery(employee).on('change', cutoff);
+    }
     sync();
 })();
 </script>

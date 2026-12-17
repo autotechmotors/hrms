@@ -121,9 +121,9 @@
                                                 </div>
                                                 <div class="hp-line" data-night-sunday-times @unless($department['night_works_sunday']) hidden @endunless>
                                                     <b>{{ __('Break') }}</b>
-                                                    <input class="form-control" type="time" name="night_sunday_break_start" value="{{ $department['night_sunday_break_start'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="{{ __('Sunday night break start') }}">
+                                                    <input class="form-control" type="time" name="night_sunday_break_start" value="{{ $department['night_sunday_break_start'] }}" @disabled(! $department['night_works_sunday']) aria-label="{{ __('Sunday night break start') }}">
                                                     <em>to</em>
-                                                    <input class="form-control" type="time" name="night_sunday_break_end" value="{{ $department['night_sunday_break_end'] }}" @disabled(! $department['night_works_sunday']) @required($department['night_works_sunday']) aria-label="{{ __('Sunday night break end') }}">
+                                                    <input class="form-control" type="time" name="night_sunday_break_end" value="{{ $department['night_sunday_break_end'] }}" @disabled(! $department['night_works_sunday']) aria-label="{{ __('Sunday night break end') }}">
                                                 </div>
                                             </div>
                                         </div>
@@ -227,9 +227,11 @@
         const on = box.checked;
         form.querySelectorAll('[data-' + kind + '-sunday-times]').forEach((el) => { el.hidden = !on; });
         form.querySelectorAll('[data-' + kind + '-sunday-off]').forEach((el) => { el.hidden = on; });
-        form.querySelectorAll('[data-' + kind + '-sunday-times] input').forEach((input) => {
-            input.disabled = !on;
-            if (input.name.indexOf('break') === -1) input.required = on;
+        form.querySelectorAll('[data-' + kind + '-sunday-times] input[name]').forEach((input) => {
+            window.HRMS.setTimeFieldState(input, {
+                disabled: !on,
+                required: on && input.name.indexOf('break') === -1,
+            });
         });
         const label = form.querySelector('[data-' + kind + '-sunday-label]');
         if (label) label.textContent = on ? 'On' : 'Off';
@@ -238,7 +240,6 @@
         paintSundaySwitch(form, 'day');
         paintSundaySwitch(form, 'night');
     }
-    document.querySelectorAll('.hp-dept-form').forEach(paintDeptSundays);
     document.addEventListener('change', function (event) {
         if (!event.target.matches('[data-day-sunday], [data-night-sunday]')) return;
         const form = event.target.closest('.hp-dept-form');
@@ -268,6 +269,8 @@
             window.toast(message, 'er');
         }).always(function () { button.disabled = false; });
     });
+
+    document.querySelectorAll('.hp-dept-form').forEach(paintDeptSundays);
 
     var pinned = false;
     var infoBtn = document.getElementById('hpInfo');

@@ -216,6 +216,7 @@
     </div>
 
     @include('operations.gate-passes._edit-modal', ['live' => true])
+    @include('operations.gate-passes._approve-modal')
 
     <div class="modal fade" id="gateRejectModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">

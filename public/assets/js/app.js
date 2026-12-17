@@ -164,6 +164,194 @@ document.addEventListener('show.bs.modal', (event) => {
     }
 });
 
+(function () {
+    function initTimePickers(scope) {
+        (scope || document).querySelectorAll('input[type="time"]').forEach((input) => {
+            if (input.dataset.picked || input.hasAttribute('data-native') || typeof flatpickr !== 'function') {
+                return;
+            }
+            input.dataset.picked = '1';
+            const modal = input.closest('.modal');
+            const fp = flatpickr(input, {
+                enableTime: true,
+                noCalendar: true,
+                dateFormat: 'H:i',
+                altInput: true,
+                altFormat: 'h:i K',
+                altInputClass: 'in form-control',
+                time_24hr: false,
+                minuteIncrement: 1,
+                allowInput: true,
+                ignoreReadonly: true,
+                disableMobile: true,
+                appendTo: modal || undefined,
+            });
+            if (fp && fp.altInput) {
+                fp.altInput.dataset.sourceName = input.name || '';
+                fp.altInput.disabled = input.disabled;
+                fp.altInput.required = !input.disabled && input.required;
+                if (!fp.altInput.required) {
+                    fp.altInput.removeAttribute('required');
+                }
+            }
+        });
+    }
+
+    function setTimeFieldState(input, options) {
+        if (!input) {
+            return;
+        }
+        const disabled = Boolean(options && options.disabled);
+        const required = !disabled && Boolean(options && options.required);
+        input.disabled = disabled;
+        input.required = required;
+        if (!required) {
+            input.removeAttribute('required');
+        }
+        const alt = input._flatpickr && input._flatpickr.altInput;
+        if (disabled && input._flatpickr && input._flatpickr.isOpen) {
+            input._flatpickr.close();
+        }
+        if (alt) {
+            alt.disabled = disabled;
+            alt.required = required;
+            if (!required) {
+                alt.removeAttribute('required');
+            }
+        }
+    }
+
+    function setTimeFieldValue(input, value) {
+        if (!input) {
+            return;
+        }
+        if (input._flatpickr) {
+            input._flatpickr.setDate(value || '', false, 'H:i');
+        } else {
+            input.value = value || '';
+        }
+    }
+
+    function destroySelect2(el) {
+        if (!window.jQuery || !jQuery.fn.select2) {
+            return;
+        }
+        const select = jQuery(el);
+        if (select.hasClass('select2-hidden-accessible')) {
+            select.select2('destroy');
+        }
+    }
+
+    function bindSelect2LabelGuard() {
+        if (window.__hrmsSelect2LabelGuard) {
+            return;
+        }
+        window.__hrmsSelect2LabelGuard = true;
+        document.addEventListener('click', (event) => {
+            const label = event.target?.closest?.('label');
+            if (!label) {
+                return;
+            }
+            const ctrl = label.control || (label.htmlFor ? document.getElementById(label.htmlFor) : null);
+            if (!ctrl || ctrl.tagName !== 'SELECT' || !ctrl.classList.contains('select2-hidden-accessible')) {
+                return;
+            }
+            // Prevent wrapping or for="id" <label> from triggering OS native <select> popup alongside Select2.
+            if (event.target.closest('.select2-container')) {
+                event.preventDefault();
+                return;
+            }
+            if (event.target.closest('input, textarea, button, a')) {
+                return;
+            }
+            event.preventDefault();
+            if (!ctrl.disabled && window.jQuery) {
+                jQuery(ctrl).select2('open');
+            }
+        });
+    }
+
+    function initSelect2(scope) {
+        if (!window.jQuery || !jQuery.fn.select2) {
+            return;
+        }
+        bindSelect2LabelGuard();
+        jQuery(scope || document).find('select').not('[data-native]').each(function bindSelect() {
+            const el = this;
+            if (el.closest('[hidden]')) {
+                return;
+            }
+            const select = jQuery(el);
+            if (select.prop('multiple') && select.closest('.tw').length) {
+                return;
+            }
+            destroySelect2(el);
+            const optionCount = el.querySelectorAll('option').length;
+            const alwaysSearch = !!el.closest('#employeeForm') || select.is('[data-search]');
+            const blank = select.find('option[value=""]').first();
+            select.select2({
+                width: '100%',
+                dropdownParent: jQuery(document.body),
+                minimumResultsForSearch: (alwaysSearch || optionCount > 5) ? 0 : Infinity,
+                placeholder: select.attr('data-placeholder') || (blank.length ? blank.text() : undefined),
+                scrollAfterSelect: false,
+            });
+            el.setAttribute('tabindex', '-1');
+            select.off('mousedown.hrms-guard click.hrms-guard select2:open.hrms select2:close.hrms change.hrms-filter');
+            select.on('mousedown.hrms-guard click.hrms-guard', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!el.disabled) {
+                    select.select2('open');
+                }
+            });
+            select.on('select2:open.hrms', () => {
+                document.body.classList.add('select2-open');
+                window.requestAnimationFrame(() => {
+                    if (select.is('[data-parent-list], [data-role-list]')) {
+                        const menu = document.querySelector('.select2-container--open .select2-dropdown');
+                        const holder = document.querySelector('body > .select2-container--open');
+                        const field = select.next('.select2-container')[0];
+                        menu?.classList.add('parent-menu');
+                        menu?.classList.remove('select2-dropdown--above');
+                        menu?.classList.add('select2-dropdown--below');
+                        if (holder && field) {
+                            const rect = field.getBoundingClientRect();
+                            holder.style.top = `${rect.bottom + window.scrollY}px`;
+                            holder.style.left = `${rect.left + window.scrollX}px`;
+                            holder.style.width = `${rect.width}px`;
+                            if (menu) {
+                                menu.style.width = `${rect.width}px`;
+                            }
+                        }
+                    }
+                    const search = document.querySelector('.select2-container--open .select2-search__field');
+                    search?.focus({ preventScroll: true });
+                });
+            });
+            select.on('select2:close.hrms', () => {
+                if (!document.querySelector('.select2-container--open')) {
+                    document.body.classList.remove('select2-open');
+                }
+            });
+            if (select.is('[data-submit]') && !select.closest('[data-ajax-filter]').length) {
+                select.on('change.hrms-filter', function submitFilter() {
+                    this.form?.submit();
+                });
+            }
+        });
+    }
+
+    // Export synchronously so inline @stack('scripts') views running before DOMContentLoaded can use window.HRMS immediately.
+    window.HRMS = Object.assign(window.HRMS || {}, {
+        destroySelect2,
+        initSelect2,
+        initTimePickers,
+        setTimeFieldState,
+        setTimeFieldValue,
+    });
+})();
+
 document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('a[data-back]').forEach((link) => {
         link.addEventListener('click', (event) => {
@@ -431,140 +619,12 @@ document.addEventListener('DOMContentLoaded', () => {
         window.bindShiftDates(document.getElementById('empShift'));
     }
 
-    document.querySelectorAll('input[type="time"]').forEach((input) => {
-        if (input.dataset.picked || input.hasAttribute('data-native') || typeof flatpickr !== 'function') {
-            return;
-        }
-        input.dataset.picked = '1';
-        const modal = input.closest('.modal');
-        flatpickr(input, {
-            enableTime: true,
-            noCalendar: true,
-            dateFormat: 'H:i',
-            altInput: true,
-            altFormat: 'h:i K',
-            altInputClass: 'in form-control',
-            time_24hr: false,
-            minuteIncrement: 1,
-            allowInput: true,
-            ignoreReadonly: true,
-            disableMobile: true,
-            appendTo: modal || undefined,
-        });
-    });
-
-    function destroySelect2(el) {
-        if (!window.jQuery || !jQuery.fn.select2) {
-            return;
-        }
-        const select = jQuery(el);
-        if (select.hasClass('select2-hidden-accessible')) {
-            select.select2('destroy');
-        }
+    if (window.HRMS && typeof window.HRMS.initTimePickers === 'function') {
+        window.HRMS.initTimePickers(document);
     }
-
-    function bindSelect2LabelGuard() {
-        if (window.__hrmsSelect2LabelGuard) {
-            return;
-        }
-        window.__hrmsSelect2LabelGuard = true;
-        document.addEventListener('click', (event) => {
-            const label = event.target?.closest?.('label');
-            if (!label) {
-                return;
-            }
-            const ctrl = label.control || (label.htmlFor ? document.getElementById(label.htmlFor) : null);
-            if (!ctrl || ctrl.tagName !== 'SELECT' || !ctrl.classList.contains('select2-hidden-accessible')) {
-                return;
-            }
-            // Prevent wrapping or for="id" <label> from triggering OS native <select> popup alongside Select2.
-            if (event.target.closest('.select2-container')) {
-                event.preventDefault();
-                return;
-            }
-            if (event.target.closest('input, textarea, button, a')) {
-                return;
-            }
-            event.preventDefault();
-            if (!ctrl.disabled && window.jQuery) {
-                jQuery(ctrl).select2('open');
-            }
-        });
+    if (window.HRMS && typeof window.HRMS.initSelect2 === 'function') {
+        window.HRMS.initSelect2(document);
     }
-
-    function initSelect2(scope) {
-        if (!window.jQuery || !jQuery.fn.select2) {
-            return;
-        }
-        bindSelect2LabelGuard();
-        jQuery(scope || document).find('select').not('[data-native]').each(function bindSelect() {
-            const el = this;
-            if (el.closest('[hidden]')) {
-                return;
-            }
-            const select = jQuery(el);
-            if (select.prop('multiple') && select.closest('.tw').length) {
-                return;
-            }
-            destroySelect2(el);
-            const optionCount = el.querySelectorAll('option').length;
-            const alwaysSearch = !!el.closest('#employeeForm') || select.is('[data-search]');
-            const blank = select.find('option[value=""]').first();
-            select.select2({
-                width: '100%',
-                dropdownParent: jQuery(document.body),
-                minimumResultsForSearch: (alwaysSearch || optionCount > 5) ? 0 : Infinity,
-                placeholder: select.attr('data-placeholder') || (blank.length ? blank.text() : undefined),
-                scrollAfterSelect: false,
-            });
-            el.setAttribute('tabindex', '-1');
-            select.off('mousedown.hrms-guard click.hrms-guard select2:open.hrms select2:close.hrms change.hrms-filter');
-            select.on('mousedown.hrms-guard click.hrms-guard', (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                if (!el.disabled) {
-                    select.select2('open');
-                }
-            });
-            select.on('select2:open.hrms', () => {
-                document.body.classList.add('select2-open');
-                window.requestAnimationFrame(() => {
-                    if (select.is('[data-parent-list], [data-role-list]')) {
-                        const menu = document.querySelector('.select2-container--open .select2-dropdown');
-                        const holder = document.querySelector('body > .select2-container--open');
-                        const field = select.next('.select2-container')[0];
-                        menu?.classList.add('parent-menu');
-                        menu?.classList.remove('select2-dropdown--above');
-                        menu?.classList.add('select2-dropdown--below');
-                        if (holder && field) {
-                            const rect = field.getBoundingClientRect();
-                            holder.style.top = `${rect.bottom + window.scrollY}px`;
-                            holder.style.left = `${rect.left + window.scrollX}px`;
-                            holder.style.width = `${rect.width}px`;
-                            if (menu) {
-                                menu.style.width = `${rect.width}px`;
-                            }
-                        }
-                    }
-                    const search = document.querySelector('.select2-container--open .select2-search__field');
-                    search?.focus({ preventScroll: true });
-                });
-            });
-            select.on('select2:close.hrms', () => {
-                if (!document.querySelector('.select2-container--open')) {
-                    document.body.classList.remove('select2-open');
-                }
-            });
-            if (select.is('[data-submit]') && !select.closest('[data-ajax-filter]').length) {
-                select.on('change.hrms-filter', function submitFilter() {
-                    this.form?.submit();
-                });
-            }
-        });
-    }
-
-    window.HRMS = Object.assign(window.HRMS || {}, { destroySelect2, initSelect2 });
-    initSelect2(document);
 
     document.querySelectorAll('input[type="file"]').forEach((input) => {
         if (input.closest('.file')) {

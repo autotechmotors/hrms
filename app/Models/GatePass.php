@@ -27,7 +27,7 @@ class GatePass extends Model
 
     protected $fillable = [
         'company_id', 'number', 'employee_id', 'created_by', 'date', 'out_time',
-        'duration_minutes', 'is_early_leave', 'work_type', 'reason', 'status',
+        'duration_minutes', 'is_early_leave', 'work_type', 'no_cutoff', 'reason', 'status',
         'decided_by', 'decided_at', 'decision_note', 'expires_at',
         'out_at', 'in_at', 'machine_status', 'machine_note',
     ];
@@ -42,6 +42,7 @@ class GatePass extends Model
             'in_at' => 'datetime',
             'duration_minutes' => 'integer',
             'is_early_leave' => 'boolean',
+            'no_cutoff' => 'boolean',
         ];
     }
 
@@ -138,9 +139,29 @@ class GatePass extends Model
         return $this->outingMinutes();
     }
 
+    /** True when the parent chose "do not cut working hours" for this personal pass. */
+    public function skipsCutoff(): bool
+    {
+        return ! $this->isOfficeWork() && (bool) $this->no_cutoff;
+    }
+
+    public function cutsWorkingHours(): bool
+    {
+        return ! $this->isOfficeWork() && ! $this->no_cutoff;
+    }
+
     public function personalCutMinutes(): int
     {
-        return $this->isOfficeWork() ? 0 : $this->outingMinutes();
+        return $this->cutsWorkingHours() ? $this->outingMinutes() : 0;
+    }
+
+    public function getCutoffLabelAttribute(): string
+    {
+        if ($this->isOfficeWork()) {
+            return 'Office work · hours not cut';
+        }
+
+        return $this->no_cutoff ? 'No cutoff · working hours kept' : 'Cutoff · time outside break is cut';
     }
 
     public function getMachineLabelAttribute(): string

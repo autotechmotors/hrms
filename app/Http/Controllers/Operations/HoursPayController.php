@@ -12,6 +12,7 @@ use App\Models\EmployeeWorkHour;
 use App\Services\Operations\WorkHourResolver;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -78,8 +79,8 @@ class HoursPayController extends Controller
                     'night_weekday_break_end' => $this->hours->clockOrEmpty($window?->night_weekday_break_end),
                     'night_sunday_start' => $this->hours->clock($window?->night_sunday_start, '21:00'),
                     'night_sunday_end' => $this->hours->clock($window?->night_sunday_end, '02:00'),
-                    'night_sunday_break_start' => $this->hours->clockOrEmpty($window?->night_sunday_break_start) ?: '01:00',
-                    'night_sunday_break_end' => $this->hours->clockOrEmpty($window?->night_sunday_break_end) ?: '02:00',
+                    'night_sunday_break_start' => $this->hours->clockOrEmpty($window?->night_sunday_break_start),
+                    'night_sunday_break_end' => $this->hours->clockOrEmpty($window?->night_sunday_break_end),
                     'night_works_sunday' => (bool) $window?->night_works_sunday,
                 ];
             });
@@ -100,7 +101,7 @@ class HoursPayController extends Controller
         return view('operations.hours-pay.show', $this->detail($request, $employee));
     }
 
-    public function storeDepartment(Request $request, Department $department): JsonResponse
+    public function storeDepartment(Request $request, Department $department): JsonResponse|RedirectResponse
     {
         $this->authorizeAny('salary.manage');
         abort_unless(
@@ -116,14 +117,19 @@ class HoursPayController extends Controller
             $data + ['hours_per_day' => $hours]
         );
 
+        $message = $department->name.' now uses '.$this->windowLabel($row).'.';
+        if (! $request->expectsJson() && ! $request->ajax()) {
+            return redirect()->route('hours-pay.index')->with('success', $message);
+        }
+
         return response()->json([
-            'message' => $department->name.' now uses '.$this->windowLabel($row).'.',
+            'message' => $message,
             'hours' => $this->windowLabel($row),
             'value' => rtrim(rtrim(number_format($hours, 2, '.', ''), '0'), '.'),
         ]);
     }
 
-    public function storeEmployeeHours(Request $request, Employee $employee): JsonResponse
+    public function storeEmployeeHours(Request $request, Employee $employee): JsonResponse|RedirectResponse
     {
         $this->authorizeAny('salary.manage');
         $employee = $this->visibleEmployee($request, $employee);
@@ -154,25 +160,36 @@ class HoursPayController extends Controller
 
         $employee->unsetRelation('workHour');
 
+        $message = 'Working hours saved for '.$employee->full_name.'.';
+        if (! $request->expectsJson() && ! $request->ajax()) {
+            return redirect()->route('hours-pay.show', $employee)->with('success', $message);
+        }
+
         return response()->json([
-            'message' => 'Working hours saved for '.$employee->full_name.'.',
+            'message' => $message,
             'html' => view('operations.hours-pay._detail', $this->detail($request, $employee))->render(),
         ]);
     }
 
-    public function storeEmployeeSalary(Request $request, Employee $employee): JsonResponse
+    public function storeEmployeeSalary(Request $request, Employee $employee): JsonResponse|RedirectResponse
     {
         $this->authorizeAny('salary.manage');
         $employee = $this->visibleEmployee($request, $employee);
         if ($employee->isPieceSalary()) {
-            return response()->json([
-                'message' => 'Piece based people stay on attendance only. Monthly salary is not set for them.',
-            ], 422);
+            $message = 'Piece based people stay on attendance only. Monthly salary is not set for them.';
+            if (! $request->expectsJson() && ! $request->ajax()) {
+                return back()->with('error', $message);
+            }
+
+            return response()->json(['message' => $message], 422);
         }
         if (! $employee->isHoursSalary()) {
-            return response()->json([
-                'message' => 'Set salary type to Hours based on the employee profile before saving a monthly amount.',
-            ], 422);
+            $message = 'Set salary type to Hours based on the employee profile before saving a monthly amount.';
+            if (! $request->expectsJson() && ! $request->ajax()) {
+                return back()->with('error', $message);
+            }
+
+            return response()->json(['message' => $message], 422);
         }
         $data = $request->validate([
             'gross_monthly' => ['required', 'numeric', 'min:0.01'],
@@ -199,6 +216,10 @@ class HoursPayController extends Controller
             $message .= $joined === null
                 ? ' Joining date set to '.$from.' so attendance days count from the salary start.'
                 : ' Joining date moved from '.$joined.' to '.$from.' so days are not marked BJ before the salary start.';
+        }
+
+        if (! $request->expectsJson() && ! $request->ajax()) {
+            return redirect()->route('hours-pay.show', $employee)->with('success', $message);
         }
 
         return response()->json([
@@ -401,13 +422,11 @@ class HoursPayController extends Controller
         $data = $request->validate([
             'night_sunday_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
             'night_sunday_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_break_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_break_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'night_sunday_break_start' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'night_sunday_break_end' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
         ], [
             'night_sunday_start.required' => 'Enter the Sunday night start.',
             'night_sunday_end.required' => 'Enter the Sunday night end.',
-            'night_sunday_break_start.required' => 'Enter the Sunday night break start.',
-            'night_sunday_break_end.required' => 'Enter the Sunday night break end.',
         ]);
 
         $start = $this->hours->clock($data['night_sunday_start'], '21:00');
@@ -470,13 +489,11 @@ class HoursPayController extends Controller
         $data = $request->validate([
             'night_sunday_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
             'night_sunday_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_break_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_break_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'night_sunday_break_start' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'night_sunday_break_end' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
         ], [
             'night_sunday_start.required' => 'Enter the Sunday night start.',
             'night_sunday_end.required' => 'Enter the Sunday night end.',
-            'night_sunday_break_start.required' => 'Enter the Sunday night break start.',
-            'night_sunday_break_end.required' => 'Enter the Sunday night break end.',
         ]);
 
         $start = $this->hours->clock($data['night_sunday_start'], '21:00');

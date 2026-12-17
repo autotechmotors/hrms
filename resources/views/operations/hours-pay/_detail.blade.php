@@ -172,9 +172,9 @@
                                 </div>
                                 <div class="hp-line" data-night-sunday-times @unless($nightSundayOn) hidden @endunless>
                                     <b>{{ __('Break') }}</b>
-                                    <input class="form-control" type="time" name="night_sunday_break_start" value="{{ $windows['night_sunday_break_start'] ?: '01:00' }}" aria-label="{{ __('Sunday night break start') }}">
+                                    <input class="form-control" type="time" name="night_sunday_break_start" value="{{ $windows['night_sunday_break_start'] }}" aria-label="{{ __('Sunday night break start') }}">
                                     <em>to</em>
-                                    <input class="form-control" type="time" name="night_sunday_break_end" value="{{ $windows['night_sunday_break_end'] ?: '02:00' }}" aria-label="{{ __('Sunday night break end') }}">
+                                    <input class="form-control" type="time" name="night_sunday_break_end" value="{{ $windows['night_sunday_break_end'] }}" aria-label="{{ __('Sunday night break end') }}">
                                 </div>
                             </div>
                         </section>

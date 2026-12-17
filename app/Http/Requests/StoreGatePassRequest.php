@@ -43,6 +43,7 @@ class StoreGatePassRequest extends FormRequest
             'out_time' => ['required', 'date_format:H:i'],
             'duration_time' => [Rule::requiredIf(! $this->boolean('is_early_leave')), 'nullable', 'date_format:H:i'],
             'duration_minutes' => ['required', 'integer', 'min:15', Rule::when(! $this->boolean('is_early_leave'), ['max:'.$max])],
+            'no_cutoff' => ['nullable', 'boolean'],
             'reason' => ['required', 'string', 'min:3', 'max:1000'],
         ];
     }

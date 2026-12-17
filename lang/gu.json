@@ -755,5 +755,22 @@
     "off": "રજા",
     "present": "હાજર",
     "unmarked": "ચિહ્નિત નથી",
-    "weekdays": "કામના દિવસ"
+    "weekdays": "કામના દિવસ",
+    "Approve Gate Pass": "ગેટ પાસ મંજૂર કરો",
+    "Pay cutoff": "પગાર કટઓફ",
+    "Checking the break time…": "બ્રેક સમય તપાસાય છે…",
+    "Could not load the break check. Empty box cuts the time outside break.": "બ્રેક તપાસ લોડ થઈ નથી. બોક્સ ખાલી હોય તો બ્રેક બહારનો સમય કપાશે.",
+    "Office work never cuts working hours. No option is needed.": "ઓફિસ કામમાં કામના કલાક ક્યારેય કપાતા નથી. કોઈ વિકલ્પ જરૂરી નથી.",
+    "Checked: do not cut working hours for this personal pass. Empty: cut the time outside break.": "ટિક: આ અંગત પાસના કામના કલાક ન કાપો. ખાલી: બ્રેક બહારનો સમય કાપો.",
+    "This pass is approved right away. Checked: do not cut working hours. Empty: cut the time outside break.": "આ પાસ તરત મંજૂર થશે. ટિક: કામના કલાક ન કાપો. ખાલી: બ્રેક બહારનો સમય કાપો.",
+    "Early leave from :out until shift end :back is :total min.": "વહેલા જવું :out થી શિફ્ટ પૂર્ણ :back સુધી :total મિનિટ છે.",
+    "Pass :out to :back is :total min.": "પાસ :out થી :back સુધી :total મિનિટનો છે.",
+    "No break time is saved for this person, so all :cut min is outside break.": "આ વ્યક્તિનો બ્રેક સમય સેવ નથી, તેથી બધા :cut મિનિટ બ્રેક બહાર છે.",
+    "Break is :break_start to :break_end. The whole pass is outside break, so :cut min is cut.": "બ્રેક :break_start થી :break_end છે. આખો પાસ બ્રેક બહાર છે, તેથી :cut મિનિટ કપાશે.",
+    "Break is :break_start to :break_end. The whole pass is inside break, so nothing is cut.": "બ્રેક :break_start થી :break_end છે. આખો પાસ બ્રેકની અંદર છે, તેથી કંઈ કપાશે નહીં.",
+    "Break is :break_start to :break_end. :free min is inside break (free). :cut min is outside break and is cut.": "બ્રેક :break_start થી :break_end છે. :free મિનિટ બ્રેકની અંદર (મફત) છે. :cut મિનિટ બ્રેક બહાર છે અને કપાશે.",
+    "This pass has no time to cut.": "આ પાસમાં કાપવા જેવો સમય નથી.",
+    "Tick \"No cutoff\" to keep these :cut min as working time. Leave it empty to cut them.": "આ :cut મિનિટ કામનો સમય રાખવા \"કટઓફ નહીં\" ટિક કરો. કાપવા માટે ખાલી રાખો.",
+    "Nothing is cut at the requested time. Tick \"No cutoff\" only if the real gate punches may run outside break.": "માંગેલા સમયે કંઈ કપાતું નથી. અસલી ગેટ પંચ બ્રેક બહાર જઈ શકે તો જ \"કટઓફ નહીં\" ટિક કરો.",
+    "The real cut uses the gate OUT and return punches, not the requested time.": "અસલી કપાત ગેટ OUT અને પરત પંચથી થાય છે, માંગેલા સમયથી નહીં."
 }

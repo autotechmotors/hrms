@@ -1479,11 +1479,6 @@ class EmployeeController extends Controller
                 ]);
             }
             $sunBreak = $this->checkedBreak($request, 'sunday_break_start', 'sunday_break_end', $sunStart, $sunEnd, 'sunday_break_end', $night ? 'Sunday night break' : 'Sunday break');
-            if ($night && ($sunBreak['start'] === null || $sunBreak['end'] === null)) {
-                throw ValidationException::withMessages([
-                    'sunday_break_end' => 'Enter the Sunday night break.',
-                ]);
-            }
         }
 
         return [

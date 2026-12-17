@@ -560,6 +560,9 @@ class PayDayMath
         if ($coverOpenOffice) {
             $early = 0;
         }
+        if ($early > 0 && $this->leftWithNoCutoff($employee, $day)) {
+            $early = 0; // Personal pass left open and the parent chose "No cutoff".
+        }
         $personal = max(0, (int) ($attendance->minutes_personal ?? 0));
         $early += $personal;
 
@@ -687,6 +690,19 @@ class PayDayMath
         return $pass?->out_at?->copy()->timezone('Asia/Kolkata');
     }
 
+    private function leftWithNoCutoff(Employee $employee, CarbonInterface $day): bool
+    {
+        return GatePass::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('date', $day->toDateString())
+            ->where('work_type', GatePass::WORK_PERSONAL)
+            ->where('no_cutoff', true)
+            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+            ->whereNotNull('out_at')
+            ->whereNull('in_at')
+            ->exists();
+    }
+
     private function place(int $clock, int $start, int $finish, bool $overnight): int
     {
         if (! $overnight) {
@@ -736,13 +752,13 @@ class PayDayMath
             $out = $left?->format('H:i') ?? '—';
             $in = $back?->format('H:i') ?? 'still out';
             $minutes = 0;
-            if ($bill && ! $pass->isOfficeWork() && $left) {
+            if ($bill && $pass->cutsWorkingHours() && $left) {
                 $until = $back && $back->greaterThan($left) ? $back : $finish;
                 if ($until->greaterThan($left)) {
                     $minutes = $this->hours->minutesOutsideBreak($left, $until, $clocks['start'], $clocks['end']);
                 }
             }
-            $cut = $minutes > 0 ? $minutes.' min' : 'no cutoff';
+            $cut = $minutes > 0 ? $minutes.' min' : ($pass->skipsCutoff() ? 'no cutoff (parent)' : 'no cutoff');
 
             return $pass->work_type_label.' · '.$out.'–'.$in.' · '.$cut;
         })->implode(' · ');

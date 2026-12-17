@@ -42,6 +42,8 @@ class GatePassService
                 'duration_minutes' => (int) $data['duration_minutes'],
                 'is_early_leave' => $early,
                 'work_type' => $data['work_type'] === GatePass::WORK_OFFICE ? GatePass::WORK_OFFICE : GatePass::WORK_PERSONAL,
+                // The choice counts only when the pass is approved right away. A pending pass is decided in the Approve box.
+                'no_cutoff' => $auto && $data['work_type'] !== GatePass::WORK_OFFICE && ! empty($data['no_cutoff']),
                 'reason' => $data['reason'],
                 'status' => $auto ? GatePass::STATUS_APPROVED : GatePass::STATUS_PENDING,
                 'decided_by' => $auto ? $actor->id : null,
@@ -62,10 +64,22 @@ class GatePassService
         });
     }
 
-    public function approve(GatePass $pass, User $actor): GatePass
+    public function willAutoApprove(User $actor, Employee $for): bool
+    {
+        $self = $actor->employee;
+        $isSelf = $self && (int) $self->id === (int) $for->id;
+
+        return $this->shouldAutoApprove($actor, $self, $for, $isSelf, GatePassSetting::forCompany((int) $for->company_id));
+    }
+
+    /**
+     * Parent approves. For personal work $noCutoff = true keeps the working hours, false (default) cuts them.
+     */
+    public function approve(GatePass $pass, User $actor, bool $noCutoff = false): GatePass
     {
         $this->assertCanDecide($pass, $actor);
         $pass->update([
+            'no_cutoff' => ! $pass->isOfficeWork() && $noCutoff,
             'status' => GatePass::STATUS_APPROVED,
             'decided_by' => $actor->id,
             'decided_at' => now(),
@@ -77,6 +91,27 @@ class GatePassService
         $this->notify($pass, 'approved');
 
         return $pass;
+    }
+
+    /**
+     * Change the cutoff choice after approval. Only the parent or admin who may decide for this employee.
+     */
+    public function setCutoff(GatePass $pass, User $actor, bool $noCutoff): GatePass
+    {
+        if (! $pass->employee || ! $actor->canDecideGatePassFor($pass->employee)) {
+            throw ValidationException::withMessages(['status' => 'You are not authorized to perform this action.']);
+        }
+        if ($pass->isPending() || $pass->isRejected()) {
+            throw ValidationException::withMessages(['status' => 'Set the cutoff in the Approve box. Rejected passes have no cutoff.']);
+        }
+        if ($pass->isOfficeWork()) {
+            throw ValidationException::withMessages(['status' => 'Office work never cuts working hours.']);
+        }
+
+        $pass->update(['no_cutoff' => $noCutoff]);
+        app(AttendanceCalculator::class)->recalculate($pass->employee, $pass->date->copy()->timezone('Asia/Kolkata'));
+
+        return $pass->fresh(['employee.department', 'decider']);
     }
 
     public function reject(GatePass $pass, User $actor, ?string $note = null): GatePass
@@ -120,6 +155,7 @@ class GatePassService
             'duration_minutes' => $minutes,
             'is_early_leave' => $early,
             'work_type' => $data['work_type'] === GatePass::WORK_OFFICE ? GatePass::WORK_OFFICE : GatePass::WORK_PERSONAL,
+            'no_cutoff' => $data['work_type'] !== GatePass::WORK_OFFICE && $pass->no_cutoff,
             'reason' => $data['reason'],
             'expires_at' => GatePass::calculateExpiresAt($pass->date->toDateString(), $data['out_time'], $minutes),
         ]);

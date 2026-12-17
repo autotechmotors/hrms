@@ -121,7 +121,7 @@
             @elseif($isPending)
                 <p class="pass-warning">Parent must approve before this person can punch OUT on the gate machine.</p>
             @elseif($usable)
-                <p class="pass-note">{{ $gatePass->isOfficeWork() ? 'Office work hours stay in today’s working hours.' : 'Personal work time is cut from today’s working hours. Coming back early keeps the leftover minutes as work.' }}</p>
+                <p class="pass-note">{{ $gatePass->isOfficeWork() ? 'Office work hours stay in today’s working hours.' : ($gatePass->no_cutoff ? 'No cutoff. Parent kept today’s working hours for this personal pass.' : 'Personal work time outside break is cut from today’s working hours. Coming back early keeps the leftover minutes as work.') }}</p>
             @endif
         </div>
     </div>
@@ -133,13 +133,10 @@
     @if($canDecide || $usable || $canEditPass || $canDeletePass)
         <div class="page-actions-bar {{ $canDecide ? 'pass-bar-decide' : 'pass-bar-usable' }}">
             @if($canDecide)
-                <form method="post" action="{{ route('gate-passes.approve', $gatePass) }}" data-confirm="{{ __('Approve this Gate Pass?') }}">
-                    @csrf
-                    <button class="act-btn act-btn-success" type="submit">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-                        Approve
-                    </button>
-                </form>
+                <button class="act-btn act-btn-success" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="approve" data-action="{{ route('gate-passes.approve', $gatePass) }}" data-preview="{{ route('gate-passes.cutoff.preview', $gatePass) }}" data-personal="{{ $gatePass->isOfficeWork() ? 0 : 1 }}" data-name="{{ $employee?->full_name }}">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+                    Approve
+                </button>
                 <form method="post" action="{{ route('gate-passes.reject', $gatePass) }}" data-confirm="{{ __('Reject this Gate Pass? The employee is notified and the OUT machine stays closed.') }}">
                     @csrf
                     <input type="text" name="decision_note" class="pass-reject-note" required minlength="3" maxlength="500" placeholder="{{ __('Reject reason') }}" value="{{ old('decision_note') }}">
@@ -161,4 +158,5 @@
         </div>
     @endif
     @include('operations.gate-passes._edit-modal')
+    @include('operations.gate-passes._approve-modal')
 </div>

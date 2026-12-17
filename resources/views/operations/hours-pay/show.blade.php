@@ -42,10 +42,12 @@
         const on = box.checked;
         scope.querySelectorAll('[data-' + kind + '-sunday-times]').forEach((el) => { el.hidden = !on; });
         scope.querySelectorAll('[data-' + kind + '-sunday-off]').forEach((el) => { el.hidden = on; });
-        scope.querySelectorAll('[data-' + kind + '-sunday-times] input').forEach((input) => {
+        scope.querySelectorAll('[data-' + kind + '-sunday-times] input[name]').forEach((input) => {
             if (input.closest('[hidden]')) return;
-            input.disabled = !on;
-            if (input.name.indexOf('break') === -1) input.required = on;
+            window.HRMS.setTimeFieldState(input, {
+                disabled: !on,
+                required: on && input.name.indexOf('break') === -1,
+            });
         });
         scope.querySelectorAll('[data-' + kind + '-sunday-label]').forEach((label) => {
             label.textContent = on ? 'On' : 'Off';
@@ -72,39 +74,37 @@
         setEnabled(scope.querySelectorAll('[data-dept-sunday-field]'), !custom);
         setEnabled(scope.querySelectorAll('[data-own-sunday-field]'), custom);
 
-        own.querySelectorAll('input').forEach((field) => {
+        own.querySelectorAll('input[name]').forEach((field) => {
             if (field.matches('[data-own-sunday-field]') || field.closest('[data-day-sunday-times]') || field.closest('[data-night-sunday-times]')) return;
-            field.disabled = false;
-            field.required = custom && field.type === 'time' && field.name.indexOf('break') === -1;
-        });
-
-        if (!custom) {
-            own.querySelectorAll('input[type="time"]').forEach((field) => {
-                field.required = false;
-                field.disabled = true;
+            window.HRMS.setTimeFieldState(field, {
+                disabled: !custom,
+                required: custom && field.name.indexOf('break') === -1,
             });
-        }
+        });
 
         paintSundaySwitch(scope, 'day');
         paintSundaySwitch(scope, 'night');
 
-        if (custom) {
-            const dayOn = scope.querySelector('[data-own-hours] [data-day-sunday]');
-            const nightOn = scope.querySelector('[data-own-hours] [data-night-sunday]');
-            scope.querySelectorAll('[data-own-hours] [data-day-sunday-times] input').forEach((input) => {
-                const on = !!(dayOn && dayOn.checked);
-                input.disabled = !on;
-                if (input.name.indexOf('break') === -1) input.required = on;
+        const dayOn = !!(custom && scope.querySelector('[data-own-hours] [data-day-sunday]')?.checked);
+        const nightOn = !!(custom && scope.querySelector('[data-own-hours] [data-night-sunday]')?.checked);
+        scope.querySelectorAll('[data-own-hours] [data-day-sunday-times] input[name]').forEach((input) => {
+            window.HRMS.setTimeFieldState(input, {
+                disabled: !dayOn,
+                required: dayOn && input.name.indexOf('break') === -1,
             });
-            scope.querySelectorAll('[data-own-hours] [data-night-sunday-times] input').forEach((input) => {
-                const on = !!(nightOn && nightOn.checked);
-                input.disabled = !on;
-                input.required = on;
+        });
+        scope.querySelectorAll('[data-own-hours] [data-night-sunday-times] input[name]').forEach((input) => {
+            window.HRMS.setTimeFieldState(input, {
+                disabled: !nightOn,
+                required: nightOn && input.name.indexOf('break') === -1,
             });
-        }
+        });
     }
 
     function bind(scope) {
+        if (window.HRMS && typeof window.HRMS.initTimePickers === 'function') {
+            window.HRMS.initTimePickers(scope);
+        }
         paintMode(scope);
         pickDates(scope);
     }

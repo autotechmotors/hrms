@@ -42,6 +42,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `attendance` | `REGISTER.md` | Past and current day, phone, worked hours |
 | `attendance` | `TEST-PUNCH.md` | Super Admin Punch IN and Punch OUT from one employee's attendance |
 | `attendance` | `GATE-PASS.md` | Gate pass request, approval, and office-work hours |
+| `attendance` | `GATE-PASS-CUTOFF.md` | Approve box: cut or keep working hours for a personal pass, break note |
 | `shifts` | `ROSTERS.md` | Shifts and rosters |
 | `shifts` | `SCHEDULE.md` | Day and night by date for one person |
 | `leave` | `REQUESTS.md` | Leave types and decisions |

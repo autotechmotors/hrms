@@ -136,13 +136,40 @@ class HoursPayTest extends TestCase
             ->assertSee('Day · Sunday')
             ->assertSee('Night · Sunday');
 
+        // Partial break (start without end) is still rejected cleanly.
         $this->actingAsScoped($user)
             ->postJson(route('hours-pay.departments.store', $org['department']), $clocks + [
                 'night_works_sunday' => '1',
                 'night_sunday_start' => '21:00',
                 'night_sunday_end' => '02:00',
+                'night_sunday_break_start' => '01:00',
             ])
             ->assertStatus(422);
+
+        // Night Sunday & Day Sunday save cleanly with optional (empty) break fields.
+        $this->actingAsScoped($user)
+            ->postJson(route('hours-pay.departments.store', $org['department']), $clocks + [
+                'works_sunday' => '1',
+                'sunday_start' => '08:00',
+                'sunday_end' => '13:00',
+                'night_works_sunday' => '1',
+                'night_sunday_start' => '21:00',
+                'night_sunday_end' => '02:00',
+            ])
+            ->assertOk();
+
+        $this->assertNull(DepartmentWorkHour::query()->where('department_id', $org['department']->id)->value('sunday_break_start'));
+        $this->assertNull(DepartmentWorkHour::query()->where('department_id', $org['department']->id)->value('night_sunday_break_start'));
+
+        $pageHtml = $this->actingAsScoped($user)
+            ->get(route('hours-pay.index'))
+            ->assertOk()
+            ->assertSee('window.HRMS.setTimeFieldState', false)
+            ->getContent();
+        foreach (['sunday_break_start', 'sunday_break_end', 'night_sunday_break_start', 'night_sunday_break_end'] as $breakField) {
+            $this->assertMatchesRegularExpression('/name="' . $breakField . '"[^>]*>/', $pageHtml);
+            $this->assertDoesNotMatchRegularExpression('/name="' . $breakField . '"[^>]*\brequired\b/', $pageHtml);
+        }
 
         $this->actingAsScoped($user)
             ->postJson(route('hours-pay.departments.store', $org['department']), $clocks + [
@@ -189,6 +216,36 @@ class HoursPayTest extends TestCase
         $this->assertSame('22:00', $ownWindow['start']);
         $this->assertSame('03:00', $ownWindow['end']);
         $this->assertSame(['start' => '01:00', 'end' => '02:00'], $hours->breakClocks($own, $sunday));
+
+        // Person custom hours also save cleanly without requiring Sunday breaks.
+        $this->actingAsScoped($user)
+            ->postJson(route('hours-pay.employees.hours', $day), $clocks + [
+                'mode' => 'own',
+                'shift_kind' => 'day',
+                'day_works_sunday' => '1',
+                'sunday_start' => '08:00',
+                'sunday_end' => '13:00',
+                'works_sunday' => '1',
+                'night_sunday_start' => '21:00',
+                'night_sunday_end' => '02:00',
+            ])
+            ->assertOk();
+
+        $dayOwn = EmployeeWorkHour::query()->where('employee_id', $day->id)->firstOrFail();
+        $this->assertNull($dayOwn->sunday_break_start);
+        $this->assertNull($dayOwn->sunday_break_end);
+        $this->assertNull($dayOwn->night_sunday_break_start);
+        $this->assertNull($dayOwn->night_sunday_break_end);
+
+        // Non-AJAX form submissions redirect cleanly instead of displaying raw JSON.
+        $this->actingAsScoped($user)
+            ->post(route('hours-pay.departments.store', $org['department']), $clocks + [
+                'works_sunday' => '1',
+                'sunday_start' => '08:00',
+                'sunday_end' => '13:00',
+            ])
+            ->assertRedirect(route('hours-pay.index'))
+            ->assertSessionHas('success');
     }
 
     public function test_day_sunday_off_at_department_and_own_times(): void

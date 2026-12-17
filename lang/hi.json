@@ -755,5 +755,22 @@
     "off": "छुट्टी",
     "present": "हाज़िर",
     "unmarked": "अचिह्नित",
-    "weekdays": "काम के दिन"
+    "weekdays": "काम के दिन",
+    "Approve Gate Pass": "गेट पास मंजूर करें",
+    "Pay cutoff": "वेतन कटऑफ",
+    "Checking the break time…": "ब्रेक समय जाँचा जा रहा है…",
+    "Could not load the break check. Empty box cuts the time outside break.": "ब्रेक जाँच लोड नहीं हुई। बॉक्स खाली हो तो ब्रेक के बाहर का समय कटेगा।",
+    "Office work never cuts working hours. No option is needed.": "ऑफिस काम में कार्य घंटे कभी नहीं कटते। कोई विकल्प ज़रूरी नहीं।",
+    "Checked: do not cut working hours for this personal pass. Empty: cut the time outside break.": "टिक: इस निजी पास के कार्य घंटे न काटें। खाली: ब्रेक के बाहर का समय काटें।",
+    "This pass is approved right away. Checked: do not cut working hours. Empty: cut the time outside break.": "यह पास तुरंत मंजूर होगा। टिक: कार्य घंटे न काटें। खाली: ब्रेक के बाहर का समय काटें।",
+    "Early leave from :out until shift end :back is :total min.": "जल्दी जाना :out से शिफ्ट समाप्ति :back तक :total मिनट है।",
+    "Pass :out to :back is :total min.": "पास :out से :back तक :total मिनट का है।",
+    "No break time is saved for this person, so all :cut min is outside break.": "इस व्यक्ति का ब्रेक समय सेव नहीं है, इसलिए पूरे :cut मिनट ब्रेक के बाहर हैं।",
+    "Break is :break_start to :break_end. The whole pass is outside break, so :cut min is cut.": "ब्रेक :break_start से :break_end है। पूरा पास ब्रेक के बाहर है, इसलिए :cut मिनट कटेंगे।",
+    "Break is :break_start to :break_end. The whole pass is inside break, so nothing is cut.": "ब्रेक :break_start से :break_end है। पूरा पास ब्रेक के अंदर है, इसलिए कुछ नहीं कटेगा।",
+    "Break is :break_start to :break_end. :free min is inside break (free). :cut min is outside break and is cut.": "ब्रेक :break_start से :break_end है। :free मिनट ब्रेक के अंदर (मुफ़्त) हैं। :cut मिनट ब्रेक के बाहर हैं और कटेंगे।",
+    "This pass has no time to cut.": "इस पास में काटने लायक समय नहीं है।",
+    "Tick \"No cutoff\" to keep these :cut min as working time. Leave it empty to cut them.": "ये :cut मिनट कार्य समय रखने के लिए \"कटऑफ नहीं\" टिक करें। काटने के लिए खाली छोड़ें।",
+    "Nothing is cut at the requested time. Tick \"No cutoff\" only if the real gate punches may run outside break.": "मांगे गए समय पर कुछ नहीं कटता। असली गेट पंच ब्रेक के बाहर जा सकते हों तभी \"कटऑफ नहीं\" टिक करें।",
+    "The real cut uses the gate OUT and return punches, not the requested time.": "असली कटौती गेट OUT और वापसी पंच से होती है, मांगे गए समय से नहीं।"
 }

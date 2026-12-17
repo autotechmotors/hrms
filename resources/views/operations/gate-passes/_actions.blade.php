@@ -7,6 +7,10 @@
         && $row->isPending()
         && $row->employee
         && $actor->canDecideGatePassFor($row->employee);
+    $canCutoff = ! $row->isOfficeWork()
+        && ($row->isApproved() || $row->status === \App\Models\GatePass::STATUS_EXPIRED)
+        && $row->employee
+        && $actor->canDecideGatePassFor($row->employee);
     $live = ! empty($live);
     $bar = ($variant ?? 'row') === 'bar';
     $wrap = $wrap ?? ($bar ? 'pass-edit-ops' : 'lv-ops');
@@ -17,13 +21,13 @@
         ? __('Delete :number and close OUT machine access? This cannot be undone.', ['number' => $row->number])
         : __('Delete :number? This cannot be undone.', ['number' => $row->number]);
 @endphp
-@if($canDecideRow || $canEdit || $canDelete)
+@if($canDecideRow || $canCutoff || $canEdit || $canDelete)
     <div class="{{ $wrap }}">
+        @if($canCutoff)
+            <button class="{{ $bar ? 'act-btn act-btn-light' : 'btn sm' }}" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="change" data-action="{{ route('gate-passes.cutoff', $row) }}" data-preview="{{ route('gate-passes.cutoff.preview', $row) }}" data-personal="1" data-no-cutoff="{{ $row->no_cutoff ? 1 : 0 }}" data-name="{{ $row->employee?->full_name }}">{{ $row->no_cutoff ? __('No cutoff') : __('Cutoff') }}</button>
+        @endif
         @if($canDecideRow)
-            <form method="post" action="{{ route('gate-passes.approve', $row) }}" data-confirm="{{ __('Approve Gate Pass for :name?', ['name' => $row->employee?->full_name]) }}">
-                @csrf
-                <button class="btn sm pr" type="submit">{{ __('Approve') }}</button>
-            </form>
+            <button class="btn sm pr" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="approve" data-action="{{ route('gate-passes.approve', $row) }}" data-preview="{{ route('gate-passes.cutoff.preview', $row) }}" data-personal="{{ $row->isOfficeWork() ? 0 : 1 }}" data-name="{{ $row->employee?->full_name }}">{{ __('Approve') }}</button>
             <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#gateRejectModal" data-action="{{ route('gate-passes.reject', $row) }}" data-name="{{ $row->employee?->full_name }}">{{ __('Reject') }}</button>
         @endif
         @if($canEdit)

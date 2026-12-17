@@ -19,6 +19,8 @@ An approved early-leave gate pass fills the day’s Out with the machine let-out
 
 Personal work cuts the machine minutes between let out and let in, not the hour that was requested. One hour asked and 30 minutes outside cuts 30 minutes. A personal pass that sits entirely inside that date’s break is shown and cuts nothing. A personal pass with no return is cut from let out to the shift end, and the break stays free. When they come back, the cut is the actual out-to-in minutes. Factory work never cuts, at the break or at any other time, and not while they are still outside. A late in stays a late cut. A free break pass does not remove it.
 
+The parent can switch the personal cut off at Approve time. See `docs/attendance/GATE-PASS-CUTOFF.md`.
+
 ## Code
 
 - `app/Http/Controllers/Operations/GatePassController.php`

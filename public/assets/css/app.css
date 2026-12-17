@@ -8184,6 +8184,52 @@ html[data-theme="dark"] .pwa-sheet-card {
   font-size: 12px
 }
 
+.gp-cut-note {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--as);
+  color: var(--tx);
+  font-size: 13px;
+  line-height: 1.5
+}
+
+.gp-cut-note p {
+  margin: 0 0 6px
+}
+
+.gp-cut-note p:last-child {
+  margin-bottom: 0;
+  color: var(--mu);
+  font-size: 12px
+}
+
+.gp-cut-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 14px;
+  cursor: pointer
+}
+
+.gp-cut-check[hidden] {
+  display: none
+}
+
+.gp-cut-check input {
+  margin-top: 3px
+}
+
+.gp-cut-check b {
+  display: block
+}
+
+.gp-cut-check small {
+  display: block;
+  color: var(--mu);
+  font-size: 12px
+}
+
 .gp-today {
   margin-bottom: 16px
 }

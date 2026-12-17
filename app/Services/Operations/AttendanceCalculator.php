@@ -92,6 +92,9 @@ class AttendanceCalculator
 
                 continue;
             }
+            if ($pass->no_cutoff) {
+                continue; // Parent chose "No cutoff": these minutes stay working time.
+            }
             $personal += $this->hours->minutesOutsideBreak($left, $back, $clocks['start'], $clocks['end']);
         }
         if ($coverOpenOffice && $open?->out_at && $measureOut && $measureOut->greaterThan($open->out_at)) {
@@ -169,7 +172,7 @@ class AttendanceCalculator
         }
 
         return $passes->contains(function (GatePass $pass) {
-            if (! $pass->isOpenOuting() || $pass->isOfficeWork()) {
+            if (! $pass->isOpenOuting() || $pass->isOfficeWork() || $pass->no_cutoff) {
                 return false;
             }
 

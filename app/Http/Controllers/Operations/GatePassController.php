@@ -8,6 +8,7 @@ use App\Http\Requests\StoreGatePassRequest;
 use App\Http\Requests\UpdateGatePassRequest;
 use App\Models\GatePass;
 use App\Models\GatePassSetting;
+use App\Services\Operations\GatePassCutoff;
 use App\Services\Operations\GatePassService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -78,9 +79,15 @@ class GatePassController extends Controller
 
         $user = $request->user();
 
+        $employees = $this->assignableEmployees($user->isGatePassAdmin())
+            ->get(['id', 'company_id', 'employee_code', 'first_name', 'middle_name', 'last_name']);
+
         return view('operations.gate-passes.create', [
-            'employees' => $this->assignableEmployees($user->isGatePassAdmin())
-                ->get(['id', 'employee_code', 'first_name', 'middle_name', 'last_name']),
+            'employees' => $employees,
+            'autoApproveIds' => $employees
+                ->filter(fn ($employee) => $this->gatePasses->willAutoApprove($user, $employee))
+                ->pluck('id')
+                ->all(),
             'settings' => $settings,
             'selfEmployee' => $user->employee,
             'defaultDuration' => sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60),
@@ -121,9 +128,31 @@ class GatePassController extends Controller
     {
         $this->authorizeAny('gate_passes.view');
         $this->assertVisible($gatePass);
-        $pass = $this->gatePasses->approve($gatePass, $request->user());
+        $pass = $this->gatePasses->approve($gatePass, $request->user(), $request->boolean('no_cutoff'));
+        $cutoff = $pass->isOfficeWork() ? '' : ($pass->no_cutoff ? ' Working hours are not cut.' : ' Time outside break is cut from working hours.');
 
-        return back()->with('success', 'Gate Pass approved. OUT machine access is available until '.$pass->expires_at?->format('h:i A').'. '.$pass->employee?->full_name.' has been notified.');
+        return back()->with('success', 'Gate Pass approved. OUT machine access is available until '.$pass->expires_at?->format('h:i A').'.'.$cutoff.' '.$pass->employee?->full_name.' has been notified.');
+    }
+
+    public function cutoffPreview(Request $request, GatePass $gatePass, GatePassCutoff $cutoff): JsonResponse
+    {
+        $this->authorizeAny('gate_passes.view');
+        $this->assertVisible($gatePass);
+        $gatePass->loadMissing('employee.department');
+        abort_unless($gatePass->employee && $request->user()->canDecideGatePassFor($gatePass->employee), 403);
+
+        return response()->json($cutoff->preview($gatePass));
+    }
+
+    public function cutoff(Request $request, GatePass $gatePass): RedirectResponse
+    {
+        $this->authorizeAny('gate_passes.view');
+        $this->assertVisible($gatePass);
+        $pass = $this->gatePasses->setCutoff($gatePass, $request->user(), $request->boolean('no_cutoff'));
+
+        return back()->with('success', $pass->no_cutoff
+            ? 'Gate Pass updated. Working hours are not cut for '.$pass->employee?->full_name.'.'
+            : 'Gate Pass updated. Time outside break is cut from working hours for '.$pass->employee?->full_name.'.');
     }
 
     public function reject(Request $request, GatePass $gatePass): RedirectResponse

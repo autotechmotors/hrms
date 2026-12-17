@@ -608,11 +608,13 @@
         var box = root.querySelector('[data-sunday]');
         if (!box) return;
         var on = box.checked;
-        var night = root.querySelector('[data-kind]:checked') && root.querySelector('[data-kind]:checked').value === 'night';
         root.querySelectorAll('[data-sunday-times]').forEach(function (el) { el.hidden = !on; });
         root.querySelectorAll('[data-sunday-off]').forEach(function (el) { el.hidden = on; });
-        root.querySelectorAll('[data-sunday-times] input').forEach(function (input) {
-            input.required = on && (night || input.name.indexOf('break') === -1);
+        root.querySelectorAll('[data-sunday-times] input[name]').forEach(function (input) {
+            window.HRMS.setTimeFieldState(input, {
+                disabled: false,
+                required: on && input.name.indexOf('break') === -1,
+            });
         });
         var label = root.querySelector('.et-switch-txt');
         if (label) label.textContent = on ? 'On' : 'Off';
@@ -626,7 +628,7 @@
         var night = picked.value === 'night';
         function set(name, value) {
             var input = root.querySelector('[name="' + name + '"]');
-            if (input) input.value = value || '';
+            if (input) window.HRMS.setTimeFieldValue(input, value);
         }
         set('weekday_start', night ? hold.dataset.nightStart : hold.dataset.dayStart);
         set('weekday_end', night ? hold.dataset.nightEnd : hold.dataset.dayEnd);
@@ -666,8 +668,12 @@
         }).done(function (body) {
             var card = document.getElementById('empTimes');
             if (card) card.outerHTML = body.html;
-            paintSunday(document.getElementById('empTimes'));
-            applyKind(document.getElementById('empTimes'));
+            var nextCard = document.getElementById('empTimes');
+            if (window.HRMS && typeof window.HRMS.initTimePickers === 'function') {
+                window.HRMS.initTimePickers(nextCard);
+            }
+            paintSunday(nextCard);
+            applyKind(nextCard);
             window.toast(body.message);
         }).fail(function (xhr) {
             var errors = xhr.responseJSON && xhr.responseJSON.errors;
