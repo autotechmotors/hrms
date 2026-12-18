@@ -57,8 +57,15 @@ class EmployeeController extends Controller
     {
         $this->authorize('viewAny', Employee::class);
 
+        $isPartial = $request->ajax() || $request->boolean('partial');
+        // Full page load always clears unlock — refresh / new visit must enter the code again.
+        if (! $isPartial) {
+            $request->session()->forget('employees_list_dev_mode');
+        }
+
+        $devSalary = $isPartial && $request->session()->get('employees_list_dev_mode') === true;
         $fresh = $request->boolean('refresh_devices');
-        [$employees, $deviceParity, $credentialCounts] = $this->filteredEmployeesWithParity($request, $credentials, $fresh);
+        [$employees, $deviceParity, $credentialCounts] = $this->filteredEmployeesWithParity($request, $credentials, $fresh, $devSalary);
         $canEdit = $request->user()->hasPermission('employees.edit');
         $canDelete = $request->user()->hasPermission('employees.delete');
         $canBlock = $canEdit;
@@ -66,13 +73,14 @@ class EmployeeController extends Controller
         $credentialSlots = $this->credentialSlots($employees->getCollection());
         $assignedCounts = $this->assignedCounts($request->user(), $employees->getCollection());
 
-        if ($request->ajax() || $request->boolean('partial')) {
+        if ($isPartial) {
             return view('employees._list', [
                 'employees' => $employees,
                 'canEdit' => $canEdit,
                 'canDelete' => $canDelete,
                 'canBlock' => $canBlock,
                 'canSalary' => $canSalary,
+                'devSalary' => $devSalary,
                 'credentialCounts' => $credentialCounts,
                 'credentialSlots' => $credentialSlots,
                 'deviceParity' => $deviceParity,
@@ -88,6 +96,7 @@ class EmployeeController extends Controller
             'canDelete' => $canDelete,
             'canBlock' => $canBlock,
             'canSalary' => $canSalary,
+            'devSalary' => false,
             'departments' => Department::query()->visibleTo($request->user())->orderBy('name')->get(),
             'roles' => $this->filterRoleOptions($request->user()),
             'statuses' => EmploymentStatus::query()->visibleTo($request->user())->orderBy('name')->get(),
@@ -103,6 +112,30 @@ class EmployeeController extends Controller
             'assignedCounts' => $assignedCounts,
             'terminals' => Device::query()->visibleTo($request->user())->orderBy('name')->get()->filter->isHikvision()->values(),
         ]);
+    }
+
+    public function unlockDevMode(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', Employee::class);
+
+        $expected = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) config('app.employees_dev_code')) ?? '');
+        $code = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) $request->input('code', '')) ?? '');
+
+        if ($expected === '' || strlen($expected) !== 6 || strlen($code) !== 6 || ! hash_equals($expected, $code)) {
+            return response()->json(['ok' => false, 'message' => 'Invalid code'], 422);
+        }
+
+        $request->session()->put('employees_list_dev_mode', true);
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function lockDevMode(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', Employee::class);
+        $request->session()->forget('employees_list_dev_mode');
+
+        return response()->json(['ok' => true]);
     }
 
     public function create(): View
@@ -1268,9 +1301,9 @@ class EmployeeController extends Controller
     /**
      * @return list<string>
      */
-    private function employeeRowRelations(): array
+    private function employeeRowRelations(bool $withSalary = false): array
     {
-        return [
+        $relations = [
             'department',
             'employmentStatus',
             'workHour',
@@ -1280,6 +1313,12 @@ class EmployeeController extends Controller
             'user:id',
             'user.roles:id,name,has_parent,has_child,is_active',
         ];
+
+        if ($withSalary) {
+            $relations[] = 'currentSalary';
+        }
+
+        return $relations;
     }
 
     private function roleHierarchyTier(Role $role): int
@@ -1348,10 +1387,10 @@ class EmployeeController extends Controller
         return $counts;
     }
 
-    private function filteredEmployees(Request $request): LengthAwarePaginator
+    private function filteredEmployees(Request $request, bool $withSalary = false): LengthAwarePaginator
     {
         return $this->employeeListQuery($request)
-            ->with($this->employeeRowRelations())
+            ->with($this->employeeRowRelations($withSalary))
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',
@@ -1365,11 +1404,11 @@ class EmployeeController extends Controller
     /**
      * @return array{0: LengthAwarePaginator, 1: array<int, array<string, mixed>>, 2: array<int, array<string, int>>}
      */
-    private function filteredEmployeesWithParity(Request $request, HikvisionCredentials $credentials, bool $fresh = false): array
+    private function filteredEmployeesWithParity(Request $request, HikvisionCredentials $credentials, bool $fresh = false, bool $withSalary = false): array
     {
         $syncFilter = trim((string) $request->input('biometric_sync', ''));
         if (! in_array($syncFilter, ['mismatch', 'synced', 'missing'], true)) {
-            $employees = $this->filteredEmployees($request);
+            $employees = $this->filteredEmployees($request, $withSalary);
             $counts = $this->credentialCounts($employees->getCollection());
             $parity = $credentials->deviceParity($employees->getCollection(), $counts, $fresh);
 
@@ -1389,7 +1428,7 @@ class EmployeeController extends Controller
 
         $employees = $this->employeeListQuery($request)
             ->when($matchedIds === [], fn ($query) => $query->whereRaw('1 = 0'), fn ($query) => $query->whereIn('id', $matchedIds))
-            ->with($this->employeeRowRelations())
+            ->with($this->employeeRowRelations($withSalary))
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',

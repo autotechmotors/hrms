@@ -138,7 +138,7 @@
         @endif
 
         <div class="el-wrap" id="employeeResults" data-view="list">
-            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? []])
+            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'canSalary' => $canSalary, 'devSalary' => $devSalary ?? false, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? []])
         </div>
     </section>
 
@@ -194,6 +194,22 @@
                         @endforelse
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="el-devgate" id="elDevGate" hidden>
+        <div class="el-devgate-box" role="dialog" aria-modal="true" aria-labelledby="elDevGateTitle">
+            <b id="elDevGateTitle">Enter code</b>
+            <div class="el-devgate-cells" id="elDevGateCells" role="group" aria-label="6 character code">
+                @for($i = 0; $i < 6; $i++)
+                    <input class="el-devgate-cell" type="text" inputmode="text" autocomplete="off" maxlength="1" spellcheck="false" aria-label="Character {{ $i + 1 }}" data-i="{{ $i }}">
+                @endfor
+            </div>
+            <p class="el-devgate-err" id="elDevGateErr" hidden>Invalid code</p>
+            <div class="el-devgate-ops">
+                <button type="button" class="btn" id="elDevGateCancel">Cancel</button>
+                <button type="button" class="btn pr" id="elDevGateGo">Unlock</button>
             </div>
         </div>
     </div>
@@ -1430,6 +1446,208 @@
         btn.attr('aria-expanded', open ? 'false' : 'true');
         kids.prop('hidden', open);
     });
+
+    // Hidden list salary column: ?devmode=1 → 6-char A–Z/0–9 boxes → unlock until blur / tab / refresh.
+    (function () {
+        const want = new URL(window.location.href).searchParams.get('devmode') === '1';
+        if (!want) return;
+
+        const gate = $('#elDevGate');
+        const cells = gate.find('.el-devgate-cell');
+        const err = $('#elDevGateErr');
+        const unlockUrl = @json(route('employees.dev-mode.unlock'));
+        const lockUrl = @json(route('employees.dev-mode.lock'));
+        let unlocked = false;
+        let locking = false;
+        let gateOpen = false;
+
+        function cleanChar(value) {
+            const match = String(value || '').toUpperCase().match(/[A-Z0-9]/);
+            return match ? match[0] : '';
+        }
+
+        function readCode() {
+            return cells.map(function () { return cleanChar(this.value); }).get().join('');
+        }
+
+        function clearCells() {
+            cells.val('').removeClass('is-filled is-bad');
+        }
+
+        function focusCell(index) {
+            const cell = cells.eq(Math.max(0, Math.min(5, index)));
+            cell.trigger('focus').trigger('select');
+        }
+
+        function fillFrom(start, text) {
+            const chars = String(text || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6 - start).split('');
+            chars.forEach(function (ch, offset) {
+                cells.eq(start + offset).val(ch).addClass('is-filled');
+            });
+            const next = start + chars.length;
+            if (next < 6) focusCell(next);
+            else {
+                focusCell(5);
+                if (readCode().length === 6) tryUnlock();
+            }
+        }
+
+        function openGate() {
+            gateOpen = true;
+            unlocked = false;
+            err.prop('hidden', true);
+            clearCells();
+            gate.prop('hidden', false);
+            setTimeout(function () { focusCell(0); }, 30);
+        }
+
+        function closeGate() {
+            gateOpen = false;
+            gate.prop('hidden', true);
+            clearCells();
+        }
+
+        function lockNow(reloadList) {
+            if (locking) return;
+            locking = true;
+            unlocked = false;
+            const done = function () {
+                locking = false;
+                if (reloadList !== false) {
+                    load();
+                    if (want) openGate();
+                }
+            };
+            if (reloadList === false) {
+                try {
+                    const body = new FormData();
+                    body.append('_token', csrf);
+                    if (navigator.sendBeacon) {
+                        navigator.sendBeacon(lockUrl, body);
+                        locking = false;
+                        return;
+                    }
+                } catch (e) {}
+            }
+            $.ajax({ url: lockUrl, method: 'POST', data: { _token: csrf }, async: reloadList !== false }).always(done);
+        }
+
+        function tryUnlock() {
+            const code = readCode();
+            if (code.length !== 6) {
+                err.prop('hidden', false);
+                cells.addClass('is-bad');
+                focusCell(code.length || 0);
+                return;
+            }
+            err.prop('hidden', true);
+            cells.removeClass('is-bad');
+            $.post(unlockUrl, { _token: csrf, code: code })
+                .done(function () {
+                    unlocked = true;
+                    closeGate();
+                    load();
+                })
+                .fail(function () {
+                    err.prop('hidden', false);
+                    cells.addClass('is-bad');
+                    clearCells();
+                    focusCell(0);
+                });
+        }
+
+        $('#elDevGateGo').on('click', tryUnlock);
+        $('#elDevGateCancel').on('click', function () {
+            closeGate();
+            const next = new URL(window.location.href);
+            next.searchParams.delete('devmode');
+            window.history.replaceState({}, '', next.pathname + next.search);
+        });
+
+        cells.on('focus', function () {
+            $(this).trigger('select');
+        });
+
+        cells.on('keydown', function (event) {
+            const index = Number($(this).data('i'));
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                tryUnlock();
+                return;
+            }
+            if (event.key === 'Backspace') {
+                event.preventDefault();
+                if (this.value) {
+                    this.value = '';
+                    $(this).removeClass('is-filled');
+                } else if (index > 0) {
+                    cells.eq(index - 1).val('').removeClass('is-filled');
+                    focusCell(index - 1);
+                }
+                err.prop('hidden', true);
+                cells.removeClass('is-bad');
+                return;
+            }
+            if (event.key === 'ArrowLeft' && index > 0) {
+                event.preventDefault();
+                focusCell(index - 1);
+                return;
+            }
+            if (event.key === 'ArrowRight' && index < 5) {
+                event.preventDefault();
+                focusCell(index + 1);
+                return;
+            }
+            if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                const ch = cleanChar(event.key);
+                if (!ch) {
+                    event.preventDefault();
+                    return;
+                }
+                event.preventDefault();
+                this.value = ch;
+                $(this).addClass('is-filled');
+                err.prop('hidden', true);
+                cells.removeClass('is-bad');
+                if (index < 5) focusCell(index + 1);
+                else if (readCode().length === 6) tryUnlock();
+            }
+        });
+
+        cells.on('input', function () {
+            const index = Number($(this).data('i'));
+            const raw = String(this.value || '');
+            if (raw.length > 1) {
+                fillFrom(index, raw);
+                return;
+            }
+            const ch = cleanChar(raw);
+            this.value = ch;
+            $(this).toggleClass('is-filled', !!ch);
+            if (ch && index < 5) focusCell(index + 1);
+            if (ch && index === 5 && readCode().length === 6) tryUnlock();
+        });
+
+        cells.on('paste', function (event) {
+            event.preventDefault();
+            const index = Number($(this).data('i'));
+            const text = (event.originalEvent.clipboardData || window.clipboardData).getData('text');
+            fillFrom(index, text);
+        });
+
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden && unlocked) lockNow(true);
+        });
+        window.addEventListener('blur', function () {
+            if (gateOpen) return;
+            if (unlocked) lockNow(true);
+        });
+        window.addEventListener('pagehide', function () {
+            if (unlocked) lockNow(false);
+        });
+
+        openGate();
+    })();
 })(jQuery);
 </script>
 @endpush

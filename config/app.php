@@ -35,6 +35,12 @@ return [
     'two_factor_dev_code' => env('TWO_FACTOR_DEV_CODE'),
 
     /*
+    | Six-character unlock for the hidden employees-list salary column (?devmode=1).
+    | Letters A–Z and digits 0–9. Leave empty to disable unlock.
+    */
+    'employees_dev_code' => env('EMPLOYEES_DEV_CODE'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Debug Mode
     |--------------------------------------------------------------------------

@@ -2232,6 +2232,141 @@ html[data-theme="dark"] .el-block-switch.is-door input:checked+.el-switch-ui {
   gap: 4px
 }
 
+.el-sal-h,
+.el-sal {
+  white-space: nowrap;
+  width: 1%;
+  vertical-align: middle
+}
+
+.el-sal {
+  line-height: 1.15;
+  padding-inline: 8px
+}
+
+.el-sal b {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink)
+}
+
+.el-sal small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums
+}
+
+.el-sal-card {
+  margin-top: 6px
+}
+
+.el-devgate {
+  position: fixed;
+  inset: 0;
+  z-index: 2400;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(8, 12, 20, .48);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px)
+}
+
+.el-devgate[hidden] {
+  display: none !important
+}
+
+.el-devgate-box {
+  width: min(360px, calc(100vw - 32px));
+  padding: 22px 22px 16px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--panel, #fff) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line, #d7dde8) 80%, transparent);
+  box-shadow: 0 22px 56px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .45);
+  display: grid;
+  gap: 14px
+}
+
+.el-devgate-box > b {
+  font-size: 15px;
+  letter-spacing: .01em
+}
+
+.el-devgate-cells {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px
+}
+
+.el-devgate-cell {
+  width: 100%;
+  aspect-ratio: 1 / 1.15;
+  min-height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #d7dde8);
+  background: color-mix(in srgb, var(--panel, #fff) 88%, #f3f5f9);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65);
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  color: var(--ink, #152033);
+  caret-color: var(--brand, #c62828);
+  outline: none;
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease
+}
+
+.el-devgate-cell.is-filled {
+  border-color: color-mix(in srgb, var(--brand, #c62828) 35%, var(--line, #d7dde8));
+  background: color-mix(in srgb, var(--brand, #c62828) 6%, #fff)
+}
+
+.el-devgate-cell:focus {
+  border-color: var(--brand, #c62828);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand, #c62828) 22%, transparent)
+}
+
+.el-devgate-cell.is-bad {
+  border-color: var(--er, #c0392b);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--er, #c0392b) 18%, transparent)
+}
+
+.el-devgate-err {
+  margin: 0;
+  color: var(--er, #c0392b);
+  font-size: 12px
+}
+
+.el-devgate-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .el-devgate {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(8, 12, 20, .62)
+  }
+
+  .el-devgate-box {
+    background: var(--panel, #fff)
+  }
+}
+
+html[data-theme="dark"] .el-devgate-box {
+  background: color-mix(in srgb, var(--panel, #1b2230) 94%, transparent)
+}
+
+html[data-theme="dark"] .el-devgate-cell {
+  background: color-mix(in srgb, var(--panel, #1b2230) 86%, #000);
+  color: var(--ink, #f2f5fa)
+}
+
 .el-door {
   white-space: nowrap
 }

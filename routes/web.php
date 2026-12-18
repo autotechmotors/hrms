@@ -224,6 +224,8 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('employees/org-chart', [OrgChartController::class, 'index'])->name('employees.org-chart');
     Route::get('employees/sidebar-tree', [EmployeeController::class, 'sidebarTree'])->name('employees.sidebar-tree');
     Route::get('employees/check-code', [EmployeeController::class, 'checkCode'])->name('employees.check-code');
+    Route::post('employees/dev-mode', [EmployeeController::class, 'unlockDevMode'])->name('employees.dev-mode.unlock');
+    Route::post('employees/dev-mode/lock', [EmployeeController::class, 'lockDevMode'])->name('employees.dev-mode.lock');
     Route::get('employees/resolve-department', [EmployeeController::class, 'resolveDepartment'])->name('employees.resolve-department');
     Route::get('employees/export', [EmployeeController::class, 'export'])->name('employees.export');
     Route::get('employees/import', [EmployeeController::class, 'importForm'])->name('employees.import');

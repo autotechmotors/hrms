@@ -3,8 +3,10 @@
     $canDelete = $canDelete ?? false;
     $canBlock = $canBlock ?? false;
     $canSalary = $canSalary ?? false;
+    $devSalary = $devSalary ?? false;
     $credentialSlots = $credentialSlots ?? [];
     $assignedCounts = $assignedCounts ?? [];
+    $colSpan = ($canBlock ? 13 : 12) + ($devSalary ? 1 : 0);
 @endphp
 <div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
     @if($canBlock)
@@ -35,6 +37,9 @@
                     <th>{{ __('Password') }}</th>
                     <th>{{ __('Status') }}</th>
                     <th>{{ __('Checklist') }}</th>
+                    @if($devSalary)
+                        <th class="el-sal-h">{{ __('Salary info') }}</th>
+                    @endif
                     <th title="{{ __('Access Credentials') }}">{{ __('Access') }}</th>
                     <th title="{{ __('Blocked') }}">{{ __('Block') }}</th>
                     <th title="{{ __('IN Door (On = Open, Off = Suspended)') }}">{{ __('IN') }}</th>
@@ -113,6 +118,23 @@
                             </a>
                         </div>
                     </td>
+                    @if($devSalary)
+                        <td class="el-sal">
+                            @php
+                                $salAmt = $employee->currentSalary?->gross_monthly;
+                                $salLabel = $employee->isPieceSalary()
+                                    ? __('Piece')
+                                    : ($employee->isHoursSalary() ? __('Hours') : '—');
+                                $salMoney = $employee->isPieceSalary()
+                                    ? '—'
+                                    : ($salAmt !== null && (float) $salAmt > 0
+                                        ? '₹'.number_format((float) $salAmt, 0)
+                                        : '—');
+                            @endphp
+                            <b>{{ $salLabel }}</b>
+                            <small>{{ $salMoney }}</small>
+                        </td>
+                    @endif
                     <td>
                         @php
                             $rowParity = $deviceParity[$employee->id] ?? null;
@@ -178,7 +200,7 @@
                 </tr>
             @empty
                 <tr data-list-empty>
-                    <td colspan="{{ $canBlock ? 13 : 12 }}" class="el-empty">{{ __('No employees match your filters') }}</td>
+                    <td colspan="{{ $colSpan }}" class="el-empty">{{ __('No employees match your filters') }}</td>
                 </tr>
             @endforelse
             </tbody>
@@ -252,6 +274,23 @@
                             <span class="el-dot"></span>Bank {{ $hasBank ? 'done' : 'pending' }}
                         </a>
                     </div>
+                    @if($devSalary)
+                        @php
+                            $cardSalAmt = $employee->currentSalary?->gross_monthly;
+                            $cardSalLabel = $employee->isPieceSalary()
+                                ? __('Piece')
+                                : ($employee->isHoursSalary() ? __('Hours') : '—');
+                            $cardSalMoney = $employee->isPieceSalary()
+                                ? '—'
+                                : ($cardSalAmt !== null && (float) $cardSalAmt > 0
+                                    ? '₹'.number_format((float) $cardSalAmt, 0)
+                                    : '—');
+                        @endphp
+                        <div class="el-sal el-sal-card">
+                            <b>{{ $cardSalLabel }}</b>
+                            <small>{{ $cardSalMoney }}</small>
+                        </div>
+                    @endif
                     <div class="el-card-access">
                         <span>{{ __('Access') }}</span>
                         @php
