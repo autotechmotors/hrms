@@ -203,7 +203,7 @@
             <b id="elDevGateTitle">Enter code</b>
             <div class="el-devgate-cells" id="elDevGateCells" role="group" aria-label="6 character code">
                 @for($i = 0; $i < 6; $i++)
-                    <input class="el-devgate-cell" type="text" inputmode="text" autocomplete="off" maxlength="1" spellcheck="false" aria-label="Character {{ $i + 1 }}" data-i="{{ $i }}">
+                    <input class="el-devgate-cell" type="password" inputmode="text" autocomplete="off" maxlength="1" spellcheck="false" aria-label="Character {{ $i + 1 }}" data-i="{{ $i }}">
                 @endfor
             </div>
             <p class="el-devgate-err" id="elDevGateErr" hidden>Invalid code</p>
