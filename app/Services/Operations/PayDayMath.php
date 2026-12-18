@@ -18,7 +18,10 @@ use Illuminate\Support\Collection;
 
 class PayDayMath
 {
-    public function __construct(private readonly WorkHourResolver $hours) {}
+    public function __construct(
+        private readonly WorkHourResolver $hours,
+        private readonly AttendanceSessions $sessions,
+    ) {}
 
     /**
      * Batch-compute lightweight attendance summaries for piece-based employees in constant queries.
@@ -197,6 +200,7 @@ class PayDayMath
             ->whereDate('work_date', '<=', $end)
             ->get()
             ->keyBy(fn (AttendanceDay $day) => $day->work_date->toDateString());
+        $sessionsByDay = $this->sessions->forRange($employee, $start, $end, $attendance);
 
         $leaves = LeaveRequest::query()
             ->where('employee_id', $employee->id)
@@ -298,7 +302,8 @@ class PayDayMath
                 $kind = $leave->leaveType?->is_paid ? 'paid_leave' : 'unpaid_leave';
             }
 
-            $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly);
+            $daySessions = $sessionsByDay->get($key, collect());
+            $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly, $daySessions);
             if ($kind === 'before_join') {
                 $cell['grid']['holiday'] = 'Before pay start'.($payableFrom ? ' · '.$payableFrom : '');
             } elseif ($companyHoliday && $kind === 'holiday_cutoff') {
@@ -313,13 +318,17 @@ class PayDayMath
                 : '';
             $cell['grid']['gate'] = $this->gateNotes($employee, $cursor, $gatePasses->get($key) ?? collect(), $kind);
             if ($kind === 'working' && ! $this->sundayOff($employee, $cursor)) {
-                $slice = $this->overtimeOn($employee, $cursor, $attendance->get($key), $gatePasses->get($key) ?? collect());
+                $slice = $this->overtimeOn($employee, $cursor, $attendance->get($key), $gatePasses->get($key) ?? collect(), $daySessions);
                 if ($slice['minutes'] > 0) {
                     $window = $this->hours->windowFor($employee, $cursor, $rosters->get($key)?->shift);
                     $standardHours = max(1, (int) $window['standard_minutes']) / 60;
                     $hourRate = $cell['day_pay'] / $standardHours;
                     $rupees = round(($slice['minutes'] / 60) * $hourRate, 2);
                     $cell['grid']['ot'] = $this->hourText($slice['minutes']);
+                    $cell['grid']['ot_rupees'] = $rupees;
+                    $cell['grid']['ot_note'] = $this->extraNote($daySessions, $slice['sessions']);
+                    $cell['grid']['ot_minutes'] = (int) $slice['minutes'];
+                    $cell['grid']['ot_items'] = $this->extraItems($daySessions, $slice['sessions']);
                     $overtimeMinutes += $slice['minutes'];
                     $overtimePay += $rupees;
                     $overtime[] = [
@@ -331,6 +340,17 @@ class PayDayMath
                     ];
                 }
             }
+            $cell['grid']['day_pay'] = round($cell['day_pay'], 2);
+            $cell['grid']['cut_rupees'] = round($cell['cutoff'], 2);
+            $cell['grid']['cut_note'] = $this->cutNote($cell['cuts']);
+            $cell['grid']['cut_items'] = $this->cutItems($cell['cuts']);
+            $cell['grid']['cut_minutes'] = (int) collect($cell['grid']['cut_items'])->sum('minutes');
+            $cell['grid']['ot_minutes'] = $cell['grid']['ot_minutes'] ?? 0;
+            $cell['grid']['ot_items'] = $cell['grid']['ot_items'] ?? [];
+            [$cell['grid']['day_min'], $cell['grid']['night_min']] = $this->sessions->dayNightMinutes($daySessions);
+            $cell['grid']['ot_rupees'] = $cell['grid']['ot_rupees'] ?? 0.0;
+            $cell['grid']['ot_note'] = $cell['grid']['ot_note'] ?? '';
+            $cell['grid']['net'] = round($cell['net'], 2);
             if ($companyHoliday) {
                 foreach ($cell['cuts'] as $index => $cut) {
                     if (($cut['reason'] ?? '') === 'paid holiday') {
@@ -396,7 +416,7 @@ class PayDayMath
     /**
      * @return array{day_pay: float, net: float, cutoff: float, cuts: list<array{date: string, window: string, in: ?string, out: ?string, minutes: int, rupees: float, reason: string}>, grid: array<string, mixed>}
      */
-    public function day(Employee $employee, CarbonInterface $date, float $monthly, int $grace, ?AttendanceDay $attendance, string $kind, ?Shift $shift = null, bool $attendanceOnly = false): array
+    public function day(Employee $employee, CarbonInterface $date, float $monthly, int $grace, ?AttendanceDay $attendance, string $kind, ?Shift $shift = null, bool $attendanceOnly = false, ?Collection $sessions = null): array
     {
         $day = Carbon::parse($date)->startOfDay();
         $days = $day->daysInMonth;
@@ -411,6 +431,8 @@ class PayDayMath
             'date' => $day->toDateString(),
             'in' => $in,
             'out' => $out,
+            'in_manual' => (bool) $attendance?->inIsManual(),
+            'out_manual' => (bool) $attendance?->outIsManual(),
             'late' => 0,
             'ot' => 0,
             'early' => 0,
@@ -503,65 +525,82 @@ class PayDayMath
             ];
         }
 
-        $departure = $in !== null ? $this->openOfficeDeparture($employee, $day) : null;
+        $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
+        $multi = $sessions->count() >= 2 && $sessions->contains(fn (array $session) => $session['out'] !== null);
+        $grid['session_items'] = $this->sessionItems($sessions);
+        $grid['sessions'] = $this->sessionLines($sessions);
+        $gap = 0;
         $coverOpenOffice = false;
-        if ($departure !== null) {
-            $startMinutes = (int) $this->hours->minutes($window['start']);
-            $finishMinutes = (int) $this->hours->minutes($window['end']);
-            $overnightWindow = (bool) ($window['overnight'] ?? false);
-            $leftAt = $this->place((int) $this->hours->minutes($departure->format('H:i:s')), $startMinutes, $finishMinutes, $overnightWindow);
-            $outAtNow = $out !== null
-                ? $this->place((int) $this->hours->minutes($out), $startMinutes, $finishMinutes, $overnightWindow)
-                : null;
-            if ($outAtNow === null || $outAtNow <= $leftAt) {
-                $out = $window['end'];
-                $coverOpenOffice = true;
+        if ($multi) {
+            // Several sessions: late, early and the gaps between sessions come from real timestamps.
+            [$late, $early, $gap] = $this->multiSessionCuts($employee, $day, $window, $sessions, $grace);
+            $in = $sessions->first()['in']->format('H:i');
+            $last = $sessions->last();
+            $out = $last['out'] ? $last['out']->format('H:i') : $out;
+        } else {
+            $departure = $in !== null ? $this->openOfficeDeparture($employee, $day) : null;
+            $coverOpenOffice = false;
+            if ($departure !== null) {
+                $startMinutes = (int) $this->hours->minutes($window['start']);
+                $finishMinutes = (int) $this->hours->minutes($window['end']);
+                $overnightWindow = (bool) ($window['overnight'] ?? false);
+                $leftAt = $this->place((int) $this->hours->minutes($departure->format('H:i:s')), $startMinutes, $finishMinutes, $overnightWindow);
+                $outAtNow = $out !== null
+                    ? $this->place((int) $this->hours->minutes($out), $startMinutes, $finishMinutes, $overnightWindow)
+                    : null;
+                if ($outAtNow === null || $outAtNow <= $leftAt) {
+                    $out = $window['end'];
+                    $coverOpenOffice = true;
+                }
+            }
+
+            if ($in === null || $out === null) {
+                $grid['status'] = 'A';
+                $grid['absence'] = 1;
+
+                return [
+                    'day_pay' => $dayPay,
+                    'net' => 0.0,
+                    'cutoff' => $dayPay,
+                    'cuts' => [$this->cut($day, $window['label'], $in, $out, 0, $dayPay, 'absent')],
+                    'grid' => $grid,
+                ];
+            }
+
+            $inMinutes = (int) $this->hours->minutes($in);
+            $outMinutes = (int) $this->hours->minutes($out);
+            $start = (int) $this->hours->minutes($window['start']);
+            $finish = (int) $this->hours->minutes($window['end']);
+            $overnight = (bool) ($window['overnight'] ?? false);
+            $inAt = $this->place($inMinutes, $start, $finish, $overnight);
+            $outAt = $this->place($outMinutes, $start, $finish, $overnight);
+            $endAt = $overnight ? $finish + 1440 : $finish;
+            $late = max(0, $inAt - $start - max(0, $grace));
+            $early = (! $overnight && $outMinutes < $inMinutes) ? 0 : max(0, $endAt - $outAt);
+            $clocks = $this->hours->breakClocks($employee, $day);
+            if ($early > 0 && $clocks['start'] && $clocks['end']) {
+                $outClock = Carbon::parse($day->toDateString().' '.$out, 'Asia/Kolkata');
+                $endClock = Carbon::parse($day->toDateString().' '.$window['end'], 'Asia/Kolkata');
+                $startClock = Carbon::parse($day->toDateString().' '.$window['start'], 'Asia/Kolkata');
+                if ($window['overnight'] && $endClock->lessThanOrEqualTo($startClock)) {
+                    $endClock->addDay();
+                }
+                if ($window['overnight'] && $outClock->lessThan($startClock)) {
+                    $outClock->addDay();
+                }
+                if ($outClock->lt($endClock)) {
+                    $early = min($early, $this->hours->minutesOutsideBreak($outClock, $endClock, $clocks['start'], $clocks['end']));
+                }
+            }
+            if ($coverOpenOffice) {
+                $early = 0;
+            }
+            if ($early > 0 && $this->leftWithNoCutoff($employee, $day)) {
+                $early = 0; // Personal pass left open and the parent chose "No cutoff".
             }
         }
-
-        if ($in === null || $out === null) {
-            $grid['status'] = 'A';
-            $grid['absence'] = 1;
-
-            return [
-                'day_pay' => $dayPay,
-                'net' => 0.0,
-                'cutoff' => $dayPay,
-                'cuts' => [$this->cut($day, $window['label'], $in, $out, 0, $dayPay, 'absent')],
-                'grid' => $grid,
-            ];
-        }
-
-        $inMinutes = (int) $this->hours->minutes($in);
-        $outMinutes = (int) $this->hours->minutes($out);
-        $start = (int) $this->hours->minutes($window['start']);
-        $finish = (int) $this->hours->minutes($window['end']);
-        $overnight = (bool) ($window['overnight'] ?? false);
-        $inAt = $this->place($inMinutes, $start, $finish, $overnight);
-        $outAt = $this->place($outMinutes, $start, $finish, $overnight);
-        $endAt = $overnight ? $finish + 1440 : $finish;
-        $late = max(0, $inAt - $start - max(0, $grace));
-        $early = (! $overnight && $outMinutes < $inMinutes) ? 0 : max(0, $endAt - $outAt);
-        $clocks = $this->hours->breakClocks($employee, $day);
-        if ($early > 0 && $clocks['start'] && $clocks['end']) {
-            $outClock = Carbon::parse($day->toDateString().' '.$out, 'Asia/Kolkata');
-            $endClock = Carbon::parse($day->toDateString().' '.$window['end'], 'Asia/Kolkata');
-            $startClock = Carbon::parse($day->toDateString().' '.$window['start'], 'Asia/Kolkata');
-            if ($window['overnight'] && $endClock->lessThanOrEqualTo($startClock)) {
-                $endClock->addDay();
-            }
-            if ($window['overnight'] && $outClock->lessThan($startClock)) {
-                $outClock->addDay();
-            }
-            if ($outClock->lt($endClock)) {
-                $early = min($early, $this->hours->minutesOutsideBreak($outClock, $endClock, $clocks['start'], $clocks['end']));
-            }
-        }
-        if ($coverOpenOffice) {
+        if ($multi && $early > 0 && $this->leftWithNoCutoff($employee, $day)) {
             $early = 0;
-        }
-        if ($early > 0 && $this->leftWithNoCutoff($employee, $day)) {
-            $early = 0; // Personal pass left open and the parent chose "No cutoff".
         }
         $personal = max(0, (int) ($attendance->minutes_personal ?? 0));
         $early += $personal;
@@ -584,6 +623,12 @@ class PayDayMath
             $raw += $amount;
             $cuts[] = $this->cut($day, $window['label'], $in, $out, $early, $amount, 'left early');
         }
+        if ($gap > 0) {
+            $amount = $gap * $rate;
+            $raw += $amount;
+            $cuts[] = $this->cut($day, $window['label'], $in, $out, $gap, $amount, 'away between sessions');
+        }
+        $grid['gap'] = $gap;
 
         $cutoff = min($dayPay, $raw);
         if ($raw > $dayPay && $cuts !== []) {
@@ -603,57 +648,199 @@ class PayDayMath
     }
 
     /**
+     * Extra time of one IN date: the time after the shift end, and any whole session before the shift starts.
+     * Every session counts on the date of its IN. A night session after a day shift is all extra.
+     *
      * @param  Collection<int, GatePass>  $passes
-     * @return array{minutes: int, end: string, out: string}
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>|null  $sessions
+     * @return array{minutes: int, end: string, out: string, sessions: list<array{index: int, minutes: int}>}
      */
-    public function overtimeOn(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes): array
+    public function overtimeOn(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes, ?Collection $sessions = null): array
     {
-        $empty = ['minutes' => 0, 'end' => '', 'out' => ''];
-        $in = $attendance?->punch_in;
-        $out = $attendance?->punch_out;
-        if ($in === null || $in === '' || $out === null || $out === '') {
-            return $empty;
-        }
-
+        $empty = ['minutes' => 0, 'end' => '', 'out' => '', 'sessions' => []];
         $day = Carbon::parse($date)->timezone('Asia/Kolkata')->startOfDay();
-        $inAt = Carbon::parse($day->toDateString().' '.$in, 'Asia/Kolkata');
-        $outAt = Carbon::parse($day->toDateString().' '.$out, 'Asia/Kolkata');
-        if ($outAt->lessThanOrEqualTo($inAt)) {
-            $outAt->addDay();
-        }
-        $finish = $this->hours->fullShiftEnd($employee, $day);
-        if ($outAt->lessThanOrEqualTo($finish)) {
+        $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
+        $rows = $this->sessions->extraBySession($employee, $day, $sessions, $passes);
+        if ($rows === []) {
             return $empty;
         }
 
-        $minutes = (int) round($finish->diffInMinutes($outAt, true));
-        foreach ($passes as $pass) {
-            if (! $pass->isOfficeWork() || $pass->out_at === null) {
-                continue;
-            }
-            $from = $pass->out_at->copy()->timezone('Asia/Kolkata');
-            $to = $pass->in_at ? $pass->in_at->copy()->timezone('Asia/Kolkata') : $outAt->copy();
-            if ($to->lessThanOrEqualTo($from)) {
-                continue;
-            }
-            $minutes -= $this->overlapMinutes($from, $to, $finish, $outAt);
-        }
+        $lastOut = $sessions->filter(fn (array $session) => $session['out'] !== null)->last()['out'];
 
         return [
-            'minutes' => max(0, $minutes),
-            'end' => $finish->format('d M Y h:i A'),
-            'out' => $outAt->format('d M Y h:i A'),
+            'minutes' => (int) collect($rows)->sum('minutes'),
+            'end' => $this->hours->fullShiftEnd($employee, $day)->format('d M Y h:i A'),
+            'out' => $lastOut->format('d M Y h:i A'),
+            'sessions' => $rows,
         ];
     }
 
-    public function overtimeLabel(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes): ?string
+    /**
+     * Compact minute lines for the salary grid. Times live in session_items for the info card.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
+     * @return list<string>
+     */
+    public function sessionLines(Collection $sessions): array
+    {
+        return array_map(fn (array $item): string => $item['minutes_label'], $this->sessionItems($sessions));
+    }
+
+    /**
+     * One row per session for the Sessions info card (times + minutes).
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
+     * @return list<array{label: string, minutes: int, minutes_label: string}>
+     */
+    public function sessionItems(Collection $sessions): array
+    {
+        return $sessions->values()->map(function (array $session, int $index): array {
+            $in = $session['in'];
+            if ($session['out'] === null) {
+                return [
+                    'label' => 'Session '.($index + 1).' · '.$in->format('h:i A').' – still in',
+                    'minutes' => 0,
+                    'minutes_label' => 'open',
+                ];
+            }
+            $out = $session['out'];
+            $mark = $out->toDateString() !== $in->toDateString() ? ' (+1)' : '';
+            $minutes = (int) $session['minutes'];
+
+            return [
+                'label' => 'Session '.($index + 1).' · '.$in->format('h:i A').' – '.$out->format('h:i A').$mark,
+                'minutes' => $minutes,
+                'minutes_label' => $minutes.' m',
+            ];
+        })->all();
+    }
+
+    /**
+     * Late, early and the gaps between sessions for a date with more than one session.
+     *
+     * @param  array{start: string, end: string}  $window
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon}>  $sessions
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function multiSessionCuts(Employee $employee, Carbon $day, array $window, Collection $sessions, int $grace): array
+    {
+        $start = Carbon::parse($day->toDateString().' '.$window['start'], 'Asia/Kolkata');
+        $end = Carbon::parse($day->toDateString().' '.$window['end'], 'Asia/Kolkata');
+        if ($end->lessThanOrEqualTo($start)) {
+            $end->addDay();
+        }
+        $clocks = $this->hours->breakClocks($employee, $day);
+
+        $first = $sessions->first();
+        $late = $first['in']->greaterThan($start)
+            ? max(0, (int) round($start->diffInMinutes($first['in'], true)) - max(0, $grace))
+            : 0;
+
+        $core = $sessions->filter(fn (array $session) => $session['in']->lessThan($end))->values();
+        $lastCore = $core->last();
+        $early = 0;
+        if ($lastCore && $lastCore['out'] !== null && $lastCore['out']->lessThan($end)) {
+            $early = $this->hours->minutesOutsideBreak($lastCore['out'], $end, $clocks['start'], $clocks['end']);
+        }
+
+        $gap = 0;
+        $list = $sessions->values();
+        for ($i = 0; $i < $list->count() - 1; $i++) {
+            $left = $list[$i];
+            $right = $list[$i + 1];
+            if ($left['out'] === null || ! $right['in']->lessThan($end)) {
+                continue;
+            }
+            $from = $left['out']->greaterThan($start) ? $left['out'] : $start;
+            $to = $right['in']->lessThan($end) ? $right['in'] : $end;
+            if ($to->greaterThan($from)) {
+                $gap += $this->hours->minutesOutsideBreak($from, $to, $clocks['start'], $clocks['end']);
+            }
+        }
+
+        return [$late, $early, $gap];
+    }
+
+    public function overtimeLabel(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes, ?Collection $sessions = null): ?string
     {
         if ($this->sundayOff($employee, Carbon::parse($date)->startOfDay())) {
             return null;
         }
-        $slice = $this->overtimeOn($employee, $date, $attendance, $passes);
+        $slice = $this->overtimeOn($employee, $date, $attendance, $passes, $sessions);
 
         return $slice['minutes'] > 0 ? $this->hourText($slice['minutes']) : null;
+    }
+
+    /**
+     * Which sessions carry the extra time, for the salary grid.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon}>  $sessions
+     * @param  list<array{index: int, minutes: int}>  $rows
+     */
+    private function extraNote(Collection $sessions, array $rows): string
+    {
+        $list = $sessions->values();
+
+        return collect($rows)->map(function (array $row) use ($list): string {
+            $session = $list[$row['index']] ?? null;
+            $clock = $session ? $session['in']->format('h:i A').' – '.($session['out']?->format('h:i A') ?? '…') : '';
+
+            return 'Session '.($row['index'] + 1).' '.$clock.' · '.(int) $row['minutes'].' m extra';
+        })->implode('; ');
+    }
+
+    /**
+     * One row per session that carries extra time, for the hover card.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon}>  $sessions
+     * @param  list<array{index: int, minutes: int}>  $rows
+     * @return list<array{label: string, minutes: int}>
+     */
+    private function extraItems(Collection $sessions, array $rows): array
+    {
+        $list = $sessions->values();
+
+        return collect($rows)->map(function (array $row) use ($list): array {
+            $session = $list[$row['index']] ?? null;
+            $clock = $session ? $session['in']->format('h:i A').' – '.($session['out']?->format('h:i A') ?? '…') : '';
+
+            return ['label' => 'Session '.($row['index'] + 1).' · '.$clock, 'minutes' => (int) $row['minutes']];
+        })->values()->all();
+    }
+
+    /**
+     * One row per cut of the day, for the hover card.
+     *
+     * @param  list<array{minutes: int, rupees: float, reason: string}>  $cuts
+     * @return list<array{reason: string, minutes: int, full_day: bool}>
+     */
+    private function cutItems(array $cuts): array
+    {
+        return collect($cuts)
+            ->filter(fn (array $cut) => (float) $cut['rupees'] > 0)
+            ->map(fn (array $cut): array => [
+                'reason' => ucfirst((string) $cut['reason']).(! empty($cut['detail']) ? ' · '.$cut['detail'] : ''),
+                'minutes' => (int) $cut['minutes'],
+                'full_day' => (int) $cut['minutes'] === 0,
+            ])->values()->all();
+    }
+
+    /**
+     * Plain words for what was cut that day.
+     *
+     * @param  list<array{minutes: int, rupees: float, reason: string}>  $cuts
+     */
+    private function cutNote(array $cuts): string
+    {
+        return collect($cuts)
+            ->filter(fn (array $cut) => (float) $cut['rupees'] > 0)
+            ->map(function (array $cut): string {
+                $reason = ucfirst((string) $cut['reason']);
+                $minutes = (int) $cut['minutes'];
+
+                return $minutes > 0 ? $reason.' · '.$minutes.' min' : $reason.' · full day';
+            })
+            ->implode('; ');
     }
 
     private function overlapMinutes(Carbon $from, Carbon $to, Carbon $start, Carbon $end): int

@@ -18,6 +18,7 @@ class AttendanceCalculator
     public function __construct(
         private readonly WorkCalendarResolver $calendar,
         private readonly WorkHourResolver $hours,
+        private readonly AttendanceSessions $sessions,
     ) {}
 
     public function recalculate(Employee $employee, Carbon $date): AttendanceDay
@@ -103,11 +104,14 @@ class AttendanceCalculator
             $away += $span;
             $office += $this->hours->minutesOutsideBreak($left, $measureOut, $clocks['start'], $clocks['end']);
         }
-        $break = 0;
-        if ($in && $measureOut && $measureOut->greaterThan($in)) {
-            $break = $this->hours->coveredBreakMinutes($in, $measureOut, $clocks['start'], $clocks['end']);
+        // Several sessions on one date: add the closed sessions. Each belongs to the date of its IN.
+        $sessions = $this->sessions->forDay($employee, $date, $day->exists ? $day : null);
+        if ($sessions->count() >= 2 && $sessions->contains(fn (array $session) => $session['out'] !== null)) {
+            $gross = $this->sessions->grossMinutes($sessions);
         }
-        $minutes = max(0, $gross - $personal - $break);
+        // Break stays working time (09:00–18:00 with a 13:00–14:00 break = 9h attended).
+        // Break only frees a personal gate pass that sits inside it; it never comes off the count.
+        $minutes = max(0, $gross - $personal);
 
         $status = 'absent';
         if (($holiday && $holiday->closesTheCompany()) || $employeeHoliday) {

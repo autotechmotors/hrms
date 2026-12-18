@@ -124,18 +124,12 @@
             width: 58px;
         }
         .grid .muted { color: #9a949a; }
-        .split {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 4px;
-        }
-        .split > td {
-            border: none;
-            padding: 0;
-            vertical-align: top;
-        }
-        .split .col-sum { width: 28%; padding-right: 6px; }
-        .split .col-cuts { width: 72%; }
+        .panel .hours { text-align: right; width: 22%; color: #6b6570; }
+        .panel .amount { text-align: right; width: 22%; font-weight: 700; }
+        .grid .frac { display: block; font-size: 5.5px; line-height: 1.1; margin-top: 1px; }
+        .grid .frac span { display: block; }
+        .grid .frac span:first-child { border-bottom: 1px solid currentColor; }
+        .grid .sessions { white-space: normal; text-align: left; font-size: 5.6px; line-height: 1.25; }
         .panel {
             width: 100%;
             border: 1px solid #ece8ea;
@@ -208,8 +202,8 @@
         $cursor->addDay();
     }
     $single = $sheet->lines->count() === 1;
-    $hours = fn (int $minutes): string => number_format($minutes / 60, 2);
-    $money = fn ($value): string => '₹'.number_format((float) $value, 2);
+    $hours = fn (int $minutes): string => \App\Support\SalarySheetMoney::hours($minutes);
+    $money = fn ($value): string => \App\Support\SalarySheetMoney::rupees($value);
 @endphp
 
 @if(! $single)
@@ -261,10 +255,11 @@
 
 @foreach($sheet->lines as $line)
     @php
-        $cuts = $line->breakdown['cuts'] ?? [];
-        $overtime = $line->breakdown['overtime'] ?? [];
         $person = $line->employee;
         $isPiece = ($line->breakdown['salary_type'] ?? null) === 'piece' || (bool) $person?->isPieceSalary();
+        $days = is_array($line->days) ? $line->days : [];
+        $summary = \App\Support\SalarySheetMoney::summaryRows($line, $isPiece);
+        $moneyRows = \App\Support\SalarySheetMoney::moneyGridRows($days, $dates, ! $isPiece);
     @endphp
     <div class="person sheet">
         <table class="brand">
@@ -293,28 +288,19 @@
             <tr>
                 @if($isPiece)
                     <td><small>Pay type</small><b>Piece based</b></td>
-                    <td><small>Attended</small><b>{{ $hours((int) $line->attended_minutes) }} h</b></td>
-                    <td><small>Late</small><b>{{ $hours((int) $line->late_minutes) }} h</b></td>
-                    <td><small>Early</small><b>{{ $hours((int) $line->early_minutes) }} h</b></td>
-                    <td><small>Paid leave</small><b>{{ number_format((float) $line->paid_leave_days, 1) }}</b></td>
-                    <td><small>Unpaid leave</small><b>{{ number_format((float) $line->unpaid_leave_days, 1) }}</b></td>
-                    <td><small>Absence</small><b>{{ number_format((float) $line->absence_days, 1) }}</b></td>
+                    <td><small>Total Attended</small><b>{{ $hours((int) $line->attended_minutes) }}</b></td>
                     <td><small>Piece salary</small><b>{{ $money($line->earned) }}</b></td>
                     <td><small>Advance</small><b>{{ $money($line->advance) }}</b></td>
                     <td><small>Counted net</small><b>{{ $money($line->breakdown['computed_net'] ?? $line->net) }}</b></td>
                 @else
-                    <td><small>Monthly</small><b>{{ $money($line->monthly_salary) }}</b></td>
-                    <td><small>Hours / day</small><b>{{ number_format((float) $line->hours_per_day, 2) }}</b></td>
-                    <td><small>Day pay</small><b>{{ $money($line->hourly_rate) }}</b></td>
-                    <td><small>Attended</small><b>{{ $hours((int) $line->attended_minutes) }} h</b></td>
-                    <td><small>Late</small><b>{{ $hours((int) $line->late_minutes) }} h</b></td>
-                    <td><small>Early</small><b>{{ $hours((int) $line->early_minutes) }} h</b></td>
-                    <td><small>Salary cutoff</small><b>{{ $money($line->breakdown['cutoff'] ?? 0) }}</b></td>
-                    <td><small>Overtime</small><b>{{ $hours((int) $line->ot_minutes) }} h</b></td>
-                    <td><small>OT pay</small><b>{{ $money($line->breakdown['overtime_pay'] ?? 0) }}</b></td>
+                    <td><small>Monthly Salary</small><b>{{ $money($line->monthly_salary) }}</b></td>
+                    <td><small>Hours / Per day</small><b>{{ number_format((float) $line->hours_per_day, 2) }}</b></td>
+                    <td><small>Per Day pay</small><b>{{ $money($line->hourly_rate) }}</b></td>
+                    <td><small>Total Salary cutoff</small><b>{{ $money($line->breakdown['cutoff'] ?? 0) }}</b></td>
+                    <td><small>Total Overtime pay</small><b>{{ $money($line->breakdown['overtime_pay'] ?? 0) }}</b></td>
+                    <td><small>Total Attended</small><b>{{ $hours((int) $line->attended_minutes) }}</b></td>
                     <td><small>Earned</small><b>{{ $money($line->earned) }}</b></td>
-                    <td><small>Advance</small><b>{{ $money($line->advance) }}</b></td>
-                    <td><small>Absence</small><b>{{ number_format((float) $line->absence_days, 1) }}</b></td>
+                    <td><small>Counted net</small><b>{{ $money($line->breakdown['computed_net'] ?? $line->net) }}</b></td>
                 @endif
             </tr>
         </table>
@@ -325,8 +311,16 @@
             <tr>
                 <th></th>
                 @foreach($dates as $date)
-                    @php $day = \Carbon\Carbon::parse($date); @endphp
-                    <th>{{ $day->format('d') }}<br>{{ $day->format('D') }}</th>
+                    @php
+                        $day = \Carbon\Carbon::parse($date);
+                        $frac = \App\Support\SalarySheetMoney::dayNight($days[$date] ?? []);
+                    @endphp
+                    <th>
+                        {{ $day->format('d') }}<br>{{ $day->format('D') }}
+                        @if($frac)
+                            <span class="frac"><span>{{ $frac[0] }}</span><span>{{ $frac[1] }}</span></span>
+                        @endif
+                    </th>
                 @endforeach
             </tr>
             </thead>
@@ -336,152 +330,71 @@
                     <th>{{ $label }}</th>
                     @foreach($dates as $date)
                         @php
-                            $value = $line->days[$date][$key] ?? null;
-                            $empty = $value === null || $value === '' || $value === 0 || $value === '0';
+                            $cell = $days[$date] ?? [];
+                            $value = $cell[$key] ?? null;
+                            if ($key === 'in' || $key === 'out') {
+                                $show = \App\Support\SalarySheetMoney::clock($value);
+                                if ($show !== '—' && ! empty($cell[$key.'_manual'])) {
+                                    $show .= ' [m]';
+                                }
+                            } elseif ($key === 'ot' && (int) ($cell['ot_minutes'] ?? 0) > 0) {
+                                $show = (int) $cell['ot_minutes'].' m';
+                            } elseif ($key === 'attended' && is_numeric($value) && (int) $value > 0) {
+                                $show = (int) $value.' m';
+                            } else {
+                                $show = $value;
+                            }
+                            $empty = $show === null || $show === '' || $show === 0 || $show === '0' || $show === '—';
                         @endphp
-                        <td @class(['muted' => $empty])>{{ $empty ? '—' : $value }}</td>
+                        <td @class(['muted' => $empty])>{{ $empty ? '—' : $show }}</td>
+                    @endforeach
+                </tr>
+            @endforeach
+            @foreach($moneyRows as $row)
+                <tr>
+                    <th>{{ $row['label'] }}</th>
+                    @foreach($row['cells'] as $value)
+                        <td @class(['sessions' => $row['key'] === 'sessions', 'muted' => $value === '—'])>{{ $value === '—' ? '—' : nl2br(e($value)) }}</td>
                     @endforeach
                 </tr>
             @endforeach
             </tbody>
         </table>
 
-        <table class="split">
+        <div class="section">Summary</div>
+        <table class="panel">
+            <thead>
             <tr>
-                <td class="col-sum">
-                    <div class="section">Summary</div>
-                    <table class="panel">
-                        <thead><tr><th colspan="2">Pay summary</th></tr></thead>
-                        <tbody>
-                        @foreach(($isPiece
-                            ? [
-                                ['Pay type', 'Piece based'],
-                                ['Attended', $hours((int) $line->attended_minutes).' h'],
-                                ['Late', $hours((int) $line->late_minutes).' h'],
-                                ['Early leave', $hours((int) $line->early_minutes).' h'],
-                                ['Break', $hours((int) $line->break_minutes).' h'],
-                                ['Paid leave', number_format((float) $line->paid_leave_days, 1)],
-                                ['Unpaid leave', number_format((float) $line->unpaid_leave_days, 1)],
-                                ['Absence', number_format((float) $line->absence_days, 1)],
-                                ['Piece salary', $money($line->earned)],
-                                ['Advance', $money($line->advance)],
-                                ['Deductions', $money($line->deductions)],
-                                ['Counted net', $money($line->breakdown['computed_net'] ?? $line->net)],
-                                ['Net pay', $money($line->net)],
-                            ]
-                            : [
-                                ['Attended', $hours((int) $line->attended_minutes).' h'],
-                                ['Paid hours', $hours((int) $line->paid_minutes).' h'],
-                                ['Overtime', $hours((int) $line->ot_minutes).' h'],
-                                ['Late', $hours((int) $line->late_minutes).' h'],
-                                ['Early leave', $hours((int) $line->early_minutes).' h'],
-                                ['Break', $hours((int) $line->break_minutes).' h'],
-                                ['Paid leave', number_format((float) $line->paid_leave_days, 1)],
-                                ['Unpaid leave', number_format((float) $line->unpaid_leave_days, 1)],
-                                ['Absence', number_format((float) $line->absence_days, 1)],
-                                ['Salary cutoff', $money($line->breakdown['cutoff'] ?? 0)],
-                                ['Overtime pay', $money($line->breakdown['overtime_pay'] ?? 0)],
-                                ['Earned', $money($line->earned)],
-                                ['Advance', $money($line->advance)],
-                                ['Deductions', $money($line->deductions)],
-                                ['Counted net', $money($line->breakdown['computed_net'] ?? $line->net)],
-                                ['Net pay', $money($line->net)],
-                            ]) as $row)
-                            <tr>
-                                <td class="label">{{ $row[0] }}</td>
-                                <td class="value">{{ $row[1] }}</td>
-                            </tr>
-                        @endforeach
-                        </tbody>
-                    </table>
-                </td>
-                <td class="col-cuts">
-                    <div class="section">{{ $isPiece ? 'Piece pay & attendance breakdown' : 'Late entry and salary cutoff' }}</div>
-                    @if($isPiece)
-                        <table class="panel" style="margin-bottom:5px">
-                            <thead><tr><th colspan="2">Piece work pay</th></tr></thead>
-                            <tbody>
-                            <tr><td class="label">Piece salary / Earned</td><td class="value">{{ $money($line->earned) }}</td></tr>
-                            </tbody>
-                        </table>
-                    @endif
-                    @php $adjust = $line->breakdown['net_adjustment'] ?? null; @endphp
-                    @if(is_array($adjust) && ($adjust['reason'] ?? '') !== '')
-                        <table class="panel" style="margin-bottom:5px">
-                            <thead><tr><th colspan="2">Net pay change</th></tr></thead>
-                            <tbody>
-                            <tr><td class="label">From counted</td><td class="value">{{ $money($adjust['from'] ?? 0) }}</td></tr>
-                            <tr><td class="label">To net pay</td><td class="value">{{ $money($adjust['to'] ?? $line->net) }}</td></tr>
-                            <tr><td class="label">Difference</td><td class="value">{{ number_format((float) ($adjust['delta'] ?? 0), 2) }}</td></tr>
-                            <tr><td class="label">Reason</td><td class="value">{{ $adjust['reason'] }}</td></tr>
-                            </tbody>
-                        </table>
-                    @endif
-                    @if($cuts === [])
-                        <table class="panel"><tbody><tr><td class="label">No late entry or cutoff rows</td><td class="value">—</td></tr></tbody></table>
-                    @else
-                        <table class="cuts">
-                            <thead>
-                            <tr>
-                                <th class="left">Date</th>
-                                <th>Window</th>
-                                <th>In</th>
-                                <th>Out</th>
-                                <th>Min</th>
-                                <th>Rupees</th>
-                                <th class="left">Reason</th>
-                            </tr>
-                            </thead>
-                            <tbody>
-                            @foreach($cuts as $cut)
-                                <tr>
-                                    <td class="left">{{ \Carbon\Carbon::parse($cut['date'])->format('d M') }}</td>
-                                    <td>{{ $cut['window'] }}</td>
-                                    <td>{{ $cut['in'] ?: '—' }}</td>
-                                    <td>{{ $cut['out'] ?: '—' }}</td>
-                                    <td>{{ (int) $cut['minutes'] === 0 && ($cut['reason'] ?? '') === 'absent' ? 'Full' : (int) $cut['minutes'] }}</td>
-                                    <td>{{ number_format((float) $cut['rupees'], 2) }}</td>
-                                    <td class="left">{{ $cut['reason'] }}@if(!empty($cut['detail'])) · {{ $cut['detail'] }}@endif</td>
-                                </tr>
-                            @endforeach
-                            </tbody>
-                        </table>
-                    @endif
-
-                    @if($overtime !== [])
-                        <div class="section" style="margin-top:5px">Overtime</div>
-                        <table class="cuts">
-                            <thead>
-                            <tr>
-                                <th class="left">Date</th>
-                                <th>Shift end</th>
-                                <th>Out</th>
-                                <th>Hours</th>
-                                <th>Rupees</th>
-                            </tr>
-                            </thead>
-                            <tbody>
-                            @foreach($overtime as $row)
-                                <tr>
-                                    <td class="left">{{ \Carbon\Carbon::parse($row['date'])->format('d M') }}</td>
-                                    <td>{{ $row['end'] }}</td>
-                                    <td>{{ $row['out'] }}</td>
-                                    <td>{{ $row['hours'] }}</td>
-                                    <td>{{ number_format((float) $row['rupees'], 2) }}</td>
-                                </tr>
-                            @endforeach
-                            <tr>
-                                <td class="left" colspan="4"><b>Total</b></td>
-                                <td><b>{{ number_format((float) ($line->breakdown['overtime_pay'] ?? 0), 2) }}</b></td>
-                            </tr>
-                            </tbody>
-                        </table>
-                    @endif
-                </td>
+                <th>Pay summary</th>
+                <th style="text-align:right">Hours</th>
+                <th style="text-align:right">Amount</th>
             </tr>
+            </thead>
+            <tbody>
+            @foreach($summary as $row)
+                <tr>
+                    <td class="label">{{ $row[0] }}</td>
+                    <td class="hours">{{ $row[1] ?? '—' }}</td>
+                    <td class="amount">{{ $row[2] === null ? '—' : $money($row[2]) }}</td>
+                </tr>
+            @endforeach
+            </tbody>
         </table>
 
-        <p class="foot">P present · A absent · L leave · UL unpaid leave · H holiday · N Sunday off. Values are frozen on the saved sheet.</p>
+        @php $adjust = $line->breakdown['net_adjustment'] ?? null; @endphp
+        @if(is_array($adjust) && ($adjust['reason'] ?? '') !== '')
+            <div class="section" style="margin-top:5px">Net pay change</div>
+            <table class="panel">
+                <tbody>
+                <tr><td class="label">From counted</td><td class="amount">{{ $money($adjust['from'] ?? 0) }}</td></tr>
+                <tr><td class="label">To net pay</td><td class="amount">{{ $money($adjust['to'] ?? $line->net) }}</td></tr>
+                <tr><td class="label">Difference</td><td class="amount">{{ $money($adjust['delta'] ?? 0) }}</td></tr>
+                <tr><td class="label">Reason</td><td class="amount">{{ $adjust['reason'] }}</td></tr>
+                </tbody>
+            </table>
+        @endif
+
+        <p class="foot">P present · A absent · L leave · UL unpaid leave · H holiday · N Sunday off. Values are frozen on the saved sheet. Rupees are rounded up.</p>
     </div>
 @endforeach
 </body>

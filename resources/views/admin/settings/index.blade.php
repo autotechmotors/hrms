@@ -102,6 +102,19 @@
                         >{{ $missingPasswordsCount > 0 ? __('Generate missing passwords') : __('All passwords generated') }}</button>
                     </div>
                 </section>
+                <section class="card st-stat" id="stSessionsCard">
+                    <small>{{ __('Attendance sessions') }}</small>
+                    <b>{{ __('Rebuild from saved punches') }}</b>
+                    <span>{{ __('Builds IN to OUT sessions for old dates. Every session counts on the date of its IN, and time after the shift is overtime. Punches are never removed. Hand-edited days keep their times.') }}</span>
+                    <div class="st-act" style="margin-top:12px;display:grid;gap:8px">
+                        <label for="stSessFrom" style="margin:0">{{ __('From') }}</label>
+                        <input id="stSessFrom" class="form-control" type="date" value="{{ now()->subDays(30)->toDateString() }}" max="{{ now()->toDateString() }}">
+                        <label for="stSessTo" style="margin:0">{{ __('To') }}</label>
+                        <input id="stSessTo" class="form-control" type="date" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}">
+                        <button class="btn pr" type="button" id="stSessionsBtn" data-url="{{ route('settings.rebuild-sessions') }}">{{ __('Rebuild sessions') }}</button>
+                        <small id="stSessionsNote" class="text-muted" aria-live="polite"></small>
+                    </div>
+                </section>
             </aside>
         </div>
 
@@ -239,6 +252,66 @@
                             const msg = xhr?.responseJSON?.message || @json(__('Could not generate missing passwords.'));
                             if (window.toast) window.toast(msg, 'er');
                         }
+                    });
+                });
+            }
+
+            const sessBtn = document.getElementById('stSessionsBtn');
+            if (sessBtn && window.jQuery) {
+                const note = document.getElementById('stSessionsNote');
+                const original = sessBtn.textContent;
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                const run = (days, index, totals) => {
+                    if (index >= days.length) {
+                        sessBtn.disabled = false;
+                        sessBtn.textContent = original;
+                        note.textContent = '';
+                        window.toast(@json(__('Sessions rebuilt:')) + ' ' + totals.sessions + ' ' + @json(__('sessions for')) + ' ' + totals.employees + ' ' + @json(__('employee days.')), 'ok');
+                        return;
+                    }
+                    note.textContent = days[index] + ' (' + (index + 1) + '/' + days.length + ')';
+                    window.jQuery.ajax({
+                        url: sessBtn.dataset.url,
+                        type: 'POST',
+                        dataType: 'json',
+                        data: {date: days[index]},
+                        headers: {'X-CSRF-TOKEN': csrf, 'Accept': 'application/json'},
+                        success(res) {
+                            totals.employees += Number(res.employees || 0);
+                            totals.sessions += Number(res.sessions || 0);
+                            run(days, index + 1, totals);
+                        },
+                        error(xhr) {
+                            sessBtn.disabled = false;
+                            sessBtn.textContent = original;
+                            note.textContent = '';
+                            window.toast((xhr.responseJSON && xhr.responseJSON.message) || @json(__('Could not rebuild sessions.')) + ' ' + days[index], 'er');
+                        }
+                    });
+                };
+                sessBtn.addEventListener('click', () => {
+                    const from = document.getElementById('stSessFrom').value;
+                    const to = document.getElementById('stSessTo').value;
+                    if (!from || !to || from > to) {
+                        window.toast(@json(__('Pick a valid date range.')), 'er');
+                        return;
+                    }
+                    const days = [];
+                    for (let d = new Date(from + 'T00:00:00'); d <= new Date(to + 'T00:00:00'); d.setDate(d.getDate() + 1)) {
+                        days.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
+                    }
+                    if (days.length > 400) {
+                        window.toast(@json(__('Pick at most 400 days at a time.')), 'er');
+                        return;
+                    }
+                    window.askConfirm(
+                        @json(__('Rebuild sessions from the saved punches for the chosen dates? No punch is removed.')),
+                        {label: @json(__('Rebuild'))}
+                    ).then((ok) => {
+                        if (!ok) return;
+                        sessBtn.disabled = true;
+                        sessBtn.textContent = @json(__('Rebuilding...'));
+                        run(days, 0, {employees: 0, sessions: 0});
                     });
                 });
             }

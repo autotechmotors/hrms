@@ -38,7 +38,7 @@ class BreakGateTest extends TestCase
         $day = app(AttendanceCalculator::class)->recalculate($employee, Carbon::parse('2026-11-18'));
 
         $this->assertSame(0, $day->minutes_personal);
-        $this->assertSame(480, $day->minutes_worked);
+        $this->assertSame(540, $day->minutes_worked);
         $this->assertSame(0, $this->early($employee, $day));
     }
 
@@ -94,7 +94,7 @@ class BreakGateTest extends TestCase
 
         $this->assertSame(0, $day->minutes_personal);
         $this->assertSame(90, $day->minutes_office);
-        $this->assertSame(480, $day->minutes_worked);
+        $this->assertSame(540, $day->minutes_worked);
         $this->assertSame(0, $this->early($employee, $day));
     }
 
@@ -110,7 +110,7 @@ class BreakGateTest extends TestCase
         $this->assertSame('present', $day->status);
         $this->assertNull($day->punch_out);
         $this->assertSame(0, $day->minutes_personal);
-        $this->assertSame(480, $day->minutes_worked);
+        $this->assertSame(540, $day->minutes_worked);
         $this->assertSame(0, $this->early($employee, $day->fresh()));
     }
 
@@ -124,8 +124,21 @@ class BreakGateTest extends TestCase
 
         $this->assertSame('17:00:00', $day->punch_out);
         $this->assertSame(0, $day->minutes_personal);
-        $this->assertSame(420, $day->minutes_worked);
+        $this->assertSame(480, $day->minutes_worked);
         $this->assertSame(60, $this->early($employee, $day->fresh()));
+    }
+
+    public function test_a_full_day_with_a_one_hour_break_counts_nine_hours_attended(): void
+    {
+        [$employee] = $this->person();
+        $this->day($employee, '09:00:00', '18:00:00');
+
+        $day = app(AttendanceCalculator::class)->recalculate($employee, Carbon::parse('2026-11-18'));
+
+        $this->assertSame(540, $day->minutes_worked);
+        $pay = app(PayDayMath::class)->range($employee->fresh(), Carbon::parse('2026-11-18'), Carbon::parse('2026-11-18'));
+        $this->assertSame(540, $pay['attended_minutes']);
+        $this->assertSame(9.0, $pay['hours_per_day']);
     }
 
     public function test_a_personal_pass_with_no_return_is_early_leave(): void

@@ -1,0 +1,587 @@
+<?php
+
+namespace App\Services\Operations;
+
+use App\Models\AttendanceDay;
+use App\Models\AttendancePunch;
+use App\Models\AttendanceSession;
+use App\Models\Device;
+use App\Models\Employee;
+use App\Services\Devices\DeviceSync;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The one place that turns punches into IN to OUT sessions.
+ *
+ * Rules:
+ * - Every IN starts a session. The whole session counts on the calendar date of that IN.
+ * - The OUT date never decides the attendance date. Nothing is split at midnight.
+ * - While a session is active, another IN is a duplicate and is ignored.
+ * - A missing OUT stays open (pending). An OUT is never invented.
+ * - Several sessions on one date are added together.
+ *
+ * A session is an array: in (Carbon), out (?Carbon), minutes (int), source (string).
+ */
+class AttendanceSessions
+{
+    /** A session longer than this cannot be one visit. The next IN then starts a new session. */
+    public const MAX_SESSION_HOURS = 24;
+
+    private const ZONE = 'Asia/Kolkata';
+
+    public function __construct(private readonly WorkHourResolver $hours) {}
+
+    /**
+     * Punches of one visit (taps within SAME_VISIT_SECONDS) become one cluster.
+     *
+     * @param  Collection<int, AttendancePunch>  $punches
+     * @return Collection<int, array{start: Carbon, end: Carbon, punches: list<AttendancePunch>}>
+     */
+    public static function clusters(Collection $punches): Collection
+    {
+        $clusters = [];
+        foreach ($punches as $punch) {
+            $at = $punch->punched_at->copy()->timezone(self::ZONE);
+            $last = count($clusters) - 1;
+            $previous = $last >= 0 ? $clusters[$last]['punches'][0] : null;
+            $sameVisit = $previous instanceof AttendancePunch
+                && ($at->getTimestamp() - $clusters[$last]['end']->getTimestamp()) < DeviceSync::SAME_VISIT_SECONDS
+                && (int) ($previous->gate_pass_id ?? 0) === (int) ($punch->gate_pass_id ?? 0)
+                && $previous->direction === $punch->direction;
+            if ($sameVisit) {
+                $clusters[$last]['punches'][] = $punch;
+                $clusters[$last]['end'] = $at;
+
+                continue;
+            }
+            $clusters[] = ['start' => $at->copy(), 'end' => $at->copy(), 'punches' => [$punch]];
+        }
+
+        return collect($clusters);
+    }
+
+    /**
+     * Pair the punches around one IN date and store the sessions that start on that date.
+     * Safe to run again: it replaces the device sessions of that date and nothing else.
+     *
+     * @return Collection<int, array{in: Carbon, out: ?Carbon, minutes: int, source: string}>
+     */
+    public function rebuild(Employee $employee, CarbonInterface $date): Collection
+    {
+        $day = Carbon::parse($date)->timezone(self::ZONE)->startOfDay();
+        $found = $this->pair($employee, $day);
+
+        DB::transaction(function () use ($employee, $day, $found): void {
+            AttendanceSession::query()
+                ->where('employee_id', $employee->id)
+                ->whereDate('work_date', $day->toDateString())
+                ->where('source', 'device')
+                ->delete();
+            foreach ($found['sessions'] as $session) {
+                AttendanceSession::query()->updateOrCreate(
+                    ['employee_id' => $employee->id, 'in_at' => $session['in']],
+                    [
+                        'work_date' => $day->toDateString(),
+                        'out_at' => $session['out'],
+                        'minutes' => $session['minutes'],
+                        'source' => 'device',
+                        'in_punch_id' => $session['in_punch_id'],
+                        'out_punch_id' => $session['out_punch_id'],
+                    ],
+                );
+            }
+            foreach ($found['directions'] as $id => $direction) {
+                AttendancePunch::query()->whereKey($id)->where('direction', '!=', $direction)->update(['direction' => $direction]);
+            }
+        });
+
+        return collect($found['sessions'])->map(fn (array $session) => [
+            'in' => $session['in'],
+            'out' => $session['out'],
+            'minutes' => $session['minutes'],
+            'source' => 'device',
+        ])->sortBy(fn (array $session) => $session['in']->getTimestamp())->values();
+    }
+
+    /**
+     * @return array{sessions: list<array<string, mixed>>, directions: array<int, string>}
+     */
+    protected function pair(Employee $employee, Carbon $day): array
+    {
+        $punches = AttendancePunch::query()
+            ->with('device:id,punch_role')
+            ->select(['id', 'employee_id', 'device_id', 'punched_at', 'direction', 'gate_pass_id'])
+            ->where('employee_id', $employee->id)
+            ->whereNull('gate_pass_id')
+            ->where('punched_at', '>=', $day->copy()->subDays(2))
+            ->where('punched_at', '<', $day->copy()->addDays(2))
+            ->orderBy('punched_at')
+            ->orderBy('id')
+            ->get();
+
+        $access = app(GatePassAccess::class);
+        $date = $day->toDateString();
+        $sessions = [];
+        $directions = [];
+        $active = null;
+
+        // A punch only changes direction when it sits on this date or belongs to a session of this date.
+        $note = function (array $punches, string $direction, bool $relevant) use (&$directions): void {
+            if (! $relevant) {
+                return;
+            }
+            foreach ($punches as $punch) {
+                $directions[$punch->id] = $direction;
+            }
+        };
+
+        foreach (self::clusters($punches) as $cluster) {
+            $at = $cluster['start'];
+            $group = collect($cluster['punches']);
+            $roles = $group->map(fn (AttendancePunch $punch) => $punch->device?->punch_role);
+            $onlyIn = $roles->isNotEmpty() && $roles->every(fn ($role) => $role === Device::ROLE_IN);
+            $onlyOut = $roles->isNotEmpty() && $roles->every(fn ($role) => $role === Device::ROLE_OUT);
+            $onDate = $at->toDateString() === $date;
+
+            $stale = false;
+            if ($active !== null) {
+                $stale = $at->greaterThanOrEqualTo($this->staleAt($employee, $active['in'], $onlyIn, $onlyOut));
+            }
+
+            $isOut = match (true) {
+                $onlyIn => false,
+                $onlyOut => $active !== null && ! $stale,
+                default => $active !== null && ! $stale
+                    && $access->inShiftOutWindow($employee, $at, $active['in']->copy()->startOfDay()),
+            };
+
+            if ($isOut) {
+                $session = $this->close($active, $at, $cluster['punches']);
+                $sessions[] = $session;
+                $note($active['punches'], 'in', $active['in']->toDateString() === $date);
+                $note($cluster['punches'], 'out', $at->toDateString() === $date || $session['date'] === $date);
+                $active = null;
+
+                continue;
+            }
+
+            if ($onlyOut) {
+                // An OUT with no active session is an orphan. It starts nothing.
+                $note($cluster['punches'], 'out', $onDate);
+
+                continue;
+            }
+
+            if ($active !== null && ! $stale) {
+                // Already inside: a second IN is a duplicate and never opens a new session.
+                $note($cluster['punches'], 'in', $onDate);
+
+                continue;
+            }
+
+            if ($active !== null) {
+                $sessions[] = $this->open($active);
+                $note($active['punches'], 'in', $active['in']->toDateString() === $date);
+            }
+            $active = ['in' => $at->copy(), 'punches' => $cluster['punches'], 'in_punch_id' => $cluster['punches'][0]->id];
+        }
+
+        if ($active !== null) {
+            $sessions[] = $this->open($active);
+            $note($active['punches'], 'in', $active['in']->toDateString() === $date);
+        }
+
+        $mine = array_values(array_filter($sessions, fn (array $session) => $session['date'] === $date));
+
+        return ['sessions' => $mine, 'directions' => $directions];
+    }
+
+    /**
+     * @param  array{in: Carbon, punches: list<AttendancePunch>, in_punch_id: int}  $active
+     * @param  list<AttendancePunch>  $outPunches
+     * @return array<string, mixed>
+     */
+    protected function close(array $active, Carbon $out, array $outPunches): array
+    {
+        return [
+            'date' => $active['in']->toDateString(),
+            'in' => $active['in'],
+            'out' => $out->copy(),
+            'minutes' => max(0, (int) round($active['in']->diffInMinutes($out, true))),
+            'in_punch_id' => $active['in_punch_id'],
+            'out_punch_id' => $outPunches[0]->id,
+        ];
+    }
+
+    /**
+     * @param  array{in: Carbon, punches: list<AttendancePunch>, in_punch_id: int}  $active
+     * @return array<string, mixed>
+     */
+    protected function open(array $active): array
+    {
+        return [
+            'date' => $active['in']->toDateString(),
+            'in' => $active['in'],
+            'out' => null,
+            'minutes' => 0,
+            'in_punch_id' => $active['in_punch_id'],
+            'out_punch_id' => null,
+        ];
+    }
+
+    /**
+     * From this moment a punch can no longer close the active session, and an IN starts a new one.
+     */
+    protected function staleAt(Employee $employee, Carbon $in, bool $onlyIn, bool $onlyOut): Carbon
+    {
+        $cap = $in->copy()->addHours(self::MAX_SESSION_HOURS);
+        if ($onlyOut) {
+            return $cap;
+        }
+
+        $day = $in->copy()->startOfDay();
+        if ($onlyIn) {
+            $edge = $this->hours->attendanceSpan($employee, $day)['to'];
+        } else {
+            $next = $day->copy()->addDay();
+            $window = $this->hours->windowFor($employee, $next);
+            $edge = $next->copy()->setTimeFromTimeString($this->hours->clock($window['start'], '09:00').':00');
+        }
+
+        return $edge->lessThan($cap) ? $edge : $cap;
+    }
+
+    /**
+     * Sessions that start on this date. Falls back to the saved in and out of the day
+     * for days that never had session rows.
+     *
+     * @return Collection<int, array{in: Carbon, out: ?Carbon, minutes: int, source: string}>
+     */
+    public function forDay(Employee $employee, CarbonInterface $date, ?AttendanceDay $day = null): Collection
+    {
+        $key = Carbon::parse($date)->timezone(self::ZONE)->toDateString();
+        $day ??= AttendanceDay::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', $key)
+            ->first();
+        $rows = AttendanceSession::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', $key)
+            ->orderBy('in_at')
+            ->get();
+
+        return $this->resolve($key, $day, $rows);
+    }
+
+    /**
+     * One query for a whole range.
+     *
+     * @param  Collection<string, AttendanceDay>  $days  keyed by Y-m-d
+     * @return Collection<string, Collection<int, array{in: Carbon, out: ?Carbon, minutes: int, source: string}>>
+     */
+    public function forRange(Employee $employee, CarbonInterface $from, CarbonInterface $to, Collection $days): Collection
+    {
+        $rows = AttendanceSession::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', '>=', Carbon::parse($from)->toDateString())
+            ->whereDate('work_date', '<=', Carbon::parse($to)->toDateString())
+            ->orderBy('in_at')
+            ->get()
+            ->groupBy(fn (AttendanceSession $row) => $row->work_date->toDateString());
+
+        $out = collect();
+        foreach ($days->keys()->merge($rows->keys())->unique() as $key) {
+            $out->put((string) $key, $this->resolve((string) $key, $days->get($key), $rows->get($key, collect())));
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  Collection<int, AttendanceSession>  $rows
+     * @return Collection<int, array{in: Carbon, out: ?Carbon, minutes: int, source: string}>
+     */
+    protected function resolve(string $key, ?AttendanceDay $day, Collection $rows): Collection
+    {
+        if ($rows->isNotEmpty() && $this->matches($rows, $day)) {
+            return $rows->map(fn (AttendanceSession $row) => [
+                'in' => $row->in_at->copy()->timezone(self::ZONE),
+                'out' => $row->out_at?->copy()->timezone(self::ZONE),
+                'minutes' => (int) $row->minutes,
+                'source' => (string) $row->source,
+            ])->values();
+        }
+
+        return $this->synthesize($key, $day);
+    }
+
+    /**
+     * Saved rows are used only while they still agree with the day row.
+     * A hand edit of punch_in or punch_out wins over stale rows.
+     *
+     * @param  Collection<int, AttendanceSession>  $rows
+     */
+    protected function matches(Collection $rows, ?AttendanceDay $day): bool
+    {
+        if ($day === null) {
+            return true;
+        }
+        $first = $rows->first();
+        $lastClosed = $rows->last();
+        $in = $first->in_at->copy()->timezone(self::ZONE)->format('H:i:s');
+        $out = $lastClosed->out_at?->copy()->timezone(self::ZONE)->format('H:i:s');
+
+        return $this->clock($day->punch_in) === $in && $this->clock($day->punch_out) === $out;
+    }
+
+    protected function clock(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return Carbon::parse($value)->format('H:i:s');
+    }
+
+    /**
+     * @return Collection<int, array{in: Carbon, out: ?Carbon, minutes: int, source: string}>
+     */
+    protected function synthesize(string $key, ?AttendanceDay $day): Collection
+    {
+        if (! $day || $day->punch_in === null || $day->punch_in === '') {
+            return collect();
+        }
+
+        $in = Carbon::parse($key.' '.$this->clock($day->punch_in), self::ZONE);
+        $out = null;
+        if ($day->punch_out !== null && $day->punch_out !== '') {
+            $out = Carbon::parse($key.' '.$this->clock($day->punch_out), self::ZONE);
+            if ($out->lessThanOrEqualTo($in)) {
+                $out->addDay();
+            }
+        }
+
+        return collect([[
+            'in' => $in,
+            'out' => $out,
+            'minutes' => $out ? (int) round($in->diffInMinutes($out, true)) : 0,
+            'source' => (string) ($day->source ?: 'manual'),
+        ]]);
+    }
+
+    /**
+     * HR correction: one session for that date. The OUT is the next day when it is not after the IN.
+     */
+    public function replaceManual(Employee $employee, CarbonInterface $date, ?string $in, ?string $out): void
+    {
+        $key = Carbon::parse($date)->timezone(self::ZONE)->toDateString();
+        DB::transaction(function () use ($employee, $key, $in, $out): void {
+            $this->clear($employee, Carbon::parse($key, self::ZONE));
+            if (! $in) {
+                return;
+            }
+            $inAt = Carbon::parse($key.' '.$in, self::ZONE);
+            $outAt = $out ? Carbon::parse($key.' '.$out, self::ZONE) : null;
+            if ($outAt && $outAt->lessThanOrEqualTo($inAt)) {
+                $outAt->addDay();
+            }
+            AttendanceSession::query()->create([
+                'employee_id' => $employee->id,
+                'work_date' => $key,
+                'in_at' => $inAt,
+                'out_at' => $outAt,
+                'minutes' => $outAt ? (int) round($inAt->diffInMinutes($outAt, true)) : 0,
+                'source' => 'manual',
+            ]);
+        });
+    }
+
+    /**
+     * HR changes the first IN or the last OUT of a date. Other sessions stay as they are,
+     * and no punch is touched. The date's sessions become manual rows.
+     *
+     * @param  'in'|'out'  $field
+     * @param  string  $time  H:i, 24 hour
+     * @return Collection<int, array{in: Carbon, out: ?Carbon, minutes: int, source: string}>
+     *
+     * @throws \InvalidArgumentException when the new time cannot be used
+     */
+    public function editEdge(Employee $employee, CarbonInterface $date, string $field, string $time): Collection
+    {
+        $key = Carbon::parse($date)->timezone(self::ZONE)->toDateString();
+        $list = $this->forDay($employee, Carbon::parse($key, self::ZONE))->values()->all();
+        $at = Carbon::parse($key.' '.$time, self::ZONE);
+
+        if ($field === 'in') {
+            if ($list === []) {
+                $list[] = ['in' => $at, 'out' => null, 'minutes' => 0, 'source' => 'manual'];
+            } else {
+                $first = $list[0];
+                if ($first['out'] !== null && $at->greaterThanOrEqualTo($first['out'])) {
+                    throw new \InvalidArgumentException('Check-in must be before check-out.');
+                }
+                $list[0]['in'] = $at;
+            }
+        } else {
+            if ($list === []) {
+                throw new \InvalidArgumentException('Add the check-in first.');
+            }
+            $last = count($list) - 1;
+            if ($at->lessThanOrEqualTo($list[$last]['in'])) {
+                $at->addDay();
+            }
+            $list[$last]['out'] = $at;
+        }
+
+        DB::transaction(function () use ($employee, $key, $list): void {
+            $this->clear($employee, Carbon::parse($key, self::ZONE));
+            foreach ($list as $row) {
+                AttendanceSession::query()->create([
+                    'employee_id' => $employee->id,
+                    'work_date' => $key,
+                    'in_at' => $row['in'],
+                    'out_at' => $row['out'],
+                    'minutes' => $row['out'] ? (int) round($row['in']->diffInMinutes($row['out'], true)) : 0,
+                    'source' => 'manual',
+                ]);
+            }
+        });
+
+        return collect($list)->map(fn (array $row) => [
+            'in' => $row['in'],
+            'out' => $row['out'],
+            'minutes' => $row['out'] ? (int) round($row['in']->diffInMinutes($row['out'], true)) : 0,
+            'source' => 'manual',
+        ])->values();
+    }
+
+    public function clear(Employee $employee, CarbonInterface $date): void
+    {
+        AttendanceSession::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', Carbon::parse($date)->toDateString())
+            ->delete();
+    }
+
+    /**
+     * Minutes of finished sessions, split by when the session started:
+     * from 18:00 to 04:59 is night, the rest is day. Both stay on the IN date.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
+     * @return array{0: int, 1: int} day, night
+     */
+    public function dayNightMinutes(Collection $sessions): array
+    {
+        $day = 0;
+        $night = 0;
+        foreach ($sessions as $session) {
+            if ($session['out'] === null) {
+                continue;
+            }
+            $clock = $session['in']->format('H:i');
+            if ($clock >= '18:00' || $clock < '05:00') {
+                $night += (int) $session['minutes'];
+            } else {
+                $day += (int) $session['minutes'];
+            }
+        }
+
+        return [$day, $night];
+    }
+
+    /**
+     * What the day row stores: first IN, and the OUT of the last session while it is closed.
+     * An open last session means the person is still inside, so punch_out stays empty.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon}>  $sessions
+     * @return array{in: ?string, out: ?string}
+     */
+    public function dayClocks(Collection $sessions): array
+    {
+        $first = $sessions->first();
+        $last = $sessions->last();
+
+        return [
+            'in' => $first ? $first['in']->format('H:i:s') : null,
+            'out' => $last && $last['out'] ? $last['out']->format('H:i:s') : null,
+        ];
+    }
+
+    /**
+     * @param  Collection<int, array{minutes: int, out: ?Carbon}>  $sessions
+     */
+    public function grossMinutes(Collection $sessions): int
+    {
+        return (int) $sessions->filter(fn (array $session) => $session['out'] !== null)->sum('minutes');
+    }
+
+    /**
+     * Break minutes that fall inside the closed sessions of one date.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon}>  $sessions
+     */
+    public function breakMinutes(Collection $sessions, ?string $breakStart, ?string $breakEnd): int
+    {
+        return (int) $sessions
+            ->filter(fn (array $session) => $session['out'] !== null)
+            ->sum(fn (array $session) => $this->hours->coveredBreakMinutes($session['in'], $session['out'], $breakStart, $breakEnd));
+    }
+
+    /**
+     * Time worked beyond the shift: after the shift end, plus any session that sits wholly before the shift starts.
+     * Office gate passes keep the time they already count as working time.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
+     * @param  Collection<int, \App\Models\GatePass>  $passes
+     * @return list<array{in: string, out: string, minutes: int}>  one row per session that has extra time
+     */
+    public function extraBySession(Employee $employee, CarbonInterface $date, Collection $sessions, Collection $passes): array
+    {
+        $day = Carbon::parse($date)->timezone(self::ZONE)->startOfDay();
+        $window = $this->hours->windowFor($employee, $day);
+        $start = Carbon::parse($day->toDateString().' '.$window['start'], self::ZONE);
+        $finish = $this->hours->fullShiftEnd($employee, $day);
+        $rows = [];
+        foreach ($sessions as $index => $session) {
+            if ($session['out'] === null) {
+                continue;
+            }
+            $in = $session['in'];
+            $out = $session['out'];
+            $minutes = 0;
+            if ($out->lessThanOrEqualTo($start)) {
+                $minutes = (int) round($in->diffInMinutes($out, true));
+            } elseif ($out->greaterThan($finish)) {
+                $from = $in->greaterThan($finish) ? $in : $finish;
+                $minutes = (int) round($from->diffInMinutes($out, true));
+                foreach ($passes as $pass) {
+                    if (! $pass->isOfficeWork() || $pass->out_at === null) {
+                        continue;
+                    }
+                    $left = $pass->out_at->copy()->timezone(self::ZONE);
+                    $back = $pass->in_at ? $pass->in_at->copy()->timezone(self::ZONE) : $out->copy();
+                    $minutes -= $this->overlap($left, $back, $from, $out);
+                }
+            }
+            if ($minutes > 0) {
+                $rows[] = ['index' => $index, 'minutes' => max(0, $minutes)];
+            }
+        }
+
+        return $rows;
+    }
+
+    protected function overlap(Carbon $from, Carbon $to, Carbon $start, Carbon $end): int
+    {
+        $left = $from->greaterThan($start) ? $from : $start;
+        $right = $to->lessThan($end) ? $to : $end;
+        if ($right->lessThanOrEqualTo($left)) {
+            return 0;
+        }
+
+        return (int) round($left->diffInMinutes($right, true));
+    }
+}

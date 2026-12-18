@@ -15,6 +15,7 @@ use App\Models\GatePass;
 use App\Services\Devices\DeviceSync;
 use App\Services\Devices\TerminalPunch;
 use App\Services\Operations\AttendanceCalculator;
+use App\Services\Operations\AttendanceSessions;
 use App\Services\Operations\PayDayMath;
 use App\Support\Clock;
 use App\Support\StoredImage;
@@ -142,8 +143,11 @@ class AttendanceController extends Controller
             'punch_out' => $data['punch_out'] ?: null,
             'remarks' => $data['remarks'] ?? null,
             'source' => 'manual',
+            'in_edited' => false,
+            'out_edited' => false,
             'status' => $day->status ?: 'absent',
         ])->save();
+        app(AttendanceSessions::class)->replaceManual($employee, Carbon::parse($data['work_date']), $data['punch_in'] ?: null, $data['punch_out'] ?: null);
         $calculator->recalculate($employee, Carbon::parse($data['work_date']));
 
         return redirect()->route('attendance.index', array_filter([
@@ -472,6 +476,7 @@ class AttendanceController extends Controller
             ->get()
             ->groupBy(fn (GatePass $pass) => $pass->date->toDateString());
         $flatPasses = $passes->flatten();
+        $sessionsByDay = app(AttendanceSessions::class)->forRange($employee, $start, $end, $storedDays);
         $shots = $flatPasses->isEmpty()
             ? collect()
             : AttendancePunch::query()
@@ -482,13 +487,16 @@ class AttendanceController extends Controller
                 ->get()
                 ->groupBy('gate_pass_id');
 
-        $days = $punches->keys()->merge($storedDays->keys())->merge($passes->keys())->unique()->sortDesc()->values()->map(function (string $date) use ($employee, $punches, $storedDays, $passes, $shots, $faceUrl) {
+        $days = $punches->keys()->merge($storedDays->keys())->merge($passes->keys())->unique()->sortDesc()->values()->map(function (string $date) use ($employee, $punches, $storedDays, $passes, $shots, $faceUrl, $sessionsByDay) {
             $list = app(DeviceSync::class)->collapse($punches->get($date, collect())->values());
             $dayPasses = $passes->get($date, collect());
             $day = $storedDays->get($date);
             $inPunch = $list->firstWhere('direction', 'in') ?? $list->first();
             $status = $this->dayStatus($day);
             $entry = $this->shotFor($inPunch, $faceUrl);
+            $sessions = $sessionsByDay->get($date, collect());
+            $overtime = app(PayDayMath::class)->overtimeLabel($employee, Carbon::parse($date), $day, $dayPasses, $sessions);
+            $extra = $overtime ? app(PayDayMath::class)->overtimeOn($employee, Carbon::parse($date), $day, $dayPasses, $sessions)['sessions'] : [];
 
             return [
                 'date' => $date,
@@ -496,7 +504,10 @@ class AttendanceController extends Controller
                 'in' => $day?->punch_in ? Clock::time($day->punch_in) : ($inPunch ? Clock::time($inPunch->punched_at) : null),
                 'out' => $shiftOut = $this->shiftClockOut($day?->punch_out, $passes->get($date, collect())),
                 'passes' => $this->gateCardList($dayPasses, $shots),
-                'overtime' => app(PayDayMath::class)->overtimeLabel($employee, Carbon::parse($date), $day, $dayPasses),
+                'overtime' => $overtime,
+                'sessions' => $this->sessionRows($sessions, $extra),
+                'timeline' => $this->timelineRows($sessions, $dayPasses, $extra),
+                'session_count' => $sessions->count(),
                 'worked' => $shiftOut ? $this->workedLabel($day?->minutes_worked) : null,
                 'status' => $status['label'],
                 'status_class' => $status['class'],
@@ -520,6 +531,69 @@ class AttendanceController extends Controller
         ];
     }
 
+    /**
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
+     * @param  list<array{index: int, minutes: int}>  $extra
+     * @return list<array<string, mixed>>
+     */
+    protected function sessionRows(Collection $sessions, array $extra): array
+    {
+        $extraBy = collect($extra)->keyBy('index');
+
+        return $sessions->values()->map(function (array $session, int $index) use ($extraBy): array {
+            $out = $session['out'];
+            $nextDay = $out && $out->toDateString() !== $session['in']->toDateString();
+
+            return [
+                'n' => $index + 1,
+                'in' => Clock::time($session['in']),
+                'out' => $out ? Clock::time($out).($nextDay ? ' · '.$out->format('d M') : '') : null,
+                'minutes' => (int) $session['minutes'],
+                'duration' => $out ? $this->workedLabel($session['minutes']) : null,
+                'open' => $out === null,
+                'extra' => $extraBy->has($index) ? $this->workedLabel($extraBy->get($index)['minutes']) : null,
+            ];
+        })->all();
+    }
+
+    /**
+     * Sessions and gate pass outings in time order, so one list tells the whole day.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
+     * @param  Collection<int, GatePass>  $passes
+     * @param  list<array{index: int, minutes: int}>  $extra
+     * @return list<array<string, mixed>>
+     */
+    protected function timelineRows(Collection $sessions, Collection $passes, array $extra): array
+    {
+        $rows = collect($this->sessionRows($sessions, $extra))->map(fn (array $row, int $index) => [
+            'kind' => 'session',
+            'at' => $sessions->values()[$index]['in']->getTimestamp(),
+            'label' => 'Session '.$row['n'],
+            'from' => $row['in'],
+            'to' => $row['out'] ?? 'still in',
+            'time' => $row['duration'] ?? 'pending',
+            'note' => $row['extra'] ? 'Overtime '.$row['extra'] : '',
+        ]);
+
+        $gates = $passes
+            ->filter(fn (GatePass $pass) => in_array($pass->status, [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED], true) && $pass->out_at !== null)
+            ->map(function (GatePass $pass): array {
+                $minutes = $pass->outingMinutes();
+
+                return [
+                    'kind' => 'gate',
+                    'at' => $pass->out_at->getTimestamp(),
+                    'label' => 'Gate pass · '.($pass->isOfficeWork() ? 'Factory' : 'Personal'),
+                    'from' => Clock::time($pass->out_at),
+                    'to' => $pass->in_at ? Clock::time($pass->in_at) : 'still out',
+                    'time' => $pass->in_at ? $this->workedLabel($minutes) : 'pending',
+                    'note' => $pass->cutoff_label,
+                ];
+            });
+
+        return $rows->concat($gates)->sortBy('at')->map(fn (array $row) => collect($row)->except('at')->all())->values()->all();
+    }
     /**
      * @return array{photo: ?string, note: ?string}
      */
@@ -561,6 +635,7 @@ class AttendanceController extends Controller
             ->first();
         if (! $inAt && ! $outAt) {
             $stored?->delete();
+            app(AttendanceSessions::class)->clear($employee, $dayStart);
 
             return;
         }
@@ -573,8 +648,11 @@ class AttendanceController extends Controller
             'punch_in' => $inAt?->format('H:i:s'),
             'punch_out' => $outAt?->format('H:i:s'),
             'source' => 'manual',
+            'in_edited' => false,
+            'out_edited' => false,
             'status' => $stored->status ?: 'absent',
         ])->save();
+        app(AttendanceSessions::class)->replaceManual($employee, $dayStart, $in, $out);
         $calculator->recalculate($employee, $dayStart);
     }
 

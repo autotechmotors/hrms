@@ -43,12 +43,15 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `attendance` | `TEST-PUNCH.md` | Super Admin Punch IN and Punch OUT from one employee's attendance |
 | `attendance` | `GATE-PASS.md` | Gate pass request, approval, and office-work hours |
 | `attendance` | `GATE-PASS-CUTOFF.md` | Approve box: cut or keep working hours for a personal pass, break note |
+| `attendance` | `SESSIONS.md` | IN-date sessions: pairing rules, cross-midnight, overtime, gap cut, manual fix, day and salary views |
+| `attendance` | `BREAK-IN-HOURS.md` | Scheduled break stays in attended hours; free zone for personal gate pass only |
 | `shifts` | `ROSTERS.md` | Shifts and rosters |
 | `shifts` | `SCHEDULE.md` | Day and night by date for one person |
 | `leave` | `REQUESTS.md` | Leave types and decisions |
 | `leave` | `SCREEN.md` | Leave screen files and small-screen layout |
 | `holidays` | `CALENDAR.md` | Holiday calendar |
 | `payroll` | `RUNS.md` | Payroll run screen removed; salary sheets own the pay |
+| `payroll` | `SALARY-SHEET-GRID.md` | Day grid: day/night header, AM/PM, rupee info cards, round-up, double-click time edit |
 | `salary` | `STRUCTURES.md` | Salary Structures screen removed; amount is on Hours & pay |
 | `salary` | `HOURS-AND-PAY.md` | Department hours, a person’s own hours, and monthly salary |
 | `salary` | `SHEETS.md` | Generate a salary sheet for a department, people, and date range |

@@ -130,7 +130,7 @@ class GatePassCutoffTest extends TestCase
         $this->assertSame(0, $day->minutes_personal);
         $this->assertSame(60, $day->minutes_away);
         $this->assertSame(0, $this->early($employee, $day));
-        $this->assertSame(480, $day->minutes_worked);
+        $this->assertSame(540, $day->minutes_worked);
     }
 
     public function test_early_leave_with_no_cutoff_is_not_half_day_and_not_cut(): void

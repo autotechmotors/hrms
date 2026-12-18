@@ -4,6 +4,7 @@ namespace App\Services\Operations;
 
 use App\Models\SalarySheet;
 use App\Models\SalarySheetLine;
+use App\Support\SalarySheetMoney;
 use Carbon\Carbon;
 use Dompdf\Dompdf;
 use Illuminate\Http\Response;
@@ -93,7 +94,7 @@ class SalarySheetExporter
             $tab->setCellValueExplicit('C'.$row, (string) ($bank?->ifsc ?? ''), DataType::TYPE_STRING);
             $tab->setCellValue('D'.$row, (string) ($bank?->beneficiary_name ?? ''));
             $tab->setCellValueExplicit('E'.$row, (string) ($bank?->account_number ?? ''), DataType::TYPE_STRING);
-            $tab->setCellValue('F'.$row, round((float) $line->net, 2));
+            $tab->setCellValue('F'.$row, SalarySheetMoney::up($line->net));
             $row++;
         }
 
@@ -208,18 +209,18 @@ class SalarySheetExporter
                 $person?->department?->name,
                 $person?->employeeType?->name,
                 $isPiece ? 'Piece based' : 'Hours based',
-                $isPiece ? '' : (float) $line->monthly_salary,
+                $isPiece ? '' : SalarySheetMoney::up($line->monthly_salary),
                 $isPiece ? '' : (float) $line->hours_per_day,
-                $isPiece ? '' : (float) $line->hourly_rate,
+                $isPiece ? '' : SalarySheetMoney::up($line->hourly_rate),
                 round($line->attended_minutes / 60, 2),
                 round($line->ot_minutes / 60, 2),
                 (float) $line->paid_leave_days,
                 (float) $line->unpaid_leave_days,
                 (float) $line->absence_days,
-                (float) $line->earned,
-                (float) $line->advance,
-                (float) $line->deductions,
-                (float) $line->net,
+                SalarySheetMoney::up($line->earned),
+                SalarySheetMoney::up($line->advance),
+                SalarySheetMoney::up($line->deductions),
+                SalarySheetMoney::up($line->net),
             ], null, 'A'.$row);
             $row++;
         }
@@ -253,6 +254,8 @@ class SalarySheetExporter
         $tab->setCellValue('J1', $person?->employeeType?->name);
         $tab->getStyle('A1:J1')->getFont()->setBold(true);
 
+        $isPiece = $this->isPieceLine($line);
+        $days = is_array($line->days) ? $line->days : [];
         $labels = [
             3 => 'Date',
             4 => 'Check-In',
@@ -273,96 +276,86 @@ class SalarySheetExporter
 
         foreach ($dates as $index => $date) {
             $column = $index + 2;
-            $cell = $line->days[$date] ?? [];
+            $cell = $days[$date] ?? [];
             $day = Carbon::parse($date);
-            $tab->setCellValue([$column, 3], $day->format('d')."\n".$day->format('D'));
-            $tab->setCellValue([$column, 4], $cell['in'] ?? '—');
-            $tab->setCellValue([$column, 5], $cell['out'] ?? '—');
+            $head = $day->format('d')."\n".$day->format('D');
+            $frac = SalarySheetMoney::dayNight($cell);
+            if ($frac !== null) {
+                $head .= "\n".$frac[0]."\n".$frac[1];
+            }
+            $otMinutes = (int) ($cell['ot_minutes'] ?? 0);
+            $attended = (int) ($cell['attended'] ?? 0);
+            $tab->setCellValue([$column, 3], $head);
+            $tab->setCellValue([$column, 4], SalarySheetMoney::clock($cell['in'] ?? null).(! empty($cell['in_manual']) ? ' [m]' : ''));
+            $tab->setCellValue([$column, 5], SalarySheetMoney::clock($cell['out'] ?? null).(! empty($cell['out_manual']) ? ' [m]' : ''));
             $tab->setCellValue([$column, 6], (int) ($cell['late'] ?? 0));
-            $tab->setCellValue([$column, 7], ($cell['ot'] ?? 0) === 0 || ($cell['ot'] ?? '') === '' ? 0 : $cell['ot']);
+            $tab->setCellValue([$column, 7], $otMinutes > 0 ? $otMinutes.' m' : ((($cell['ot'] ?? 0) === 0 || ($cell['ot'] ?? '') === '') ? '—' : $cell['ot']));
             $tab->setCellValue([$column, 8], (int) ($cell['early'] ?? 0));
             $tab->setCellValue([$column, 9], (int) ($cell['break'] ?? 0));
-            $tab->setCellValue([$column, 10], (int) ($cell['attended'] ?? 0));
+            $tab->setCellValue([$column, 10], $attended > 0 ? $attended.' m' : '—');
             $tab->setCellValue([$column, 11], $cell['status'] ?? '—');
             $tab->setCellValue([$column, 12], ($cell['holiday'] ?? '') !== '' ? $cell['holiday'] : '—');
             $tab->setCellValue([$column, 13], ($cell['leave'] ?? '') !== '' ? $cell['leave'] : '—');
             $tab->setCellValue([$column, 14], ($cell['gate'] ?? '') !== '' ? $cell['gate'] : '—');
         }
 
+        $extra = SalarySheetMoney::moneyGridRows($days, $dates, ! $isPiece);
+        $extraStart = 15;
+        foreach ($extra as $offset => $row) {
+            $excelRow = $extraStart + $offset;
+            $tab->setCellValue('A'.$excelRow, $row['label']);
+            foreach ($row['cells'] as $index => $value) {
+                $tab->setCellValue([$index + 2, $excelRow], $value);
+            }
+        }
+        $gridEnd = $extraStart + count($extra) - 1;
+
         $last = $this->column(count($dates) + 1);
         $tab->getStyle('A3:'.$last.'3')->applyFromArray($this->headStyle());
         $tab->getStyle('A3:'.$last.'3')->getAlignment()->setWrapText(true)->setVertical(Alignment::VERTICAL_CENTER);
-        $tab->getRowDimension(3)->setRowHeight(28);
+        $tab->getRowDimension(3)->setRowHeight(42);
         $tab->getStyle('A11:'.$last.'14')->getFont()->setBold(true);
-        $tab->getStyle('A3:'.$last.'14')->applyFromArray([
+        $tab->getStyle('A3:'.$last.$gridEnd)->applyFromArray([
             'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'E4E4EE']]],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'wrapText' => true],
         ]);
-        $tab->getStyle('A3:A14')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
-
-        $tab->setCellValue('A16', 'Summary');
-        $tab->getStyle('A16')->getFont()->setBold(true);
-        $isPiece = $this->isPieceLine($line);
-        $pairs = $isPiece
-            ? [
-                ['Pay type', 'Piece based'],
-                ['Attended', $this->hours($line->attended_minutes)],
-                ['Overtime', $this->hours($line->ot_minutes)],
-                ['Late', $this->hours($line->late_minutes)],
-                ['Early leave', $this->hours($line->early_minutes)],
-                ['Break', $this->hours($line->break_minutes)],
-                ['Paid leave days', (float) $line->paid_leave_days],
-                ['Unpaid leave days', (float) $line->unpaid_leave_days],
-                ['Absence days', (float) $line->absence_days],
-                ['Piece salary / Earned', (float) $line->earned],
-                ['Advance', (float) $line->advance],
-                ['Other deductions', (float) $line->deductions],
-                ['Counted net', (float) ($line->breakdown['computed_net'] ?? $line->net)],
-                ['Net pay', (float) $line->net],
-            ]
-            : [
-                ['Attended', $this->hours($line->attended_minutes)],
-                ['Paid hours', $this->hours($line->paid_minutes)],
-                ['Overtime', $this->hours($line->ot_minutes)],
-                ['Late', $this->hours($line->late_minutes)],
-                ['Early leave', $this->hours($line->early_minutes)],
-                ['Break', $this->hours($line->break_minutes)],
-                ['Paid leave days', (float) $line->paid_leave_days],
-                ['Unpaid leave days', (float) $line->unpaid_leave_days],
-                ['Absence days', (float) $line->absence_days],
-                ['Monthly salary', (float) $line->monthly_salary],
-                ['Hours per day', (float) $line->hours_per_day],
-                ['Day pay', (float) $line->hourly_rate],
-                ['Salary cutoff', (float) ($line->breakdown['cutoff'] ?? 0)],
-                ['Overtime pay', (float) ($line->breakdown['overtime_pay'] ?? 0)],
-                ['Earned', (float) $line->earned],
-                ['Advance', (float) $line->advance],
-                ['Other deductions', (float) $line->deductions],
-                ['Counted net', (float) ($line->breakdown['computed_net'] ?? $line->net)],
-                ['Net pay', (float) $line->net],
-            ];
-        foreach ($pairs as $index => $pair) {
-            $row = 17 + $index;
-            $tab->setCellValue('A'.$row, $pair[0]);
-            $tab->setCellValue('B'.$row, $pair[1]);
+        $tab->getStyle('A3:A'.$gridEnd)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+        foreach (range($extraStart, $gridEnd) as $excelRow) {
+            $tab->getRowDimension($excelRow)->setRowHeight(36);
         }
-        $tab->getStyle('A'.(16 + count($pairs)))->getFont()->setBold(true);
-        $tab->getStyle('B'.(16 + count($pairs)))->getFont()->setBold(true);
 
-        $row = 17 + count($pairs) + 1;
+        $summaryRow = $gridEnd + 2;
+        $tab->setCellValue('A'.$summaryRow, 'Pay summary');
+        $tab->getStyle('A'.$summaryRow)->getFont()->setBold(true);
+        $tab->setCellValue('A'.($summaryRow + 1), 'Item');
+        $tab->setCellValue('B'.($summaryRow + 1), 'Hours');
+        $tab->setCellValue('C'.($summaryRow + 1), 'Amount');
+        $tab->getStyle('A'.($summaryRow + 1).':C'.($summaryRow + 1))->getFont()->setBold(true);
+
+        $pairs = SalarySheetMoney::summaryRows($line, $isPiece);
+        foreach ($pairs as $index => $pair) {
+            $row = $summaryRow + 2 + $index;
+            $tab->setCellValue('A'.$row, $pair[0]);
+            $tab->setCellValue('B'.$row, $pair[1] ?? '');
+            $tab->setCellValue('C'.$row, $pair[2] === null ? '' : $pair[2]);
+        }
+        $lastPair = $summaryRow + 1 + count($pairs);
+        $tab->getStyle('A'.$lastPair.':C'.$lastPair)->getFont()->setBold(true);
+
+        $row = $lastPair + 2;
         $adjust = $line->breakdown['net_adjustment'] ?? null;
         if (is_array($adjust) && ($adjust['reason'] ?? '') !== '') {
             $tab->setCellValue('A'.$row, 'Net pay change');
             $tab->getStyle('A'.$row)->getFont()->setBold(true);
             $row++;
             $tab->setCellValue('A'.$row, 'From counted');
-            $tab->setCellValue('B'.$row, (float) ($adjust['from'] ?? 0));
+            $tab->setCellValue('C'.$row, SalarySheetMoney::up($adjust['from'] ?? 0));
             $row++;
             $tab->setCellValue('A'.$row, 'To net pay');
-            $tab->setCellValue('B'.$row, (float) ($adjust['to'] ?? $line->net));
+            $tab->setCellValue('C'.$row, SalarySheetMoney::up($adjust['to'] ?? $line->net));
             $row++;
             $tab->setCellValue('A'.$row, 'Difference');
-            $tab->setCellValue('B'.$row, (float) ($adjust['delta'] ?? 0));
+            $tab->setCellValue('C'.$row, SalarySheetMoney::up($adjust['delta'] ?? 0));
             $row++;
             $tab->setCellValue('A'.$row, 'Reason');
             $tab->setCellValue('B'.$row, (string) $adjust['reason']);
@@ -370,64 +363,20 @@ class SalarySheetExporter
         }
         foreach ($line->breakdown['deductions'] ?? [] as $item) {
             $tab->setCellValue('A'.$row, $item['name']);
-            $tab->setCellValue('B'.$row, (float) $item['amount']);
+            $tab->setCellValue('C'.$row, SalarySheetMoney::up($item['amount'] ?? 0));
             $row++;
         }
         foreach ($line->breakdown['advances'] ?? [] as $item) {
             $tab->setCellValue('A'.$row, $item['name']);
-            $tab->setCellValue('B'.$row, (float) $item['amount']);
+            $tab->setCellValue('C'.$row, SalarySheetMoney::up($item['amount'] ?? 0));
             $row++;
-        }
-        if (($line->breakdown['cuts'] ?? []) !== []) {
-            $row++;
-            $tab->setCellValue('A'.$row, 'Date');
-            $tab->setCellValue('B'.$row, 'Window');
-            $tab->setCellValue('C'.$row, 'In');
-            $tab->setCellValue('D'.$row, 'Out');
-            $tab->setCellValue('E'.$row, 'Minutes');
-            $tab->setCellValue('F'.$row, 'Rupees');
-            $tab->setCellValue('G'.$row, 'Reason');
-            $tab->getStyle('A'.$row.':G'.$row)->getFont()->setBold(true);
-            foreach ($line->breakdown['cuts'] as $cut) {
-                $row++;
-                $tab->setCellValue('A'.$row, $cut['date']);
-                $tab->setCellValue('B'.$row, $cut['window']);
-                $tab->setCellValue('C'.$row, $cut['in'] ?: '—');
-                $tab->setCellValue('D'.$row, $cut['out'] ?: '—');
-                $tab->setCellValue('E'.$row, (int) $cut['minutes']);
-                $tab->setCellValue('F'.$row, (float) $cut['rupees']);
-                $tab->setCellValue('G'.$row, trim(($cut['reason'] ?? '').(! empty($cut['detail']) ? ' · '.$cut['detail'] : '')));
-            }
-        }
-        $overtime = $line->breakdown['overtime'] ?? [];
-        if ($overtime !== []) {
-            $row += 2;
-            $tab->setCellValue('A'.$row, 'Overtime');
-            $tab->getStyle('A'.$row)->getFont()->setBold(true);
-            $row++;
-            $tab->setCellValue('A'.$row, 'Date');
-            $tab->setCellValue('B'.$row, 'Shift end');
-            $tab->setCellValue('C'.$row, 'Out');
-            $tab->setCellValue('D'.$row, 'Extra hours');
-            $tab->setCellValue('E'.$row, 'Rupees');
-            $tab->getStyle('A'.$row.':E'.$row)->getFont()->setBold(true);
-            foreach ($overtime as $item) {
-                $row++;
-                $tab->setCellValue('A'.$row, $item['date']);
-                $tab->setCellValue('B'.$row, $item['end']);
-                $tab->setCellValue('C'.$row, $item['out']);
-                $tab->setCellValue('D'.$row, $item['hours']);
-                $tab->setCellValue('E'.$row, (float) $item['rupees']);
-            }
-            $row++;
-            $tab->setCellValue('A'.$row, 'Total');
-            $tab->setCellValue('E'.$row, (float) ($line->breakdown['overtime_pay'] ?? 0));
-            $tab->getStyle('A'.$row.':E'.$row)->getFont()->setBold(true);
         }
 
-        $tab->getColumnDimension('A')->setWidth(22);
+        $tab->getColumnDimension('A')->setWidth(24);
+        $tab->getColumnDimension('B')->setWidth(12);
+        $tab->getColumnDimension('C')->setWidth(12);
         for ($i = 2; $i <= count($dates) + 1; $i++) {
-            $tab->getColumnDimension($this->column($i))->setWidth(5.5);
+            $tab->getColumnDimension($this->column($i))->setWidth(12);
         }
     }
 

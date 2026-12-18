@@ -52,11 +52,11 @@ class NightDutyTest extends TestCase
         $this->assertNotNull($inDay);
         $this->assertSame('20:00:00', substr((string) $inDay->punch_in, 0, 8));
         $this->assertSame('08:00:00', substr((string) $inDay->punch_out, 0, 8));
-        $this->assertSame(11 * 60, (int) $inDay->minutes_worked);
+        $this->assertSame(12 * 60, (int) $inDay->minutes_worked);
         $this->assertTrue($nextDay === null || $nextDay->punch_in === null);
     }
 
-    public function test_a_day_break_comes_off_the_attended_minutes(): void
+    public function test_a_day_break_stays_inside_the_attended_minutes(): void
     {
         $org = $this->makeCompany('BRK');
         $person = $this->makeEmployee($org, 'B1');
@@ -82,6 +82,6 @@ class NightDutyTest extends TestCase
 
         $day = app(AttendanceCalculator::class)->recalculate($person, Carbon::parse('2026-11-18'));
 
-        $this->assertSame(8 * 60, (int) $day->minutes_worked);
+        $this->assertSame(9 * 60, (int) $day->minutes_worked);
     }
 }

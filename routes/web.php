@@ -162,6 +162,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('salary-sheets/{salarySheet}/lines/{line}/excel', [SalarySheetController::class, 'lineExcel'])->name('salary-sheets.line.excel');
     Route::get('salary-sheets/{salarySheet}/lines/{line}/pdf', [SalarySheetController::class, 'linePdf'])->name('salary-sheets.line.pdf');
     Route::post('salary-sheets/{salarySheet}/lines/{line}/net', [SalarySheetController::class, 'adjustNet'])->name('salary-sheets.line.net');
+    Route::post('salary-sheets/{salarySheet}/lines/{line}/punch', [SalarySheetController::class, 'editPunch'])->name('salary-sheets.line.punch');
 
     Route::get('advances', [AdvanceController::class, 'index'])->name('advances.index');
     Route::post('advances', [AdvanceController::class, 'store'])->name('advances.store');
@@ -255,6 +256,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('settings', [SettingController::class, 'edit'])->name('settings.edit');
     Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
     Route::post('settings/generate-passwords', [SettingController::class, 'generateMissingPasswords'])->name('settings.generate-passwords');
+    Route::post('settings/rebuild-sessions', [SettingController::class, 'rebuildSessions'])->name('settings.rebuild-sessions');
 
     Route::redirect('users', '/employees', 301);
     Route::redirect('users/{any}', '/employees', 301)->where('any', '.*');

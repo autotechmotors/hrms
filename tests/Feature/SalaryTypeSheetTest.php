@@ -116,7 +116,7 @@ class SalaryTypeSheetTest extends TestCase
             ->assertOk()
             ->assertSee('Piece based')
             ->assertSee('Hours based')
-            ->assertSee('6,000.00');
+            ->assertSee('6,000');
 
         $this->actingAsScoped($hr)
             ->get(route('salary-sheets.excel', $sheet))
@@ -237,7 +237,7 @@ class SalaryTypeSheetTest extends TestCase
             $this->assertSame('SBIN0001234', $tab->getCell('C2')->getValue());
             $this->assertSame('Alpha Account Holder', $tab->getCell('D2')->getValue());
             $this->assertSame('0012345678901234', (string) $tab->getCell('E2')->getValue());
-            $this->assertSame(14500.5, (float) $tab->getCell('F2')->getValue());
+            $this->assertSame(14501.0, (float) $tab->getCell('F2')->getValue());
 
             $this->assertSame($two->employee_code, $tab->getCell('A3')->getValue());
             $this->assertSame('HDFC0000456', $tab->getCell('C3')->getValue());

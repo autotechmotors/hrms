@@ -20,6 +20,7 @@ use App\Models\LeaveRequest;
 use App\Models\ShiftRoster;
 use App\Models\WorkCalendar;
 use App\Services\Operations\AttendanceCalculator;
+use App\Services\Operations\AttendanceSessions;
 use App\Services\Operations\GatePassAccess;
 use App\Services\Operations\WorkHourResolver;
 use Carbon\Carbon;
@@ -274,7 +275,7 @@ class DeviceSync
                     'at' => $at->toDateTimeString(),
                     'seq' => $seq,
                 ]);
-                $this->applyDay($employee, $at->copy()->startOfDay());
+                $this->applyPunchDay($employee, $at->copy()->startOfDay());
                 if (! $knownOnly) {
                     app(PunchForward::class)->send($device, $event, $seq, $image);
                 }
@@ -301,25 +302,7 @@ class DeviceSync
      */
     private function clusters(Collection $punches): Collection
     {
-        $clusters = [];
-        foreach ($punches as $punch) {
-            $at = $punch->punched_at->copy()->timezone('Asia/Kolkata');
-            $last = count($clusters) - 1;
-            $previous = $last >= 0 ? $clusters[$last]['punches'][0] : null;
-            $sameVisit = $previous instanceof AttendancePunch
-                && ($at->getTimestamp() - $clusters[$last]['end']->getTimestamp()) < self::SAME_VISIT_SECONDS
-                && (int) ($previous->gate_pass_id ?? 0) === (int) ($punch->gate_pass_id ?? 0)
-                && $previous->direction === $punch->direction;
-            if ($sameVisit) {
-                $clusters[$last]['punches'][] = $punch;
-                $clusters[$last]['end'] = $at;
-
-                continue;
-            }
-            $clusters[] = ['start' => $at->copy(), 'end' => $at->copy(), 'punches' => [$punch]];
-        }
-
-        return collect($clusters);
+        return AttendanceSessions::clusters($punches);
     }
 
     private function reapplyRecent(): void
@@ -536,6 +519,33 @@ class DeviceSync
         $this->applyDay($employee, $date);
     }
 
+    /**
+     * A new OUT can close the session of the day before, so that day is rebuilt first while it is still open.
+     */
+    /**
+     * Rebuild the sessions of one date from the punches that already exist, then recalculate it.
+     * Punches are never deleted. A manual day keeps its hand-entered times.
+     */
+    public function rebuildDay(Employee $employee, Carbon $date): void
+    {
+        $this->applyDay($employee, $date);
+    }
+
+    private function applyPunchDay(Employee $employee, Carbon $start): void
+    {
+        $before = $start->copy()->subDay();
+        $open = AttendanceDay::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', $before->toDateString())
+            ->whereNotNull('punch_in')
+            ->whereNull('punch_out')
+            ->exists();
+        if ($open) {
+            $this->applyDay($employee, $before);
+        }
+        $this->applyDay($employee, $start);
+    }
+
     private function applyDay($employee, Carbon $date): void
     {
         $start = $date->copy()->timezone('Asia/Kolkata')->startOfDay();
@@ -549,109 +559,9 @@ class DeviceSync
 
             return;
         }
-        $span = $this->hours->attendanceSpan($employee, $start);
-        $punches = AttendancePunch::query()
-            ->with('device:id,punch_role')
-            ->select(['id', 'employee_id', 'device_id', 'punched_at', 'direction', 'gate_pass_id'])
-            ->where('employee_id', $employee->id)
-            ->whereNull('gate_pass_id')
-            ->where('punched_at', '>=', $span['from'])
-            ->where('punched_at', '<', $span['to'])
-            ->orderBy('punched_at')
-            ->orderBy('id')
-            ->get();
-        $previous = AttendanceDay::query()
-            ->where('employee_id', $employee->id)
-            ->whereDate('work_date', $start->copy()->subDay()->toDateString())
-            ->first();
-        if ($previous?->punch_out) {
-            $window = $this->hours->windowFor($employee, $start);
-            $opens = $start->copy()->setTimeFromTimeString($this->hours->clock($window['start'], '09:00').':00');
-            $needle = Carbon::parse($previous->punch_out)->format('H:i');
-            $punches = $punches->reject(function (AttendancePunch $punch) use ($opens, $needle): bool {
-                $at = $punch->punched_at->copy()->timezone('Asia/Kolkata');
-
-                return $at->lt($opens) && $at->format('H:i') === $needle;
-            })->values();
-        }
-        $clusters = $this->clusters($punches);
-        $access = app(GatePassAccess::class);
-        $in = null;
-        $out = null;
-        $waitingForOut = false;
-
-        foreach ($clusters as $cluster) {
-            $at = $cluster['start'];
-            $punches = collect($cluster['punches']);
-            $roles = $punches->map(fn (AttendancePunch $punch) => $punch->device?->punch_role);
-            $onlyIn = $roles->isNotEmpty() && $roles->every(fn ($role) => $role === Device::ROLE_IN);
-            $onlyOut = $roles->isNotEmpty() && $roles->every(fn ($role) => $role === Device::ROLE_OUT);
-            if ($onlyIn) {
-                foreach ($punches as $punch) {
-                    if ($punch->direction !== 'in') {
-                        $punch->update(['direction' => 'in']);
-                    }
-                }
-                if ($in === null) {
-                    $in = $at;
-                }
-                $waitingForOut = true;
-
-                continue;
-            }
-            if ($onlyOut) {
-                if ($waitingForOut) {
-                    foreach ($punches as $punch) {
-                        if ($punch->direction !== 'out') {
-                            $punch->update(['direction' => 'out']);
-                        }
-                    }
-                    $out = $at;
-                    $waitingForOut = false;
-                }
-
-                continue;
-            }
-            $asOut = $waitingForOut && $access->inShiftOutWindow($employee, $at, $start);
-            foreach ($punches as $punch) {
-                $direction = $asOut ? 'out' : 'in';
-                if ($punch->direction !== $direction) {
-                    $punch->update(['direction' => $direction]);
-                }
-            }
-            if ($asOut) {
-                $out = $at;
-                $waitingForOut = false;
-
-                continue;
-            }
-            if ($in === null) {
-                $in = $at;
-            }
-            $waitingForOut = true;
-        }
-        if ($out === null && $in !== null) {
-            $next = $start->copy()->addDay();
-            $nextWindow = $this->hours->windowFor($employee, $next);
-            $nextStart = $next->copy()->setTimeFromTimeString($this->hours->clock($nextWindow['start'], '09:00').':00');
-            if ($nextStart->greaterThan($span['to'])) {
-                $candidate = AttendancePunch::query()
-                    ->with('device:id,punch_role')
-                    ->where('employee_id', $employee->id)
-                    ->whereNull('gate_pass_id')
-                    ->where('punched_at', '>=', $span['to'])
-                    ->where('punched_at', '<', $nextStart)
-                    ->orderBy('punched_at')
-                    ->orderBy('id')
-                    ->first();
-                if ($candidate && $candidate->device?->punch_role !== Device::ROLE_IN && $access->inShiftOutWindow($employee, $candidate->punched_at->copy()->timezone('Asia/Kolkata'), $start)) {
-                    $out = $candidate->punched_at->copy()->timezone('Asia/Kolkata');
-                    if ($candidate->direction !== 'out') {
-                        $candidate->update(['direction' => 'out']);
-                    }
-                }
-            }
-        }
+        // Pair the punches into IN to OUT sessions. Each session counts on the date of its IN.
+        $sessions = app(AttendanceSessions::class)->rebuild($employee, $start);
+        $clocks = app(AttendanceSessions::class)->dayClocks($sessions);
         $day = AttendanceDay::query()
             ->where('employee_id', $employee->id)
             ->whereDate('work_date', $start->toDateString())
@@ -660,8 +570,8 @@ class DeviceSync
                 'work_date' => $start->toDateString(),
             ]);
         $day->fill([
-            'punch_in' => $in?->format('H:i:s'),
-            'punch_out' => $out?->format('H:i:s'),
+            'punch_in' => $clocks['in'],
+            'punch_out' => $clocks['out'],
             'source' => 'device',
             'status' => $day->status ?: 'absent',
         ])->save();

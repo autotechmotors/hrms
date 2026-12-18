@@ -4,13 +4,16 @@ namespace App\Http\Controllers\Operations;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
+use App\Models\AttendanceDay;
 use App\Models\Department;
 use App\Models\SalarySheet;
 use App\Models\SalarySheetLine;
 use App\Models\User;
 use App\Notifications\SalarySheetNotice;
 use App\Services\AccessScope;
+use App\Services\Operations\AttendanceCalculator;
 use App\Services\Operations\AttendanceListExporter;
+use App\Services\Operations\AttendanceSessions;
 use App\Services\Operations\PayDayMath;
 use App\Services\Operations\SalarySheetBuilder;
 use App\Services\Operations\SalarySheetExporter;
@@ -280,6 +283,7 @@ class SalarySheetController extends Controller
             'canDecide' => $user->hasPermission('salary.decide'),
             'canAdjustNet' => $user->hasPermission('salary.manage'),
             'canDelete' => $user->hasPermission('salary.manage'),
+            'canEditPunch' => $user->hasPermission('attendance.edit') && $salarySheet->isPending(),
         ]);
     }
 
@@ -373,6 +377,88 @@ class SalarySheetController extends Controller
             'delta' => $breakdown['net_adjustment']['delta'],
             'reason' => $breakdown['net_adjustment']['reason'],
             'sheet_net' => round((float) $salarySheet->lines()->sum('net'), 2),
+        ]);
+    }
+
+    /**
+     * Change one Check-In or Check-Out of a pending sheet. The day is saved as a manual correction,
+     * no punch is removed, and the person's line is counted again from the new times.
+     */
+    public function editPunch(Request $request, SalarySheet $salarySheet, SalarySheetLine $line, AttendanceSessions $sessions, AttendanceCalculator $calculator): JsonResponse
+    {
+        $this->authorizeAny('attendance.edit');
+        $this->guard($request, $salarySheet);
+        abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
+        if (! $salarySheet->isPending()) {
+            return response()->json(['message' => 'This salary request is already decided.'], 422);
+        }
+
+        $data = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.$salarySheet->starts_on->toDateString(), 'before_or_equal:'.$salarySheet->ends_on->toDateString()],
+            'field' => ['required', 'in:in,out'],
+            'time' => ['required', 'regex:/^(0?[1-9]|1[0-2]):[0-5]\d\s?(AM|PM)$/i'],
+        ]);
+        $employee = $line->employee;
+        abort_unless($employee, 404);
+
+        preg_match('/^(\d{1,2}):(\d{2})\s?(AM|PM)$/i', trim($data['time']), $parts);
+        $hour = ((int) $parts[1]) % 12 + (strtoupper($parts[3]) === 'PM' ? 12 : 0);
+        $time = sprintf('%02d:%02d', $hour, (int) $parts[2]);
+        $date = Carbon::parse($data['date'], 'Asia/Kolkata')->startOfDay();
+
+        try {
+            DB::transaction(function () use ($sessions, $calculator, $employee, $date, $data, $time): void {
+                $list = $sessions->editEdge($employee, $date, $data['field'], $time);
+                $clocks = $sessions->dayClocks($list);
+                $day = AttendanceDay::query()
+                    ->where('employee_id', $employee->id)
+                    ->whereDate('work_date', $date->toDateString())
+                    ->first() ?? new AttendanceDay(['employee_id' => $employee->id, 'work_date' => $date->toDateString()]);
+                // Remember which time was typed. A manual day with no flag already had both typed by hand.
+                $inEdited = $day->exists ? $day->inIsManual() : false;
+                $outEdited = $day->exists ? $day->outIsManual() : false;
+                $day->fill([
+                    'punch_in' => $clocks['in'],
+                    'punch_out' => $clocks['out'],
+                    'source' => 'manual',
+                    'in_edited' => $inEdited || $data['field'] === 'in',
+                    'out_edited' => $outEdited || $data['field'] === 'out',
+                    'status' => $day->status ?: 'absent',
+                ])->save();
+                $calculator->recalculate($employee, $date);
+            });
+        } catch (\InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        $line = $this->builder->refreshLine($line->load('employee'));
+        $sheet = $salarySheet->fresh(['lines']);
+        $dates = [];
+        $cursor = $sheet->starts_on->copy();
+        while ($cursor->lte($sheet->ends_on)) {
+            $dates[] = $cursor->toDateString();
+            $cursor->addDay();
+        }
+        $line->load(['employee.department', 'employee.employeeType']);
+        $user = $request->user();
+        $html = view('operations.salary-sheets._line', [
+            'sheet' => $sheet,
+            'line' => $line,
+            'dates' => $dates,
+            'canAdjustNet' => $user->hasPermission('salary.manage'),
+            'canEditPunch' => true,
+        ])->render();
+
+        return response()->json([
+            'message' => ($data['field'] === 'in' ? 'Check-In' : 'Check-Out').' saved. '.$employee->full_name.' is counted again.',
+            'line_id' => $line->id,
+            'html' => $html,
+            'totals' => [
+                'earned' => round((float) $sheet->lines->sum('earned'), 2),
+                'advance' => round((float) $sheet->lines->sum('advance'), 2),
+                'deductions' => round((float) $sheet->lines->sum('deductions'), 2),
+                'net' => round((float) $sheet->lines->sum('net'), 2),
+            ],
         ]);
     }
 

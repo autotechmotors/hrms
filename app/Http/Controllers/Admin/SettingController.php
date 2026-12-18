@@ -4,8 +4,12 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
+use App\Models\AttendancePunch;
+use App\Models\AttendanceSession;
 use App\Models\CompanySetting;
 use App\Models\Employee;
+use App\Services\Devices\DeviceSync;
+use Carbon\Carbon;
 use App\Services\Devices\FaceAccess;
 use App\Services\Employees\EmployeeLoginService;
 use App\Services\Employees\InactivePunchBlocker;
@@ -141,6 +145,46 @@ class SettingController extends Controller
         }
 
         return redirect()->route('settings.edit')->with('success', $message);
+    }
+
+    /**
+     * Build the IN-date sessions for one date from punches that are already saved.
+     * The page calls this once per date, oldest first. Punches are never removed.
+     */
+    public function rebuildSessions(Request $request, DeviceSync $sync): JsonResponse
+    {
+        abort_unless($request->user()->hasPermission('settings.manage'), 403);
+
+        $data = $request->validate(['date' => ['required', 'date']]);
+        $date = Carbon::parse($data['date'], 'Asia/Kolkata')->startOfDay();
+        abort_if($date->isFuture(), 422, 'Pick a date that is not in the future.');
+
+        $ids = AttendancePunch::query()
+            ->where('punched_at', '>=', $date)
+            ->where('punched_at', '<', $date->copy()->addDay())
+            ->distinct()
+            ->pluck('employee_id');
+
+        $done = 0;
+        Employee::query()
+            ->where('company_id', $this->companyId())
+            ->whereIn('id', $ids)
+            ->orderBy('id')
+            ->each(function (Employee $employee) use ($sync, $date, &$done): void {
+                $sync->rebuildDay($employee, $date);
+                $done++;
+            });
+
+        $sessions = AttendanceSession::query()
+            ->whereDate('work_date', $date->toDateString())
+            ->whereIn('employee_id', Employee::query()->where('company_id', $this->companyId())->select('id'))
+            ->count();
+
+        return response()->json([
+            'date' => $date->toDateString(),
+            'employees' => $done,
+            'sessions' => $sessions,
+        ]);
     }
 
     private function missingPasswordsQuery(int $companyId)

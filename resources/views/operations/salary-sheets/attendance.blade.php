@@ -73,6 +73,7 @@
                             @endforeach
                         </tr>
                     @endforeach
+                    @include('operations.salary-sheets._session-rows', ['days' => $row['days'], 'dates' => $dates, 'money' => false])
                     </tbody>
                 </table>
             </div>

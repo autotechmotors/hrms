@@ -41,186 +41,56 @@
 
     @include('operations.salary-sheets._decision')
 
+    @php $rs = fn ($value) => \App\Support\SalarySheetMoney::rupees($value); @endphp
     <div class="sg-stats g c4">
-        <div class="card kp"><small>Earned</small><b>₹{{ number_format($earned, 2) }}</b><span>Day pay after salary cutoff</span></div>
-        <div class="card kp"><small>Advances</small><b>₹{{ number_format($advance, 2) }}</b><span>Full amount, if given in these dates</span></div>
-        <div class="card kp"><small>Other deductions</small><b>₹{{ number_format($deductions, 2) }}</b><span>Advances are the deduction</span></div>
-        <div class="card kp"><small>Net</small><b>₹{{ number_format($net, 2) }}</b><span>Earned minus advances and other deductions</span></div>
+        <div class="card kp"><small>{{ __('Earned') }}</small><b data-stat="earned">{{ $rs($earned) }}</b><span>{{ __('Day pay after salary cutoff') }}</span></div>
+        <div class="card kp"><small>{{ __('Advances') }}</small><b data-stat="advance">{{ $rs($advance) }}</b><span>{{ __('Full amount, if given in these dates') }}</span></div>
+        <div class="card kp"><small>{{ __('Other deductions') }}</small><b data-stat="deductions">{{ $rs($deductions) }}</b><span>{{ __('Advances are the deduction') }}</span></div>
+        <div class="card kp"><small>{{ __('Net') }}</small><b data-stat="net">{{ $rs($net) }}</b><span>{{ __('Earned minus advances and other deductions') }}</span></div>
     </div>
 
     @foreach($sheet->lines as $line)
-        @php
-            $person = $line->employee;
-            $isPiece = ($line->breakdown['salary_type'] ?? null) === 'piece' || (bool) $person?->isPieceSalary();
-            $computedNet = (float) ($line->breakdown['computed_net']
-                ?? ((float) $line->earned - (float) $line->deductions - (float) $line->advance + (float) ($line->breakdown['overtime_pay'] ?? 0)));
-            $netAdjust = $line->breakdown['net_adjustment'] ?? null;
-        @endphp
-        <article class="card sg-person-card" data-line="{{ $line->id }}">
-            <header class="sg-person-head">
-                <div class="sg-person-title">
-                    <div class="sg-person-name">
-                        <h3>{{ $person?->full_name }}</h3>
-                        <span class="sg-type-pill {{ $isPiece ? 'is-piece' : 'is-hours' }}">{{ $isPiece ? __('Piece based') : __('Hours based') }}</span>
-                        <div class="sg-person-ops">
-                            <a class="btn sm" href="{{ route('salary-sheets.line.excel', [$sheet, $line]) }}">Excel</a>
-                            <a class="btn sm pr" href="{{ route('salary-sheets.line.pdf', [$sheet, $line]) }}">PDF</a>
-                            @if($sheet->isPending() && ($canAdjustNet ?? false))
-                                <button
-                                    class="btn sm sg-net-edit"
-                                    type="button"
-                                    data-url="{{ route('salary-sheets.line.net', [$sheet, $line]) }}"
-                                    data-name="{{ $person?->full_name }}"
-                                    data-net="{{ number_format((float) $line->net, 2, '.', '') }}"
-                                    data-computed="{{ number_format($computedNet, 2, '.', '') }}"
-                                >Change net</button>
-                            @endif
-                        </div>
-                    </div>
-                    <p>{{ $person?->employee_code }} · {{ $person?->department?->name }} · {{ $person?->employeeType?->name ?: 'No category' }} · Joined {{ $person?->joining_date?->format('d M Y') ?: '—' }}</p>
-                </div>
-                <div class="sg-net">
-                    <small>Net pay</small>
-                    <b class="js-net">₹{{ number_format((float) $line->net, 2) }}</b>
-                </div>
-            </header>
-
-            @if(! $isPiece && (float) $line->monthly_salary <= 0)
-                <p class="sg-warn">No monthly salary is set for this person. Set it under Hours &amp; pay, then generate the sheet again.</p>
-            @endif
-
-            <div class="sg-facts">
-                @if($isPiece)
-                    <span><small>Pay type</small><b>Piece based</b></span>
-                    <span><small>Piece salary</small><b>₹{{ number_format((float) $line->earned, 2) }}</b></span>
-                @else
-                    <span><small>Monthly</small><b>₹{{ number_format((float) $line->monthly_salary, 2) }}</b></span>
-                    <span><small>Hours / day</small><b>{{ number_format((float) $line->hours_per_day, 2) }}</b></span>
-                    <span><small>Day pay</small><b>₹{{ number_format((float) $line->hourly_rate, 2) }}</b></span>
-                    <span><small>Salary cutoff</small><b>₹{{ number_format((float) ($line->breakdown['cutoff'] ?? 0), 2) }}</b></span>
-                    <span><small>Overtime pay</small><b>₹{{ number_format((float) ($line->breakdown['overtime_pay'] ?? 0), 2) }}</b></span>
-                @endif
-                <span><small>Attended</small><b>{{ number_format($line->attended_minutes / 60, 2) }} h</b></span>
-                <span><small>Paid leave</small><b>{{ number_format((float) $line->paid_leave_days, 1) }}</b></span>
-                <span><small>Unpaid leave</small><b>{{ number_format((float) $line->unpaid_leave_days, 1) }}</b></span>
-                <span><small>Absence</small><b>{{ number_format((float) $line->absence_days, 1) }}</b></span>
-                <span><small>Earned</small><b>₹{{ number_format((float) $line->earned, 2) }}</b></span>
-                <span><small>Advance</small><b>₹{{ number_format((float) $line->advance, 2) }}</b></span>
-                <span><small>Deductions</small><b>₹{{ number_format((float) $line->deductions, 2) }}</b></span>
-                <span><small>Counted net</small><b class="js-computed">₹{{ number_format($computedNet, 2) }}</b></span>
-            </div>
-
-            <div class="sg-net-note js-net-note" @if(! $netAdjust) hidden @endif>
-                @if($netAdjust)
-                    Net changed from ₹{{ number_format((float) $netAdjust['from'], 2) }} to ₹{{ number_format((float) $netAdjust['to'], 2) }}
-                    ({{ ((float) $netAdjust['delta'] >= 0 ? '+' : '') . number_format((float) $netAdjust['delta'], 2) }}).
-                    Reason: {{ $netAdjust['reason'] }}
-                @endif
-            </div>
-
-            @if(($line->breakdown['deductions'] ?? []) !== [] || ($line->breakdown['advances'] ?? []) !== [])
-                <ul class="sg-breaks">
-                    @foreach($line->breakdown['deductions'] ?? [] as $item)
-                        <li>{{ $item['name'] }} <b>₹{{ number_format((float) $item['amount'], 2) }}</b></li>
-                    @endforeach
-                    @foreach($line->breakdown['advances'] ?? [] as $item)
-                        <li>{{ $item['name'] }} <b>₹{{ number_format((float) $item['amount'], 2) }}</b></li>
-                    @endforeach
-                </ul>
-            @endif
-
-            @if(($line->breakdown['cuts'] ?? []) !== [])
-                <div class="tw">
-                    <table class="sg-cuts">
-                        <thead>
-                        <tr>
-                            <th>{{ __('Date') }}</th>
-                            <th>{{ __('Window') }}</th>
-                            <th>{{ __('In') }}</th>
-                            <th>{{ __('Out') }}</th>
-                            <th>{{ __('Minutes') }}</th>
-                            <th>{{ __('Rupees') }}</th>
-                            <th>{{ __('Reason') }}</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        @foreach($line->breakdown['cuts'] as $cut)
-                            <tr>
-                                <td>{{ \Carbon\Carbon::parse($cut['date'])->format('d M Y') }}</td>
-                                <td>{{ $cut['window'] }}</td>
-                                <td>{{ $cut['in'] ?: '—' }}</td>
-                                <td>{{ $cut['out'] ?: '—' }}</td>
-                                <td>{{ (int) $cut['minutes'] === 0 && ($cut['reason'] ?? '') === 'absent' ? 'Full day' : (int) $cut['minutes'] }}</td>
-                                <td>₹{{ number_format((float) $cut['rupees'], 2) }}</td>
-                                <td>{{ $cut['reason'] }}@if(!empty($cut['detail'])) · {{ $cut['detail'] }}@endif</td>
-                            </tr>
-                        @endforeach
-                        </tbody>
-                    </table>
-                </div>
-            @endif
-
-            @php $overtime = $line->breakdown['overtime'] ?? []; @endphp
-            @if($overtime !== [])
-                <div class="tw">
-                    <table class="sg-cuts">
-                        <thead>
-                        <tr>
-                            <th colspan="5">Overtime</th>
-                        </tr>
-                        <tr>
-                            <th>Date</th>
-                            <th>Shift end</th>
-                            <th>Out</th>
-                            <th>Extra hours</th>
-                            <th>Rupees</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        @foreach($overtime as $row)
-                            <tr>
-                                <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
-                                <td>{{ $row['end'] }}</td>
-                                <td>{{ $row['out'] }}</td>
-                                <td>{{ $row['hours'] }}</td>
-                                <td>₹{{ number_format((float) $row['rupees'], 2) }}</td>
-                            </tr>
-                        @endforeach
-                        <tr>
-                            <td colspan="4"><b>Total</b></td>
-                            <td><b>₹{{ number_format((float) ($line->breakdown['overtime_pay'] ?? 0), 2) }}</b></td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-            @endif
-
-            <div class="tw sg-grid-wrap">
-                <table class="sg-grid">
-                    <thead>
-                    <tr>
-                        <th></th>
-                        @foreach($dates as $date)
-                            <th>{{ \Carbon\Carbon::parse($date)->format('d') }}<small>{{ \Carbon\Carbon::parse($date)->format('D') }}</small></th>
-                        @endforeach
-                    </tr>
-                    </thead>
-                    <tbody>
-                    @foreach(['in' => 'Check-In', 'out' => 'Check-Out', 'late' => 'Late', 'ot' => 'OT', 'early' => 'Early Leave', 'break' => 'Break', 'attended' => 'Attended', 'status' => 'Status', 'holiday' => 'Company holiday', 'leave' => 'Leave', 'gate' => 'Gate pass'] as $key => $label)
-                        <tr @class(['is-status' => $key === 'status'])>
-                            <th>{{ $label }}</th>
-                            @foreach($dates as $date)
-                                @php $cell = $line->days[$date] ?? []; $value = $cell[$key] ?? null; @endphp
-                                <td class="sg-day {{ $key }}">{{ $value === null || $value === '' || $value === 0 && in_array($key, ['holiday', 'leave', 'gate'], true) ? '—' : $value }}</td>
-                            @endforeach
-                        </tr>
-                    @endforeach
-                    </tbody>
-                </table>
-            </div>
-        </article>
+        @include('operations.salary-sheets._line', ['sheet' => $sheet, 'line' => $line, 'dates' => $dates, 'canAdjustNet' => $canAdjustNet ?? false, 'canEditPunch' => $canEditPunch ?? false])
     @endforeach
     @include('operations.salary-sheets._reject')
+
+    <div class="modal fade" id="sgPunchModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <form class="modal-content" id="sgPunchForm">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title" id="sgPunchTitle">{{ __('Check-In') }}</h5>
+                        <p class="sg-modal-sub" id="sgPunchSub">{{ __('Edit the time for this date') }}</p>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="sg-punch-time">
+                        <label>
+                            <span>{{ __('Hour') }}</span>
+                            <input class="in form-control" type="number" name="hour" min="1" max="12" inputmode="numeric" required>
+                        </label>
+                        <span class="sg-punch-colon">:</span>
+                        <label>
+                            <span>{{ __('Minute') }}</span>
+                            <input class="in form-control" type="number" name="minute" min="0" max="59" inputmode="numeric" required>
+                        </label>
+                        <label>
+                            <span>{{ __('AM / PM') }}</span>
+                            <select class="in form-control" name="ap" required>
+                                <option>AM</option>
+                                <option>PM</option>
+                            </select>
+                        </label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
+                    <button type="submit" class="btn pr">{{ __('Save') }}</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <div class="modal fade" id="sgNetModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
@@ -254,4 +124,5 @@
 
 @push('scripts')
     @include('operations.salary-sheets._decide-script')
+    @include('operations.salary-sheets._punch-script')
 @endpush
