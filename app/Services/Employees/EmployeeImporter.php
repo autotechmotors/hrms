@@ -548,11 +548,22 @@ class EmployeeImporter
             $altPhone = $altPhoneRaw !== '' ? $altPhoneRaw : $existing?->alternate_phone;
 
             $genderRaw = strtolower($read('gender'));
-            $genderMap = ['m' => 'male', 'male' => 'male', 'f' => 'female', 'female' => 'female', 'other' => 'other'];
-            if ($genderRaw !== '' && ! isset($genderMap[$genderRaw])) {
-                $rowErrors[] = 'gender must be male, female, or other';
-            }
-            $gender = $genderRaw !== '' ? ($genderMap[$genderRaw] ?? null) : $existing?->gender;
+            $genderMap = [
+                'm' => 'male',
+                'male' => 'male',
+                'f' => 'female',
+                'female' => 'female',
+                'other' => 'other',
+                'unknown' => 'other',
+                'unk' => 'other',
+                'u' => 'other',
+                'n/a' => 'other',
+                'na' => 'other',
+            ];
+            // Any other non-empty value (e.g. Unknown) maps to other — do not block the import.
+            $gender = $genderRaw !== ''
+                ? ($genderMap[$genderRaw] ?? 'other')
+                : $existing?->gender;
 
             $dobParsed = $this->parseOptionalDate($row[$indexes['date_of_birth'] ?? -1] ?? null, $read('date_of_birth'));
             if ($dobParsed['invalid']) {
@@ -732,15 +743,15 @@ class EmployeeImporter
                 $rowErrors[] = 'effective_from must be YYYY-MM-DD';
             }
 
+            // Bank is optional. Save only when bank + account_number + ifsc are all present and valid.
+            // Partial bank columns no longer block the employee row.
             $anyBankInput = $bankHolder !== '' || $bankName !== '' || $accountNumber !== '' || $ifsc !== '' || $branch !== '';
             $bankPayload = [];
-            if ($anyBankInput) {
+            if ($anyBankInput && $bankName !== '' && $accountNumber !== '' && $ifsc !== '') {
                 if ($bankHolder === '') {
                     $bankHolder = trim(implode(' ', array_filter([$firstName, $middleName, $lastName])));
                 }
-                if ($bankName === '' || $accountNumber === '' || $ifsc === '') {
-                    $rowErrors[] = 'bank, account_number, and ifsc are required together when entering bank details';
-                } elseif (strlen($accountNumber) < 6 || strlen($accountNumber) > 30) {
+                if (strlen($accountNumber) < 6 || strlen($accountNumber) > 30) {
                     $rowErrors[] = 'account_number must be between 6 and 30 characters';
                 } elseif (strlen($ifsc) !== 11) {
                     $rowErrors[] = 'ifsc must be 11 characters';
