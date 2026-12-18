@@ -20,6 +20,9 @@
                     @include('employees._parity', ['parity' => $deviceParity])
                 </div>
             @endif
+            @if($attendanceRows !== null)
+                <a class="btn pr" href="{{ route('attendance.show', ['employee' => $employee, 'date' => now()->toDateString()]) }}">{{ __('Attendance') }}</a>
+            @endif
             @if($canEdit)
                 <button class="btn" type="button" id="syncBiometrics" data-url="{{ route('employees.biometrics.sync', $employee) }}">{{ __('Sync face & finger') }}</button>
                 <a class="btn" href="{{ route('employees.edit', $employee) }}"><x-i name="pen" :size="14" />{{ __('Edit') }}</a>

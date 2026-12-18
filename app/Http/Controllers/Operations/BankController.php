@@ -7,9 +7,17 @@ use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\CompanyBankAccount;
 use App\Models\PaymentBatch;
 use App\Models\SalarySheet;
+use App\Support\SalarySheetMoney;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class BankController extends Controller
@@ -32,7 +40,7 @@ class BankController extends Controller
         return view('operations.bank.index', [
             'accounts' => CompanyBankAccount::query()->visibleTo($user)->where('company_id', $companyId)->orderByDesc('is_primary')->get(),
             'batches' => PaymentBatch::query()->visibleTo($user)->where('company_id', $companyId)->with(['run', 'sheet', 'account'])->withCount('lines')->latest()->get(),
-            'sheets' => SalarySheet::query()->where('company_id', $companyId)->where('status', 'approved')->latest('id')->get(),
+            'sheets' => SalarySheet::query()->where('company_id', $companyId)->where('status', 'approved')->withCount('lines')->latest('id')->get(),
             'canEdit' => $user->hasPermission('bank_accounts.manage') || $user->hasPermission('payments.release'),
         ]);
     }
@@ -123,38 +131,61 @@ class BankController extends Controller
         $batch->update(['status' => 'exported']);
 
         $filename = $batch->sheet
-            ? 'salary-'.$batch->sheet->starts_on->format('Y-m-d').'.csv'
-            : 'salary-'.($batch->run?->period_year ?? 'file').'-'.str_pad((string) ($batch->run?->period_month ?? 0), 2, '0', STR_PAD_LEFT).'.csv';
+            ? 'salary-payout-'.$batch->sheet->starts_on->format('Y-m-d').'.xlsx'
+            : 'salary-payout-'.($batch->run?->period_year ?? 'file').'-'.str_pad((string) ($batch->run?->period_month ?? 0), 2, '0', STR_PAD_LEFT).'.xlsx';
 
-        return response()->streamDownload(function () use ($batch): void {
-            $out = fopen('php://output', 'w');
-            fputcsv($out, ['Bulk salary transfer. Each amount is that person\'s salary net, from the company account to their account. Upload this file to the bank.']);
-            fputcsv($out, ['From account', $batch->account->label, $batch->account->masked_account, $batch->account->ifsc]);
-            fputcsv($out, ['Account holder', $batch->account->account_holder]);
-            fputcsv($out, ['Branch', $batch->account->branch_name]);
-            fputcsv($out, ['GST', $batch->account->gst_number]);
-            fputcsv($out, ['Scheduled on', $batch->scheduled_on->toDateString()]);
-            fputcsv($out, []);
-            fputcsv($out, ['Employee code', 'Name', 'Amount INR', 'Account last 4', 'IFSC', 'Note', 'Beneficiary', 'Account number', 'Branch', 'Debit account', 'Debit IFSC']);
-            $debit = $batch->account->account_number;
-            foreach ($batch->lines as $line) {
-                $bank = $line->employee?->activeBankAccount;
-                fputcsv($out, [
-                    $line->employee?->employee_code,
-                    $line->employee?->full_name,
-                    $line->amount,
-                    $line->account_last4,
-                    $bank?->ifsc,
-                    $line->account_last4 ? '' : 'No active employee bank account',
-                    $bank?->beneficiary_name,
-                    $bank?->account_number,
-                    $bank?->branch_name,
-                    $debit,
-                    $batch->account->ifsc,
-                ]);
-            }
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv']);
+        $book = new Spreadsheet;
+        $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
+        $tab = $book->getActiveSheet();
+        $tab->setTitle('Payout');
+        $headers = [
+            'Employee Code',
+            'Name',
+            'Account Holder Name',
+            'IFSC Code',
+            'Account Number',
+            'Net Salary',
+        ];
+        foreach ($headers as $index => $header) {
+            $tab->setCellValue([$index + 1, 1], $header);
+        }
+        $tab->getStyle('A1:F1')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E10613']],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
+        ]);
+        $tab->getRowDimension(1)->setRowHeight(22);
+
+        $row = 2;
+        foreach ($batch->lines as $line) {
+            $person = $line->employee;
+            $bank = $person?->activeBankAccount;
+            $tab->setCellValueExplicit('A'.$row, (string) ($person?->employee_code ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('B'.$row, (string) ($person?->full_name ?? ''));
+            $tab->setCellValue('C'.$row, (string) ($bank?->beneficiary_name ?? ''));
+            $tab->setCellValueExplicit('D'.$row, (string) ($bank?->ifsc ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValueExplicit('E'.$row, (string) ($bank?->account_number ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('F'.$row, SalarySheetMoney::up($line->amount));
+            $row++;
+        }
+
+        if ($row > 2) {
+            $last = $row - 1;
+            $tab->getStyle('A1:F'.$last)->applyFromArray([
+                'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'E4E4EE']]],
+            ]);
+            $tab->getStyle('F2:F'.$last)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_NUMBER_COMMA_SEPARATED1);
+            $tab->getStyle('F2:F'.$last)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        }
+        foreach (range('A', 'F') as $column) {
+            $tab->getColumnDimension($column)->setAutoSize(true);
+        }
+
+        return response()->streamDownload(function () use ($book): void {
+            (new Xlsx($book))->save('php://output');
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
     }
 
     private function keepOnePrimary(int $companyId): void

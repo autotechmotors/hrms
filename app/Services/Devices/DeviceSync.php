@@ -573,6 +573,8 @@ class DeviceSync
             'punch_in' => $clocks['in'],
             'punch_out' => $clocks['out'],
             'source' => 'device',
+            'in_edited' => false,
+            'out_edited' => false,
             'status' => $day->status ?: 'absent',
         ])->save();
         $this->calculator->recalculate($employee, $date);

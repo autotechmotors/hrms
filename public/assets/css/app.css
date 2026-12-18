@@ -434,6 +434,124 @@ a {
   grid-template-columns: repeat(6, minmax(0, 1fr))
 }
 
+.bk-page {
+  display: grid;
+  gap: 16px
+}
+
+.bk-ops {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap
+}
+
+.bk-stats {
+  margin: 0
+}
+
+.bk-page .ph h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px
+}
+
+.bk-i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #b9b9c6;
+  border-radius: 50%;
+  background: #fff;
+  color: #6e6e80;
+  font: italic 700 11px/1 Georgia, serif;
+  cursor: pointer;
+  vertical-align: middle
+}
+
+.bk-i:hover,
+.bk-i.is-on {
+  border-color: #E10613;
+  color: #E10613
+}
+
+.bk-tipbox {
+  display: none
+}
+
+.bk-tip {
+  position: absolute;
+  z-index: 2000;
+  min-width: 260px;
+  max-width: 360px;
+  padding: 12px 14px;
+  border: 1px solid #ececf1;
+  border-radius: 12px;
+  background: #fff;
+  color: #1f1f2b;
+  box-shadow: 0 10px 30px rgba(20, 20, 40, .18);
+  font-size: 13px;
+  line-height: 1.4
+}
+
+.bk-tip > b {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 13px
+}
+
+.bk-tip .bk-tiprow {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 6px 0;
+  border-top: 1px solid #f0f0f4
+}
+
+.bk-tip .bk-tiprow em {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #E10613;
+  color: #fff;
+  font: 700 11px/1 Calibri, sans-serif;
+  font-style: normal
+}
+
+.bk-tip .bk-tiprow span b {
+  display: inline
+}
+
+html[data-theme="dark"] .bk-tip,
+html[data-theme="dark"] .bk-i {
+  background: #1c161a;
+  border-color: rgba(255, 255, 255, .14);
+  color: #f1eef0
+}
+
+.bk-panel>header {
+  align-items: flex-start;
+  gap: 12px
+}
+
+.bk-panel>header h3 {
+  margin: 0;
+  font-size: 16px
+}
+
+.bk-panel>header p {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+  font-weight: 500
+}
+
 .bk-form {
   align-items: end;
   margin-bottom: 0
@@ -447,6 +565,158 @@ a {
 
 .bk-form .mb-3 {
   margin-bottom: 0
+}
+
+.bk-form-act {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: end
+}
+
+.bk-empty {
+  text-align: center;
+  padding: 36px 16px;
+  border: 1px dashed var(--bd);
+  border-radius: 12px;
+  background: var(--as, #faf8f9)
+}
+
+.bk-empty b {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 15px
+}
+
+.bk-empty p {
+  margin: 0 0 14px;
+  color: var(--mu)
+}
+
+.bk-accounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px
+}
+
+.bk-account {
+  padding: 14px;
+  border: 1px solid var(--bd);
+  border-radius: 14px;
+  background: #fff
+}
+
+.bk-account.is-primary {
+  border-color: rgba(225, 6, 19, .35);
+  box-shadow: inset 3px 0 0 #E10613
+}
+
+.bk-account-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 12px
+}
+
+.bk-account-top h4 {
+  margin: 0;
+  font-size: 15px
+}
+
+.bk-account-top p {
+  margin: 2px 0 0;
+  color: var(--mu);
+  font-size: 13px
+}
+
+.bk-account-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+  margin: 0
+}
+
+.bk-account-meta dt {
+  color: var(--mu);
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .04em
+}
+
+.bk-account-meta dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-weight: 650
+}
+
+.bk-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em
+}
+
+.bk-files table {
+  width: 100%;
+  min-width: 720px
+}
+
+.bk-period {
+  display: block
+}
+
+.bk-sub {
+  display: block;
+  color: var(--mu);
+  font-weight: 500;
+  margin-top: 2px
+}
+
+.bk-amt {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap
+}
+
+.bk-row-act {
+  text-align: right;
+  white-space: nowrap
+}
+
+.bk-modal-sub {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 13px
+}
+
+.bk-modal-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px
+}
+
+.bk-hint {
+  margin: -4px 0 12px
+}
+
+html[data-theme="dark"] .bk-account,
+html[data-theme="dark"] .bk-empty {
+  background: #1c161a;
+  border-color: rgba(255, 255, 255, .14)
+}
+
+@media (max-width:700px) {
+  .bk-stats {
+    grid-template-columns: 1fr 1fr
+  }
+
+  .bk-modal-grid {
+    grid-template-columns: 1fr
+  }
+
+  .bk-form-act {
+    grid-column: 1 / -1
+  }
 }
 
 .card {

@@ -12,9 +12,9 @@ Only one company account is primary. Saving a new account as primary clears the 
 
 ## Bulk payment file
 
-A new file needs an approved salary sheet, a company bank account, and a schedule date. Pending sheets do not appear. Each line is that person’s sheet net, from the company account into that person’s active payout account. A person with no active account still gets a line. The CSV note is `No active employee bank account`. The batch starts as draft. Download marks it exported. HRMS does not send money. Upload the CSV to the bank.
+A new file needs an approved salary sheet, a company bank account, and a schedule date. Pending sheets do not appear. Each line is that person’s sheet net, from the company account into that person’s active payout account. A person with no active account still gets a line (blank bank fields). The batch starts as draft. Download marks it exported. HRMS does not send money. Upload the Excel at the bank.
 
-CSV keeps the original columns first: employee code, name, amount, account last 4, IFSC, note. After those: beneficiary, account number, branch, debit account, debit IFSC. Header rows also carry the company account holder, branch, and GST. Older files built from a payroll run can still be downloaded.
+Download is an `.xlsx` with one Payout sheet and these columns only: Employee Code, Name, Account Holder Name, IFSC Code, Account Number, Net Salary. Net Salary is rounded up to a whole rupee, same as the salary sheet grid. Account number and IFSC are stored as text so leading zeros stay.
 
 ## Code
 
@@ -30,4 +30,4 @@ Page view: `bank.view`, `bank_accounts.view`, `bank_accounts.manage`, or `paymen
 
 ## Visual
 
-Account numbers and amounts stay on solid surfaces. Under 700px, batch tables scroll inside `.tw`.
+The `/bank` screen has a KPI strip, prepare form, company account cards, and payment files. How-to steps sit behind an **i** next to the title (hover or click). Account numbers and amounts stay on solid surfaces. Primary account cards use a red inset edge. Under 700px, batch tables scroll inside `.tw`. Empty states point to the next action. Account create and Excel download stay normal HTTP (not ajax).

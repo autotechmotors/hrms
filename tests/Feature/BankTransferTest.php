@@ -105,15 +105,34 @@ class BankTransferTest extends TestCase
         ])->assertRedirect()->assertSessionHas('success');
 
         $batchId = PaymentBatch::query()->value('id');
-        $csv = $this->actingAsScoped($accounts)->get(route('bank.export', $batchId))->assertOk()->streamedContent();
+        $response = $this->actingAsScoped($accounts)->get(route('bank.export', $batchId))->assertOk();
+        $response->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        $this->assertStringContainsString('.xlsx', (string) $response->headers->get('content-disposition'));
 
-        $this->assertStringContainsString('Employee code', $csv);
-        $this->assertStringContainsString('Debit account', $csv);
-        $this->assertStringContainsString('BNK1', $csv);
-        $this->assertStringContainsString('18000.50', $csv);
-        $this->assertStringContainsString('111122223333', $csv);
-        $this->assertStringContainsString('555566667779', $csv);
-        $this->assertStringContainsString('No active employee bank account', $csv);
-        $this->assertStringContainsString('BNK2', $csv);
+        $tmp = tempnam(sys_get_temp_dir(), 'bk');
+        file_put_contents($tmp, $response->streamedContent());
+        try {
+            $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp);
+            $tab = $book->getActiveSheet();
+            $this->assertSame('Employee Code', $tab->getCell('A1')->getValue());
+            $this->assertSame('Name', $tab->getCell('B1')->getValue());
+            $this->assertSame('Account Holder Name', $tab->getCell('C1')->getValue());
+            $this->assertSame('IFSC Code', $tab->getCell('D1')->getValue());
+            $this->assertSame('Account Number', $tab->getCell('E1')->getValue());
+            $this->assertSame('Net Salary', $tab->getCell('F1')->getValue());
+            $this->assertSame('BNK1', $tab->getCell('A2')->getValue());
+            $this->assertSame('Ravi Solanki', $tab->getCell('C2')->getValue());
+            $this->assertSame('EXAM0001111', $tab->getCell('D2')->getValue());
+            $this->assertSame('111122223333', $tab->getCell('E2')->getValue());
+            $this->assertSame(18001.0, (float) $tab->getCell('F2')->getValue());
+            $this->assertSame('BNK2', $tab->getCell('A3')->getValue());
+            $this->assertSame('', (string) $tab->getCell('E3')->getValue());
+            $this->assertSame(9000.0, (float) $tab->getCell('F3')->getValue());
+        } finally {
+            @unlink($tmp);
+        }
+
+        $page = $this->actingAsScoped($accounts)->get(route('bank.index'))->assertOk();
+        $page->assertSee('bk-i', false)->assertSee('Download Excel');
     }
 }
