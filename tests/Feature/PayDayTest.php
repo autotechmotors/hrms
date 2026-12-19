@@ -519,6 +519,36 @@ class PayDayTest extends TestCase
         return $structure;
     }
 
+    public function test_arriving_before_the_shift_start_is_overtime(): void
+    {
+        $org = $this->makeCompany('OTE');
+        $employee = $this->makeEmployee($org, 'OTE1');
+        $this->paySalary($employee, $this->structure($org), 25000);
+        DepartmentWorkHour::query()->create([
+            'department_id' => $org['department']->id,
+            'hours_per_day' => 9,
+            'weekday_start' => '09:00:00',
+            'weekday_end' => '18:00:00',
+            'weekday_break_start' => '13:00:00',
+            'weekday_break_end' => '14:00:00',
+        ]);
+        AttendanceDay::query()->create([
+            'employee_id' => $employee->id,
+            'work_date' => '2026-12-03',
+            'punch_in' => '08:48:00',
+            'punch_out' => '18:05:00',
+            'status' => 'present',
+            'source' => 'manual',
+        ]);
+
+        $pay = app(PayDayMath::class)->range($employee, Carbon::parse('2026-12-03'), Carbon::parse('2026-12-03'));
+
+        $this->assertSame(0, $pay['late_minutes']);
+        $this->assertSame(17, $pay['overtime_minutes']);
+        $this->assertSame(17, (int) $pay['days']['2026-12-03']['ot_minutes']);
+        $this->assertEqualsWithDelta(round((17 / 60) * (25000 / 31) / 9, 2), $pay['overtime_pay'], 0.02);
+    }
+
     public function test_overtime_is_after_the_shift_end_and_does_not_change_late(): void
     {
         $org = $this->makeCompany('OT');

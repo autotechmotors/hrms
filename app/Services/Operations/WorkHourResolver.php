@@ -459,7 +459,8 @@ class WorkHourResolver
     }
 
     /**
-     * Overtime starts at this date’s window end until the out face.
+     * Overtime after the shift runs from this date’s window end until the out face.
+     * Minutes before the window start are overtime too.
      * Monday–Saturday uses that kind’s weekday end. Sunday on uses the Sunday
      * window end (for example 13:00), not the longer Monday–Saturday end.
      * The hour rate still uses Monday–Saturday length via standard_minutes.

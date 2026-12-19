@@ -30,7 +30,7 @@ The OUT date never decides the attendance date. Nothing is split at 12:00 AM.
 
 ## Overtime
 
-Time after the shift end, and any whole session that ends before the shift starts, is overtime. It stays on the IN date. A night session after a day shift is all overtime on the day it started. Office gate pass time is taken out. Sunday and holiday rules are unchanged, and overtime still needs the same pay rules as before.
+Time before the shift starts, and time after the shift end, is overtime. An early morning IN that continues into the shift still pays those minutes before the start. A whole session that ends before the start is overtime too. It stays on the IN date. A night session after a day shift is all overtime on the day it started. Office gate pass time is taken out. Sunday and holiday rules are unchanged, and overtime still needs the same pay rules as before.
 
 ## Cuts
 

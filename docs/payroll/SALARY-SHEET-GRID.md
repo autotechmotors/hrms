@@ -6,7 +6,7 @@ Screen: `salary-sheets/{id}`. One grid per person, one column per date.
 Under each date a small fraction shows the words **Day** over **Night**, never minutes. A session is night when its IN is from 18:00 to 04:59, otherwise day. A part with no session shows `-`, so a night-only date shows `-` over `Night`. Both stay on the IN date.
 
 ## Rows
-- Check-In and Check-Out show AM / PM. Attended shows minutes (`535 m`). OT and Sessions show minutes, never hours.
+- Check-In and Check-Out show AM / PM. Attended shows minutes (`535 m`). OT and Sessions show minutes, never hours. OT includes minutes before the shift start and minutes after the shift end.
 - Cutoff ₹ shows `−₹9`, with an **i** button. Hover or click it for the reason and minutes.
 - OT ₹ shows `+₹1,601`, with an **i** button for the session and extra minutes.
 - Net ₹ = Day pay − Cutoff + OT.

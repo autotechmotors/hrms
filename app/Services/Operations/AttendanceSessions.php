@@ -531,7 +531,8 @@ class AttendanceSessions
     }
 
     /**
-     * Time worked beyond the shift: after the shift end, plus any session that sits wholly before the shift starts.
+     * Time worked beyond the shift: minutes before the shift starts, plus minutes after the shift end.
+     * A whole session before the start, or an early IN that continues into the shift, both count.
      * Office gate passes keep the time they already count as working time.
      *
      * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
@@ -552,26 +553,47 @@ class AttendanceSessions
             $in = $session['in'];
             $out = $session['out'];
             $minutes = 0;
-            if ($out->lessThanOrEqualTo($start)) {
-                $minutes = (int) round($in->diffInMinutes($out, true));
-            } elseif ($out->greaterThan($finish)) {
-                $from = $in->greaterThan($finish) ? $in : $finish;
-                $minutes = (int) round($from->diffInMinutes($out, true));
-                foreach ($passes as $pass) {
-                    if (! $pass->isOfficeWork() || $pass->out_at === null) {
-                        continue;
-                    }
-                    $left = $pass->out_at->copy()->timezone(self::ZONE);
-                    $back = $pass->in_at ? $pass->in_at->copy()->timezone(self::ZONE) : $out->copy();
-                    $minutes -= $this->overlap($left, $back, $from, $out);
+
+            if ($in->lessThan($start)) {
+                $earlyEnd = $out->lessThan($start) ? $out->copy() : $start->copy();
+                if ($earlyEnd->greaterThan($in)) {
+                    $minutes += $this->extraSlice($in, $earlyEnd, $passes);
                 }
             }
+
+            if ($out->greaterThan($finish)) {
+                $from = $in->greaterThan($finish) ? $in->copy() : $finish->copy();
+                if ($out->greaterThan($from)) {
+                    $minutes += $this->extraSlice($from, $out, $passes);
+                }
+            }
+
             if ($minutes > 0) {
-                $rows[] = ['index' => $index, 'minutes' => max(0, $minutes)];
+                $rows[] = ['index' => $index, 'minutes' => $minutes];
             }
         }
 
         return $rows;
+    }
+
+    /**
+     * Minutes in [from, to], minus any office gate-pass overlap in that slice.
+     *
+     * @param  Collection<int, \App\Models\GatePass>  $passes
+     */
+    protected function extraSlice(Carbon $from, Carbon $to, Collection $passes): int
+    {
+        $minutes = (int) round($from->diffInMinutes($to, true));
+        foreach ($passes as $pass) {
+            if (! $pass->isOfficeWork() || $pass->out_at === null) {
+                continue;
+            }
+            $left = $pass->out_at->copy()->timezone(self::ZONE);
+            $back = $pass->in_at ? $pass->in_at->copy()->timezone(self::ZONE) : $to->copy();
+            $minutes -= $this->overlap($left, $back, $from, $to);
+        }
+
+        return max(0, $minutes);
     }
 
     protected function overlap(Carbon $from, Carbon $to, Carbon $start, Carbon $end): int

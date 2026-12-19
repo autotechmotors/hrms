@@ -64,7 +64,7 @@ overtime pay = overtime hours × hour rate
 
 Full shift hours are the Monday–Saturday length of that day’s kind. 09:00–18:00 is 9 hours. If that rate makes one hour 100, nine extra hours are 900. A 30-day month divides by 30. A 31-day month divides by 31. February uses 28 or 29.
 
-Overtime pay is a separate line from the day pay. It does not change the late, early, or personal cutoff. Factory-work time is not overtime and is not a cutoff. Time inside the window is not overtime. Staying past the end without an OUT is overtime until the OUT arrives. Arriving early is not overtime.
+Overtime pay is a separate line from the day pay. It does not change the late, early, or personal cutoff. Factory-work time is not overtime and is not a cutoff. Time inside the window is not overtime. Staying past the end without an OUT is overtime until the OUT arrives. Minutes before the window start are overtime, including an early morning IN that continues into the shift. Example: start 09:00, IN 08:48, OUT 18:05 → 12 minutes early plus 5 minutes after the end.
 
 ## Where it shows
 
@@ -104,3 +104,4 @@ Update `docs/attendance/REGISTER.md`, `docs/attendance/GATE-PASS.md`, and `docs/
 - IN 24 Nov 10:00, OUT 25 Nov 07:00: overtime from 24 Nov 18:00 to 25 Nov 07:00, on the attendance row and on the overtime section.
 - Sunday hour rate uses the full 09:00–18:00 length; overtime minutes start after the Sunday window end (for example 13:00).
 - Sunday 08:00–13:00, OUT 15:00: full day pay + 2 hours overtime.
+- Weekday start 09:00, IN 08:48, OUT 18:00: 12 minutes overtime.

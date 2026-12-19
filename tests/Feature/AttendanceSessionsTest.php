@@ -446,6 +446,7 @@ class AttendanceSessionsTest extends TestCase
         $this->assertSame(2, substr_count($second->json('html'), 'class="sg-man"'), 'both edited times show M');
         $this->assertTrue($this->day($employee, '2026-12-01')->in_edited);
         $this->assertTrue($this->day($employee, '2026-12-01')->out_edited);
+        $this->assertStringContainsString('255 m', $second->json('html'), '45 m before 09:00 plus 210 m after 18:00');
 
         // Check-In after the check-out is refused.
         $this->actingAsScoped($admin)

@@ -69,7 +69,7 @@
                     <div>
                         <h3>{{ __('Attendance record') }}</h3>
                         <p>In and Out are the shift. Gate pass opens the approved passes for that date. Overtime is the time
-                            after the shift end until the out face.</p>
+                            before the shift start, and the time after the shift end until the out face.</p>
                     </div>
                 </header>
                 <div class="tw">

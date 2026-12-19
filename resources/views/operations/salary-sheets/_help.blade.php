@@ -19,7 +19,7 @@
                 <li>A missing punch on a working day cuts the whole day.</li>
                 <li>A public holiday and a person’s own paid day pay the full day.</li>
                 <li>Unpaid leave pays nothing.</li>
-                <li>Overtime after the shift end is a separate line.</li>
+                <li>Overtime before the shift start, and after the shift end, is a separate line.</li>
                 <li>An advance is taken in full when its date falls inside this range.</li>
                 <li>Excel and PDF next to a name download that person’s full sheet.</li>
             </ul>
