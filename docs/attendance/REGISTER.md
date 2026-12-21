@@ -38,5 +38,6 @@ The signed-in person sees their own attendance and every person below them in th
 - `app/Services/Operations/AttendanceCalculator.php` — do not change the math
 - Auto calculate: `docs/attendance/AUTO-CALCULATE.md`
 - Out must match punches: `docs/attendance/KEEP-OUT.md`
+- In and Out doors: `docs/attendance/DOOR-CLOCKS.md`
 
 Calculation, recalculate, rules, selfie storage, and device ingest stay. Office-work gate pass is the exception: those hours stay in the day. See `docs/attendance/GATE-PASS.md`, `docs/prompts/HRMS-FREEZE.md`, and `docs/devices/TERMINALS.md`.

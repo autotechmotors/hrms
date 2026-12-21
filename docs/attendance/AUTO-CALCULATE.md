@@ -25,6 +25,7 @@ The attendance day must fill itself. Do not leave the plant on **Not calculated*
 - Empty `manual` absents that still have punches (no typed clocks, no edit flags)
 - Punch days that have an IN and no session row
 - Same-day open ghost after a closed OUT (when pairing rules drop it)
+- A punch on the IN door stored as Out, or a punch on the OUT door stored as In
 
 Settings → Rebuild from saved punches still runs date by date for a chosen range.
 

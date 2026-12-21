@@ -46,8 +46,8 @@
                     $badge = $statusClass[$statusKey] ?? '';
                     $label = $statusLabels[$statusKey] ?? str_replace('_', ' ', $statusKey);
                     $rows = $punches->get($employee->id, collect());
-                    $inPunch = $rows->firstWhere('direction', 'in') ?? $rows->first();
-                    $outPunch = $rows->where('direction', 'out')->last();
+                    $inPunch = $rows->first(fn ($punch) => $punch->device?->punch_role !== 'out' && $punch->direction === 'in');
+                    $outPunch = $rows->last(fn ($punch) => $punch->device?->punch_role !== 'in' && ($punch->device?->punch_role === 'out' || $punch->direction === 'out'));
                     $portrait = $portraits->get($employee->id);
                     $cards = $gates[$employee->id] ?? ($gates->get($employee->id) ?? []);
                     $outMinute = $day?->punch_out ? \Carbon\Carbon::parse($day->punch_out)->format('H:i') : '';
@@ -182,8 +182,8 @@
                         </td>
                         @php
                             $rows = $punches->get($employee->id, collect());
-                            $inPunch = $rows->firstWhere('direction', 'in') ?? $rows->first();
-                            $outPunch = $rows->where('direction', 'out')->last();
+                            $inPunch = $rows->first(fn ($punch) => $punch->device?->punch_role !== 'out' && $punch->direction === 'in');
+                            $outPunch = $rows->last(fn ($punch) => $punch->device?->punch_role !== 'in' && ($punch->device?->punch_role === 'out' || $punch->direction === 'out'));
                             $cards = $gates[$employee->id] ?? ($gates->get($employee->id) ?? []);
                             $outMinute = $day?->punch_out ? \Carbon\Carbon::parse($day->punch_out)->format('H:i') : '';
                             $outShown = $formatTime($day?->punch_out);

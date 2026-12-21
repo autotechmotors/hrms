@@ -10,6 +10,7 @@ use App\Models\AttendanceSession;
 use App\Models\AttendancePunchSkip;
 use App\Models\AttendanceRule;
 use App\Models\Department;
+use App\Models\Device;
 use App\Models\Employee;
 use App\Models\EmployeeCredential;
 use App\Models\GatePass;
@@ -310,8 +311,8 @@ class AttendanceController extends Controller
             $day = $days->get($employee->id);
             $list = $punches->get($employee->id, collect());
             $cards = $gates->get($employee->id, []);
-            $inPunch = $list->firstWhere('direction', 'in') ?? $list->first();
-            $outPunch = $list->where('direction', 'out')->last();
+            $inPunch = $this->doorIn($list);
+            $outPunch = $this->doorOut($list);
             $status = $this->dayStatus($day);
             $rows[(string) $employee->id] = [
                 'photo' => $portraits->get($employee->id),
@@ -594,7 +595,8 @@ class AttendanceController extends Controller
         $face = $employee->credentials->first(fn (EmployeeCredential $item) => $item->kind === 'face' && StoredImage::mimeOf($item->content));
         $faceUrl = $face ? route('attendance.credential.photo', $face) : null;
         $punches = AttendancePunch::query()
-            ->select(['id', 'employee_id', 'gate_pass_id', 'punched_at', 'direction'])
+            ->with('device:id,punch_role')
+            ->select(['id', 'employee_id', 'device_id', 'gate_pass_id', 'punched_at', 'direction'])
             ->selectRaw('(CASE WHEN image IS NOT NULL THEN 1 ELSE 0 END) as has_image')
             ->where('employee_id', $employee->id)
             ->whereBetween('punched_at', [$start->copy()->startOfDay(), $end->copy()->endOfDay()])
@@ -629,31 +631,37 @@ class AttendanceController extends Controller
             $list = app(DeviceSync::class)->collapse($punches->get($date, collect())->values());
             $dayPasses = $passes->get($date, collect());
             $day = $storedDays->get($date);
-            $inPunch = $list->firstWhere('direction', 'in') ?? $list->first();
+            // In comes only from an IN scan. An OUT-only day must not show the OUT time as In.
+            $inPunch = $this->doorIn($list);
+            $outPunch = $this->doorOut($list);
             $status = $this->dayStatus($day);
             $entry = $this->shotFor($inPunch, $faceUrl);
             $sessions = $sessionsByDay->get($date, collect());
             $overtime = app(PayDayMath::class)->overtimeLabel($employee, Carbon::parse($date), $day, $dayPasses, $sessions);
             $extra = $overtime ? app(PayDayMath::class)->overtimeOn($employee, Carbon::parse($date), $day, $dayPasses, $sessions)['sessions'] : [];
+            $shiftOut = $this->shiftClockOut($day?->punch_out, $passes->get($date, collect()));
+            if ($shiftOut === null && $outPunch && ! $day?->punch_in) {
+                $shiftOut = Clock::time($outPunch->punched_at);
+            }
 
             return [
                 'date' => $date,
                 'label' => Carbon::parse($date)->format('D, d M'),
                 'in' => $day?->punch_in ? Clock::time($day->punch_in) : ($inPunch ? Clock::time($inPunch->punched_at) : null),
-                'out' => $shiftOut = $this->shiftClockOut($day?->punch_out, $passes->get($date, collect())),
+                'out' => $shiftOut,
                 'passes' => $this->gateCardList($dayPasses, $shots),
                 'overtime' => $overtime,
                 'sessions' => $this->sessionRows($sessions, $extra),
                 'timeline' => $this->timelineRows($sessions, $dayPasses, $extra),
                 'session_count' => $sessions->count(),
-                'worked' => $shiftOut ? $this->workedLabel($day?->minutes_worked) : null,
+                'worked' => ($day?->punch_in && $day?->punch_out) ? $this->workedLabel($day?->minutes_worked) : null,
                 'status' => $status['label'],
                 'status_class' => $status['class'],
                 'mark' => $this->entryMark($day),
                 'in_photo' => $entry['photo'],
                 'in_note' => $entry['note'],
                 'in_input' => Clock::input($day?->punch_in ?: $inPunch?->punched_at),
-                'out_input' => $shiftOut ? Clock::input($day?->punch_out) : '',
+                'out_input' => $day?->punch_out ? Clock::input($day->punch_out) : '',
                 'punches' => $list->map(fn (AttendancePunch $punch) => [
                     'time' => Clock::time($punch->punched_at),
                     'direction' => $this->punchLabel($punch, $dayPasses),
@@ -835,13 +843,46 @@ class AttendanceController extends Controller
         }
 
         return AttendancePunch::query()
-            ->select(['id', 'employee_id', 'punched_at', 'direction'])
+            ->with('device:id,punch_role')
+            ->select(['id', 'employee_id', 'device_id', 'punched_at', 'direction'])
             ->selectRaw('(CASE WHEN image IS NOT NULL THEN 1 ELSE 0 END) as has_image')
             ->whereIn('employee_id', $employeeIds)
             ->whereBetween('punched_at', [$date->copy()->startOfDay(), $date->copy()->endOfDay()])
             ->orderBy('punched_at')
             ->get()
             ->groupBy('employee_id');
+    }
+
+    /**
+     * In photo and In fallback come from an entry scan, never from the OUT door.
+     *
+     * @param  Collection<int, AttendancePunch>  $punches
+     */
+    protected function doorIn(Collection $punches): ?AttendancePunch
+    {
+        return $punches->first(function (AttendancePunch $punch): bool {
+            if ($punch->device?->punch_role === Device::ROLE_OUT) {
+                return false;
+            }
+
+            return $punch->direction === 'in';
+        });
+    }
+
+    /**
+     * Out photo comes from the OUT door. An IN door scan is never the Out.
+     *
+     * @param  Collection<int, AttendancePunch>  $punches
+     */
+    protected function doorOut(Collection $punches): ?AttendancePunch
+    {
+        return $punches->last(function (AttendancePunch $punch): bool {
+            if ($punch->device?->punch_role === Device::ROLE_IN) {
+                return false;
+            }
+
+            return $punch->device?->punch_role === Device::ROLE_OUT || $punch->direction === 'out';
+        });
     }
 
     protected function imageResponse(?string $stored): Response

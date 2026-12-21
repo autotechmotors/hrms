@@ -21,6 +21,7 @@ The OUT date never decides the attendance date. Nothing is split at 12:00 AM.
 ## Pairing rules
 
 - Punches of the window D−2 … D+2 are ordered by time. Gate pass punches (`gate_pass_id`) are left out. A gate pass stays inside the session.
+- Same-visit collapse is per device. An IN door scan and an OUT door scan a few seconds apart stay two punches. The IN door is always In. The OUT door is always Out.
 - An IN with no active session opens one. A second IN while one is active is a duplicate and is ignored.
 - An OUT closes the active session. An OUT with nothing active is an orphan and is ignored.
 - Device role decides IN or OUT. A device with no role uses the shift-end window. A `both` door is an entry door: it opens sessions like IN and never closes one by role alone.

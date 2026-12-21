@@ -604,6 +604,29 @@ class DeviceSync
             $jobs[$key] = [(int) $row->employee_id, $date];
         }
 
+        $flipped = DB::table('attendance_punches as punches')
+            ->join('devices', 'devices.id', '=', 'punches.device_id')
+            ->whereIn('punches.employee_id', $ids->all())
+            ->whereNull('punches.gate_pass_id')
+            ->where('punches.punched_at', '>=', $fromDay->toDateTimeString())
+            ->where('punches.punched_at', '<', $toDay->copy()->addDay()->toDateTimeString())
+            ->where(function ($query): void {
+                $query->where(function ($in): void {
+                    $in->where('devices.punch_role', 'in')->where('punches.direction', '!=', 'in');
+                })->orWhere(function ($out): void {
+                    $out->where('devices.punch_role', 'out')->where('punches.direction', '!=', 'out');
+                });
+            })
+            ->selectRaw('punches.employee_id, DATE(punches.punched_at) as work_date')
+            ->groupByRaw('punches.employee_id, DATE(punches.punched_at)')
+            ->get();
+
+        foreach ($flipped as $row) {
+            $date = (string) $row->work_date;
+            $key = $row->employee_id.'|'.$date;
+            $jobs[$key] = [(int) $row->employee_id, $date];
+        }
+
         AttendanceSession::query()
             ->whereIn('employee_id', $ids)
             ->whereDate('work_date', '>=', $fromDay->toDateString())

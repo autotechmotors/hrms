@@ -451,6 +451,82 @@ class AttendanceSessionsTest extends TestCase
         $this->assertSame(120, (int) $cell['gap']);
     }
 
+    public function test_an_out_only_day_does_not_show_the_out_time_as_in(): void
+    {
+        $employee = $this->makeEmployee($this->org, 'OUTONLY');
+        $this->feed($employee, [
+            ['2026-12-04 19:28:15', 'out'],
+            ['2026-12-04 19:28:16', 'out'],
+        ]);
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+
+        $day = collect($this->actingAsScoped($hr)
+            ->getJson(route('attendance.employee.feed', ['employee' => $employee, 'date' => '2026-12-04']))
+            ->assertOk()
+            ->json('days'))
+            ->firstWhere('date', '2026-12-04');
+
+        $this->assertNull($day['in']);
+        $this->assertSame('07:28 PM', $day['out']);
+        $this->assertSame('Absent', $day['status']);
+        $this->assertNull($day['worked']);
+        $this->assertSame('absent', $this->day($employee, '2026-12-04')?->status);
+        $this->assertNull($this->day($employee, '2026-12-04')?->punch_in);
+    }
+
+    public function test_an_out_door_scan_closes_even_when_an_entry_scan_is_seconds_earlier(): void
+    {
+        $employee = $this->makeEmployee($this->org, 'MIX1');
+        $both = Device::query()->create([
+            'company_id' => $this->org['company']->id,
+            'name' => 'BOTH',
+            'register_id' => 'SES-BOTH-MIX',
+            'punch_role' => Device::ROLE_BOTH,
+            'status' => 'online',
+        ]);
+
+        AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $both->id,
+            'punched_at' => Carbon::parse('2026-12-03 04:45:02', 'Asia/Kolkata'),
+            'direction' => 'in',
+            'external_key' => 'mix|in|1',
+        ]);
+        AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $both->id,
+            'punched_at' => Carbon::parse('2026-12-03 08:58:28', 'Asia/Kolkata'),
+            'direction' => 'in',
+            'external_key' => 'mix|in|2',
+        ]);
+        // Old pairing could relabel the OUT door as in and merge it with the entry.
+        AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $this->out->id,
+            'punched_at' => Carbon::parse('2026-12-03 08:59:16', 'Asia/Kolkata'),
+            'direction' => 'in',
+            'external_key' => 'mix|out|1',
+        ]);
+        AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $this->out->id,
+            'punched_at' => Carbon::parse('2026-12-03 08:59:17', 'Asia/Kolkata'),
+            'direction' => 'in',
+            'external_key' => 'mix|out|2',
+        ]);
+
+        $this->apply($employee, '2026-12-03');
+
+        $session = $this->sessionsOn($employee, '2026-12-03')->first();
+        $this->assertNotNull($session);
+        $this->assertSame('08:59:16', $session->out_at->timezone('Asia/Kolkata')->format('H:i:s'));
+        $this->assertSame('08:59:16', $this->day($employee, '2026-12-03')->punch_out);
+        $this->assertSame(
+            ['out', 'out'],
+            AttendancePunch::query()->where('employee_id', $employee->id)->where('device_id', $this->out->id)->orderBy('id')->pluck('direction')->all()
+        );
+    }
+
     public function test_the_attendance_page_shows_every_session(): void
     {
         $employee = $this->makeEmployee($this->org, 'PAGE1');

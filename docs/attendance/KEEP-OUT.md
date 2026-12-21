@@ -14,7 +14,7 @@ Problem this note freezes: the punch log shows an Out, but the day tile and the 
 - OUT door closes. IN / `both` opens. No-role uses the out window.
 - Same-day bounce within 5 minutes after OUT → ignore for a new session.
 - Post-shift reopen + next-day entry already in the punch window → do not keep an open ghost.
-- Salary and the register read `AttendanceDay` / sessions, not the raw punch list alone. The person page may show In from the punch list when the day row is empty; Out must still come from a closed session on the day.
+- Salary and the register read `AttendanceDay` / sessions, not the raw punch list alone. The person page In comes from an entry scan only. An OUT-only day stays Absent. The Out time of that OUT scan may show on the person page, and it does not invent an In.
 
 ## Heal
 

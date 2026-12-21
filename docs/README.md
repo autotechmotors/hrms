@@ -47,6 +47,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `attendance` | `SESSIONS.md` | IN-date sessions: pairing rules, cross-midnight, overtime, gap cut, manual fix, day and salary views |
 | `attendance` | `AUTO-CALCULATE.md` | Open date and punches auto-fill the day; Calculate is force recount only |
 | `attendance` | `KEEP-OUT.md` | Out on the punch log must stay on the day and salary sheet |
+| `attendance` | `DOOR-CLOCKS.md` | In from the entry door, Out from the OUT door, duplicate OUT Thank you |
 | `attendance` | `BREAK-IN-HOURS.md` | Scheduled break stays in attended hours; free zone for personal gate pass only |
 | `shifts` | `ROSTERS.md` | Shifts and rosters |
 | `shifts` | `SCHEDULE.md` | Day and night by date for one person |

@@ -39,6 +39,7 @@ class AttendanceSessions
 
     /**
      * Punches of one visit (taps within SAME_VISIT_SECONDS) become one cluster.
+     * A visit stays on one device. An IN door and an OUT door a few seconds apart are two visits.
      *
      * @param  Collection<int, AttendancePunch>  $punches
      * @return Collection<int, array{start: Carbon, end: Carbon, punches: list<AttendancePunch>}>
@@ -53,6 +54,7 @@ class AttendanceSessions
             $sameVisit = $previous instanceof AttendancePunch
                 && ($at->getTimestamp() - $clusters[$last]['end']->getTimestamp()) < DeviceSync::SAME_VISIT_SECONDS
                 && (int) ($previous->gate_pass_id ?? 0) === (int) ($punch->gate_pass_id ?? 0)
+                && (int) ($previous->device_id ?? 0) === (int) ($punch->device_id ?? 0)
                 && $previous->direction === $punch->direction;
             if ($sameVisit) {
                 $clusters[$last]['punches'][] = $punch;
@@ -124,6 +126,18 @@ class AttendanceSessions
             ->orderBy('punched_at')
             ->orderBy('id')
             ->get();
+
+        // The door decides the side. A later pairing must not turn an OUT scan into an IN.
+        foreach ($punches as $punch) {
+            $door = match ($punch->device?->punch_role) {
+                Device::ROLE_IN => 'in',
+                Device::ROLE_OUT => 'out',
+                default => null,
+            };
+            if ($door !== null) {
+                $punch->direction = $door;
+            }
+        }
 
         $access = app(GatePassAccess::class);
         $date = $day->toDateString();
@@ -234,6 +248,17 @@ class AttendanceSessions
         }
 
         $mine = array_values(array_filter($sessions, fn (array $session) => $session['date'] === $date));
+
+        foreach ($punches as $punch) {
+            $door = match ($punch->device?->punch_role) {
+                Device::ROLE_IN => 'in',
+                Device::ROLE_OUT => 'out',
+                default => null,
+            };
+            if ($door !== null) {
+                $directions[$punch->id] = $door;
+            }
+        }
 
         return ['sessions' => $mine, 'directions' => $directions];
     }
