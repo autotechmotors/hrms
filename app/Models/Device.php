@@ -88,7 +88,7 @@ class Device extends Model
     public function dialAddress(): array
     {
         $ip = $this->cleanHost((string) $this->ip_address);
-        $port = (int) $this->port;
+        $port = $this->httpPort($this->port, 0);
         $public = $this->publicHost();
         if ($ip !== '' && ! $this->isPrivateAddress($ip)) {
             return [$ip, $port > 0 ? $port : 80];
@@ -101,9 +101,9 @@ class Device extends Model
         }
 
         $fallback = $this->cleanHost((string) config('hikvision.host'));
-        $fallbackPort = is_numeric(config('hikvision.port')) ? (int) config('hikvision.port') : 80;
+        $fallbackPort = $this->httpPort(config('hikvision.port'), 80);
 
-        return [$fallback, $port > 0 ? $port : ($fallbackPort > 0 ? $fallbackPort : 80)];
+        return [$fallback, $port > 0 ? $port : $fallbackPort];
     }
 
     private function publicHost(): string
@@ -120,10 +120,9 @@ class Device extends Model
 
     private function publishedPort(int $devicePort): int
     {
-        $inPort = config('hikvision.terminals.in.port') ?: config('hikvision.port');
-        $inPort = is_numeric($inPort) ? (int) $inPort : 0;
-        $outPort = config('hikvision.terminals.out.port');
-        $outPort = is_numeric($outPort) ? (int) $outPort : 0;
+        $devicePort = $this->httpPort($devicePort, 0);
+        $inPort = $this->httpPort(config('hikvision.terminals.in.port'), 0) ?: $this->httpPort(config('hikvision.port'), 0);
+        $outPort = $this->httpPort(config('hikvision.terminals.out.port'), 0);
         if ($this->punch_role === self::ROLE_OUT && $outPort > 80) {
             if ($devicePort <= 80 || $devicePort === $inPort) {
                 return $outPort;
@@ -139,6 +138,14 @@ class Device extends Model
         }
 
         return 80;
+    }
+
+    /** Ignore Hikvision binary SDK port 8000 when dialing ISAPI HTTP endpoints. */
+    private function httpPort(mixed $port, int $default = 80): int
+    {
+        $number = is_numeric($port) ? (int) $port : 0;
+
+        return ($number > 0 && $number !== 8000) ? $number : $default;
     }
 
     private function cleanHost(string $host): string

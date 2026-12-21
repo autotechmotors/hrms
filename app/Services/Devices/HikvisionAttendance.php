@@ -26,13 +26,14 @@ class HikvisionAttendance
      * scans that HRMS does not. A face entry is kept even when it is not a Thank you.
      * Does not move the minute-pull cursor.
      *
-     * @return array{stored: int, held: int, scanned: int, truncated: bool, rebuilt: int, failed: list<string>}
+     * @return array{stored: int, held: int, scanned: int, truncated: bool, rebuilt: int, failed: list<string>, errors: array<string, array{host: string, auth: bool, message: string}>}
      */
     public function pullDay(Carbon $day): array
     {
         app(HikvisionTerminals::class)->ensure();
+        $targets = $this->targets();
         $password = $this->secret();
-        if ($password === '') {
+        if ($password === '' && ! collect($targets)->contains(fn (array $target) => $target['password'] !== '')) {
             throw new RuntimeException('Set the face terminal password in Devices, then sync missing punches again.');
         }
 
@@ -47,24 +48,38 @@ class HikvisionAttendance
         $scanned = 0;
         $truncated = false;
         $failed = [];
+        $errors = [];
 
-        foreach ($this->targets() as $target) {
+        foreach ($targets as $target) {
             $registerId = $target['register'];
             $host = $target['host'];
             $device = $target['device'];
-            $username = $device && trim((string) $device->username) !== '' ? $device->terminalUsername() : (string) config('hikvision.username');
-            $secret = $device && trim((string) $device->password) !== '' ? $device->terminalPassword() : $password;
+            $username = $target['username'] !== '' ? $target['username'] : (string) config('hikvision.username');
+            $secret = $target['password'] !== '' ? $target['password'] : $password;
             $pageTruncated = false;
-            try {
-                $scans = $this->events->faceScans($host, $username, $secret, $from, $to, 200, $pageTruncated, false, true);
-            } catch (HikvisionAuthException) {
+            if ($secret === '') {
+                $message = 'Set the terminal password in Devices.';
                 $this->mark($device, $registerId, 'offline');
                 $failed[] = $registerId;
+                $errors[$registerId] = ['host' => $host, 'auth' => true, 'message' => $message];
+                DeviceLog::debug('hikvision pullDay skipped', ['register_id' => $registerId, 'host' => $host, 'error' => $message]);
 
                 continue;
-            } catch (RuntimeException) {
+            }
+            try {
+                $scans = $this->events->faceScans($host, $username, $secret, $from, $to, 200, $pageTruncated, false, true);
+            } catch (HikvisionAuthException $exception) {
                 $this->mark($device, $registerId, 'offline');
                 $failed[] = $registerId;
+                $errors[$registerId] = ['host' => $host, 'auth' => true, 'message' => $exception->getMessage()];
+                DeviceLog::debug('hikvision pullDay auth failed', ['register_id' => $registerId, 'host' => $host, 'error' => $exception->getMessage()]);
+
+                continue;
+            } catch (RuntimeException $exception) {
+                $this->mark($device, $registerId, 'offline');
+                $failed[] = $registerId;
+                $errors[$registerId] = ['host' => $host, 'auth' => false, 'message' => $exception->getMessage()];
+                DeviceLog::debug('hikvision pullDay failed', ['register_id' => $registerId, 'host' => $host, 'error' => $exception->getMessage()]);
 
                 continue;
             }
@@ -91,6 +106,7 @@ class HikvisionAttendance
             'truncated' => $truncated,
             'rebuilt' => $rebuilt,
             'failed' => $failed,
+            'errors' => $errors,
         ];
     }
 
@@ -153,8 +169,8 @@ class HikvisionAttendance
             $registerId = $target['register'];
             $host = $target['host'];
             $device = $target['device'] ?? $this->deviceFor($registerId, $host);
-            $username = $device && trim((string) $device->username) !== '' ? $device->terminalUsername() : (string) config('hikvision.username');
-            $secret = $device && trim((string) $device->password) !== '' ? $device->terminalPassword() : $password;
+            $username = $target['username'] !== '' ? $target['username'] : (string) config('hikvision.username');
+            $secret = $target['password'] !== '' ? $target['password'] : $password;
             try {
                 $result = $this->pullTarget($device, $host, $username, $secret, $full);
             } catch (HikvisionAuthException $exception) {
@@ -440,11 +456,11 @@ class HikvisionAttendance
 
     private function alignClocks(): void
     {
+        $fallbackPassword = $this->secret();
         foreach ($this->targets() as $target) {
             $host = $target['host'];
-            $device = $target['device'];
-            $username = $device && trim((string) $device->username) !== '' ? $device->terminalUsername() : (string) config('hikvision.username');
-            $secret = $device && trim((string) $device->password) !== '' ? $device->terminalPassword() : $this->secret();
+            $username = $target['username'] !== '' ? $target['username'] : (string) config('hikvision.username');
+            $secret = $target['password'] !== '' ? $target['password'] : $fallbackPassword;
             if ($username === '' || $secret === '' || $host === '') {
                 continue;
             }
@@ -459,7 +475,7 @@ class HikvisionAttendance
     /**
      * One row per terminal. A second device that reused the IN register id must not hide the IN door.
      *
-     * @return list<array{register: string, host: string, device: ?Device}>
+     * @return list<array{register: string, host: string, device: ?Device, username: string, password: string}>
      */
     private function targets(): array
     {
@@ -473,7 +489,13 @@ class HikvisionAttendance
                     return;
                 }
                 $registerId = (string) $device->register_id;
-                $rows[] = ['register' => $registerId, 'host' => $host, 'device' => $device];
+                $rows[] = [
+                    'register' => $registerId,
+                    'host' => $host,
+                    'device' => $device,
+                    'username' => $device->terminalUsername(),
+                    'password' => $device->terminalPassword(),
+                ];
                 $seen[strtoupper($registerId)] = true;
             });
         foreach (config('hikvision.terminals', []) as $terminal) {
@@ -486,10 +508,15 @@ class HikvisionAttendance
                 continue;
             }
             $port = is_numeric($terminal['port'] ?? null) ? (int) $terminal['port'] : 0;
+            if ($port === 8000) {
+                $port = 0;
+            }
             $rows[] = [
                 'register' => $registerId,
                 'host' => $port > 80 ? $host.':'.$port : $host,
                 'device' => null,
+                'username' => trim((string) ($terminal['username'] ?? '')),
+                'password' => trim((string) ($terminal['password'] ?? '')),
             ];
             $seen[strtoupper($registerId)] = true;
         }

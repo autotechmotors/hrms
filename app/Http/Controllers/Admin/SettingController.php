@@ -199,6 +199,7 @@ class SettingController extends Controller
         $data = $request->validate(['date' => ['required', 'date']]);
         $date = Carbon::parse($data['date'], 'Asia/Kolkata')->startOfDay();
         abort_if($date->isFuture(), 422, 'Pick a date that is not in the future.');
+        set_time_limit(120);
 
         try {
             $result = $attendance->pullDay($date);
@@ -208,7 +209,9 @@ class SettingController extends Controller
 
         if ($result['scanned'] === 0 && $result['failed'] !== []) {
             return response()->json([
-                'message' => 'Could not read the terminals: '.implode(', ', $result['failed']).'. Check the device login.',
+                'message' => $this->missingPunchErrorMessage($result['failed'], $result['errors'] ?? []),
+                'failed' => $result['failed'],
+                'errors' => $result['errors'] ?? [],
             ], 422);
         }
 
@@ -220,7 +223,39 @@ class SettingController extends Controller
             'rebuilt' => $result['rebuilt'],
             'truncated' => $result['truncated'],
             'failed' => $result['failed'],
+            'errors' => $result['errors'] ?? [],
         ]);
+    }
+
+    /**
+     * @param  list<string>  $failed
+     * @param  array<string, array{host: string, auth: bool, message: string}>  $errors
+     */
+    private function missingPunchErrorMessage(array $failed, array $errors): string
+    {
+        $parts = [];
+        $onlyAuth = true;
+        foreach ($failed as $registerId) {
+            $info = $errors[$registerId] ?? null;
+            if (! is_array($info)) {
+                $onlyAuth = false;
+                $parts[] = $registerId;
+                continue;
+            }
+            if (! ($info['auth'] ?? false)) {
+                $onlyAuth = false;
+            }
+            $host = trim((string) ($info['host'] ?? ''));
+            $detail = trim((string) ($info['message'] ?? ''));
+            $label = $host !== '' ? $registerId.' ('.$host.')' : $registerId;
+            $parts[] = $detail !== '' ? $label.': '.$detail : $label;
+        }
+
+        if ($onlyAuth) {
+            return 'Could not log into the terminals: '.implode('; ', $parts).'. Check the device username and password.';
+        }
+
+        return 'Could not read the terminals: '.implode('; ', $parts);
     }
 
     private function missingPasswordsQuery(int $companyId)

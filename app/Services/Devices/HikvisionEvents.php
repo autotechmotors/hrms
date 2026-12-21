@@ -137,7 +137,7 @@ class HikvisionEvents
                 continue;
             }
             if ($response['status'] !== 200 || ! is_array($event)) {
-                $detail = is_array($json) ? (string) ($json['errorMsg'] ?? $json['statusString'] ?? '') : '';
+                $detail = is_array($json) ? (string) ($json['errorMsg'] ?? $json['statusString'] ?? $json['subStatusCode'] ?? '') : '';
                 throw new RuntimeException(trim('Hikvision events returned HTTP '.$response['status'].' '.$detail));
             }
 

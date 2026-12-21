@@ -37,6 +37,9 @@ class HikvisionTerminals
             }
 
             $port = is_numeric($terminal['port'] ?? null) ? (int) $terminal['port'] : 0;
+            if ($port === 8000) {
+                $port = 0;
+            }
 
             Device::query()->create([
                 'company_id' => $companyId,

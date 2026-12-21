@@ -329,6 +329,13 @@
                             success(res) {
                                 totals.stored += Number(res.stored || 0);
                                 totals.scanned += Number(res.scanned || 0);
+                                if (Array.isArray(res.failed) && res.failed.length > 0) {
+                                    const details = res.failed.map((id) => {
+                                        const info = res.errors && res.errors[id];
+                                        return info ? (id + ' (' + info.host + '): ' + info.message) : id;
+                                    }).join('; ');
+                                    window.toast(@json(__('Could not read:')) + ' ' + details + ' (' + days[index] + ')', 'wn');
+                                }
                                 if (res.truncated) {
                                     window.toast(@json(__('Some machine pages were left. Run the same date again.')) + ' ' + days[index], 'wn');
                                 }

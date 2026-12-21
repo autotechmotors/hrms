@@ -221,4 +221,72 @@ class MissingPunchSyncTest extends TestCase
         $this->assertSame($in->id, (int) $punch->device_id);
         $this->assertSame('in', $punch->direction);
     }
+
+    public function test_sdk_port_8000_is_skipped_and_errors_show_real_cause(): void
+    {
+        config([
+            'hikvision.public_host' => '103.214.226.146',
+            'hikvision.port' => 18080,
+            'hikvision.terminals.in.port' => 8000,
+            'hikvision.terminals.out.port' => 18081,
+            'hikvision.terminals.in.password' => 'in-secret',
+            'hikvision.terminals.out.password' => 'out-secret',
+        ]);
+        $in = new Device(['ip_address' => '192.168.1.156', 'port' => 8000, 'punch_role' => 'in']);
+        $out = new Device(['ip_address' => '192.168.1.160', 'port' => 8000, 'punch_role' => 'out']);
+        $this->assertSame('103.214.226.146:18080', $in->terminalHost());
+        $this->assertSame('103.214.226.146:18081', $out->terminalHost());
+
+        config(['hikvision.public_host' => '', 'hikvision.host' => '192.168.1.156']);
+        $this->assertSame('192.168.1.156', $in->terminalHost());
+
+        $org = $this->makeCompany('MPE');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'OUT',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 8000,
+            'username' => 'admin',
+            'password' => 'out-secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'IN',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'port' => 8000,
+            'username' => 'admin',
+            'password' => null,
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+
+        // Connection failure reports the real connection error instead of blaming login.
+        $this->app->instance(HikvisionEvents::class, new HikvisionEvents(new HikvisionClient(
+            function (): array {
+                throw new \RuntimeException('Hikvision connection failed: Connection timed out');
+            }
+        )));
+        $connFail = $this->actingAsScoped($admin)
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-15'])
+            ->assertStatus(422);
+        $this->assertStringContainsString('HIK1921681160 (192.168.1.160)', (string) $connFail->json('message'));
+        $this->assertStringContainsString('Connection timed out', (string) $connFail->json('message'));
+        $this->assertStringNotContainsString('Check the device login', (string) $connFail->json('message'));
+
+        // HTTP 401 reports an authentication error cleanly.
+        $this->app->instance(HikvisionEvents::class, new HikvisionEvents(new HikvisionClient(
+            fn (): array => ['status' => 401, 'body' => '']
+        )));
+        $authFail = $this->actingAsScoped($admin)
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-15'])
+            ->assertStatus(422);
+        $this->assertStringContainsString('Check the device username and password', (string) $authFail->json('message'));
+    }
 }
