@@ -36,7 +36,7 @@ Do not store these, even when the mode text contains `face`:
 - A mode that contains `fail` or `invalid`.
 - Minor 21 (door unlock) and minor 22 (door close) have no employee code.
 
-`HikvisionEvents::passed` is the only filter. The push and the minute pull both use it. Do not treat “the mode contains face” as success.
+`HikvisionEvents::passed` is the live filter. The push and the minute pull both use it. Do not treat “the mode contains face” as a live Thank you. Settings **Sync missing punches** is the exception: a face row the machine already lists for that person is stored for the chosen date. See `docs/devices/MISSING-PUNCH-SYNC.md`.
 
 One Thank you often writes two minor 75 rows one second apart, plus a door open and a door close. `DeviceSync::SAME_VISIT_SECONDS` is 120. Two punches merge only when `gate_pass_id` and `direction` are the same. A Personal in and a Personal out a minute apart both stay on the day.
 

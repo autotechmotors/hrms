@@ -106,7 +106,7 @@ class HikvisionEvents
     /**
      * @return list<array{serial: string, user_id: string, name: string, utc: int, type: string, image: ?string}>
      */
-    public function faceScans(string $host, string $username, string $password, Carbon $from, Carbon $to, int $maxPages = 20, ?bool &$truncated = null, bool $withImages = true): array
+    public function faceScans(string $host, string $username, string $password, Carbon $from, Carbon $to, int $maxPages = 20, ?bool &$truncated = null, bool $withImages = true, bool $listedFace = false): array
     {
         $truncated = false;
         $base = $this->baseUrl($host);
@@ -142,7 +142,7 @@ class HikvisionEvents
             }
 
             foreach ($this->rows($event) as $row) {
-                $scan = $this->mapRow($row, $base, $username, $password, $from, $to, $withImages);
+                $scan = $this->mapRow($row, $base, $username, $password, $from, $to, $withImages, $listedFace);
                 if ($scan) {
                     $scans[] = $scan;
                 }
@@ -274,9 +274,9 @@ class HikvisionEvents
      * @param  array<string, mixed>  $row
      * @return array{serial: string, user_id: string, name: string, utc: int, type: string, image: ?string}|null
      */
-    private function mapRow(array $row, string $base, string $username, string $password, Carbon $from, Carbon $to, bool $withImages = true): ?array
+    private function mapRow(array $row, string $base, string $username, string $password, Carbon $from, Carbon $to, bool $withImages = true, bool $listedFace = false): ?array
     {
-        if (! $this->passed($row)) {
+        if ($listedFace ? ! $this->listedFace($row) : ! $this->passed($row)) {
             return null;
         }
 
@@ -334,6 +334,33 @@ class HikvisionEvents
         return $minor === 1
             && $mode !== ''
             && (str_contains($mode, 'finger') || preg_match('/(^|[^a-z])fp([^a-z]|$)/', $mode) === 1);
+    }
+
+    /**
+     * Settings date sync keeps a face row the machine already shows for a person.
+     * A successful Thank you still counts. A face denial or anti-spoof row counts too.
+     * Door open and door close have no employee number and stay out.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function listedFace(array $row): bool
+    {
+        if ($this->passed($row)) {
+            return true;
+        }
+
+        $userId = trim((string) ($row['employeeNoString'] ?? ''));
+        if ($userId === '' && isset($row['employeeNo'])) {
+            $userId = trim((string) $row['employeeNo']);
+        }
+        if ($userId === '') {
+            return false;
+        }
+
+        $minor = (int) ($row['minor'] ?? -1);
+        $mode = strtolower((string) ($row['currentVerifyMode'] ?? ''));
+
+        return $minor === 75 || $minor === 104 || str_contains($mode, 'face');
     }
 
     /**

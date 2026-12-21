@@ -22,8 +22,9 @@ class HikvisionAttendance
     ) {}
 
     /**
-     * Pull every Thank you on IN and OUT for one calendar day and store scans that
-     * the machine has and HRMS does not. Does not move the minute-pull cursor.
+     * Pull face rows the machines already show for one calendar day and store
+     * scans that HRMS does not. A face entry is kept even when it is not a Thank you.
+     * Does not move the minute-pull cursor.
      *
      * @return array{stored: int, held: int, scanned: int, truncated: bool, rebuilt: int, failed: list<string>}
      */
@@ -47,26 +48,28 @@ class HikvisionAttendance
         $truncated = false;
         $failed = [];
 
-        foreach ($this->targets() as $registerId => $host) {
-            $device = Device::query()->get()->first(fn (Device $row) => strcasecmp((string) $row->register_id, (string) $registerId) === 0);
+        foreach ($this->targets() as $target) {
+            $registerId = $target['register'];
+            $host = $target['host'];
+            $device = $target['device'];
             $username = $device && trim((string) $device->username) !== '' ? $device->terminalUsername() : (string) config('hikvision.username');
             $secret = $device && trim((string) $device->password) !== '' ? $device->terminalPassword() : $password;
             $pageTruncated = false;
             try {
-                $scans = $this->events->faceScans($host, $username, $secret, $from, $to, 200, $pageTruncated, false);
+                $scans = $this->events->faceScans($host, $username, $secret, $from, $to, 200, $pageTruncated, false, true);
             } catch (HikvisionAuthException) {
-                $this->mark((string) $registerId, 'offline');
-                $failed[] = (string) $registerId;
+                $this->mark($device, $registerId, 'offline');
+                $failed[] = $registerId;
 
                 continue;
             } catch (RuntimeException) {
-                $this->mark((string) $registerId, 'offline');
-                $failed[] = (string) $registerId;
+                $this->mark($device, $registerId, 'offline');
+                $failed[] = $registerId;
 
                 continue;
             }
             $truncated = $truncated || $pageTruncated;
-            $device = $this->deviceFor((string) $registerId, $host);
+            $device = $device ?? $this->deviceFor($registerId, $host);
             foreach ($scans as $scan) {
                 $scanned++;
                 $result = $this->publish($device, $scan);
@@ -146,16 +149,18 @@ class HikvisionAttendance
         $held = 0;
         $added = $imported['added'];
         $paused = false;
-        foreach ($this->targets() as $registerId => $host) {
-            $device = Device::query()->get()->first(fn (Device $row) => strcasecmp((string) $row->register_id, (string) $registerId) === 0);
+        foreach ($this->targets() as $target) {
+            $registerId = $target['register'];
+            $host = $target['host'];
+            $device = $target['device'] ?? $this->deviceFor($registerId, $host);
             $username = $device && trim((string) $device->username) !== '' ? $device->terminalUsername() : (string) config('hikvision.username');
             $secret = $device && trim((string) $device->password) !== '' ? $device->terminalPassword() : $password;
             try {
-                $result = $this->pullTarget((string) $registerId, $host, $username, $secret, $full);
+                $result = $this->pullTarget($device, $host, $username, $secret, $full);
             } catch (HikvisionAuthException $exception) {
                 throw $exception;
             } catch (RuntimeException) {
-                $this->mark((string) $registerId, 'offline');
+                $this->mark($device, $registerId, 'offline');
 
                 continue;
             }
@@ -238,28 +243,28 @@ class HikvisionAttendance
     /**
      * @return array{stored: int, held: int, added: int, paused: bool}
      */
-    private function pullTarget(string $registerId, string $host, string $username, string $password, bool $full): array
+    private function pullTarget(Device $device, string $host, string $username, string $password, bool $full): array
     {
         $block = 'hikvision.auth.'.hash('sha256', $host.'|'.$password);
         if (Cache::get($block)) {
             return ['stored' => 0, 'held' => 0, 'added' => 0, 'paused' => true];
         }
 
-        $from = $this->cursor($registerId);
+        $cursorId = $device->exists ? 'device.'.$device->id : (string) $device->register_id;
+        $from = $this->cursor($cursorId);
         $to = now();
         $truncated = false;
         try {
             $scans = $this->events->faceScans($host, $username, $password, $from, $to, 40, $truncated);
         } catch (HikvisionAuthException $exception) {
             Cache::put($block, 1, now()->addMinutes(20));
-            $this->mark($registerId, 'offline');
+            $this->mark($device, (string) $device->register_id, 'offline');
             throw $exception;
         } catch (RuntimeException $exception) {
-            $this->mark($registerId, 'offline');
+            $this->mark($device, (string) $device->register_id, 'offline');
             throw $exception;
         }
 
-        $device = $this->deviceFor($registerId, $host);
         $stored = 0;
         $held = 0;
         $added = 0;
@@ -274,22 +279,22 @@ class HikvisionAttendance
             }
             if (! $result['done']) {
                 $finished = false;
-                Cache::put($this->cursorKey($registerId), Carbon::createFromTimestampUTC($scan['utc'])->toIso8601String(), now()->addDays(40));
+                Cache::put($this->cursorKey($cursorId), Carbon::createFromTimestampUTC($scan['utc'])->toIso8601String(), now()->addDays(40));
                 break;
             }
             if ($result['stored']) {
                 $stored++;
             }
-            Cache::put($this->cursorKey($registerId), Carbon::createFromTimestampUTC($scan['utc'])->addSecond()->toIso8601String(), now()->addDays(40));
+            Cache::put($this->cursorKey($cursorId), Carbon::createFromTimestampUTC($scan['utc'])->addSecond()->toIso8601String(), now()->addDays(40));
         }
         // A truncated page must not jump the cursor to now, or later scans in that window are lost.
         if ($finished) {
             $next = $to->copy()->subSeconds(20);
-            $current = Cache::get($this->cursorKey($registerId));
+            $current = Cache::get($this->cursorKey($cursorId));
             if (is_string($current) && $current !== '' && Carbon::parse($current)->greaterThan($next)) {
                 $next = Carbon::parse($current);
             }
-            Cache::put($this->cursorKey($registerId), $next->toIso8601String(), now()->addDays(40));
+            Cache::put($this->cursorKey($cursorId), $next->toIso8601String(), now()->addDays(40));
         }
         if ($full) {
             $added += $this->importEnrolled($device, $host, $username, $password);
@@ -435,8 +440,9 @@ class HikvisionAttendance
 
     private function alignClocks(): void
     {
-        foreach ($this->targets() as $registerId => $host) {
-            $device = Device::query()->get()->first(fn (Device $row) => strcasecmp((string) $row->register_id, (string) $registerId) === 0);
+        foreach ($this->targets() as $target) {
+            $host = $target['host'];
+            $device = $target['device'];
             $username = $device && trim((string) $device->username) !== '' ? $device->terminalUsername() : (string) config('hikvision.username');
             $secret = $device && trim((string) $device->password) !== '' ? $device->terminalPassword() : $this->secret();
             if ($username === '' || $secret === '' || $host === '') {
@@ -451,18 +457,24 @@ class HikvisionAttendance
     }
 
     /**
-     * @return array<string, string>
+     * One row per terminal. A second device that reused the IN register id must not hide the IN door.
+     *
+     * @return list<array{register: string, host: string, device: ?Device}>
      */
     private function targets(): array
     {
         $rows = [];
+        $seen = [];
         Device::query()->orderBy('id')->get()
             ->filter(fn (Device $device) => $device->isHikvision())
-            ->each(function (Device $device) use (&$rows): void {
+            ->each(function (Device $device) use (&$rows, &$seen): void {
                 $host = $device->terminalHost();
-                if ($host !== '') {
-                    $rows[(string) $device->register_id] = $host;
+                if ($host === '') {
+                    return;
                 }
+                $registerId = (string) $device->register_id;
+                $rows[] = ['register' => $registerId, 'host' => $host, 'device' => $device];
+                $seen[strtoupper($registerId)] = true;
             });
         foreach (config('hikvision.terminals', []) as $terminal) {
             if (! is_array($terminal)) {
@@ -470,11 +482,16 @@ class HikvisionAttendance
             }
             $registerId = trim((string) ($terminal['register_id'] ?? ''));
             $host = trim((string) ($terminal['host'] ?? ''));
-            if ($registerId === '' || $host === '' || array_key_exists($registerId, $rows)) {
+            if ($registerId === '' || $host === '' || isset($seen[strtoupper($registerId)])) {
                 continue;
             }
             $port = is_numeric($terminal['port'] ?? null) ? (int) $terminal['port'] : 0;
-            $rows[$registerId] = $port > 80 ? $host.':'.$port : $host;
+            $rows[] = [
+                'register' => $registerId,
+                'host' => $port > 80 ? $host.':'.$port : $host,
+                'device' => null,
+            ];
+            $seen[strtoupper($registerId)] = true;
         }
 
         return $rows;
@@ -513,8 +530,14 @@ class HikvisionAttendance
         ]);
     }
 
-    private function mark(string $registerId, string $status): void
+    private function mark(?Device $device, string $registerId, string $status): void
     {
+        if ($device?->exists) {
+            $device->update(['status' => $status, 'last_checked_at' => now()]);
+
+            return;
+        }
+
         Device::query()->get()
             ->first(fn (Device $row) => strcasecmp((string) $row->register_id, $registerId) === 0)
             ?->update(['status' => $status, 'last_checked_at' => now()]);

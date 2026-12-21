@@ -123,4 +123,102 @@ class MissingPunchSyncTest extends TestCase
             ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-15'])
             ->assertForbidden();
     }
+
+    public function test_sync_reads_the_in_door_when_another_device_shares_its_register(): void
+    {
+        $org = $this->makeCompany('MPI');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'ATS018');
+        AttendanceRule::query()->create([
+            'company_id' => $org['company']->id,
+            'grace_minutes' => 0,
+            'mark_absent_without_punch' => true,
+        ]);
+
+        $in = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'IN',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'lan_ip' => '192.168.1.156',
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => '1st Floor',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.154',
+            'lan_ip' => '192.168.1.154',
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'both',
+            'status' => 'online',
+        ]);
+
+        $this->app->instance(HikvisionEvents::class, new HikvisionEvents(new HikvisionClient(
+            function (string $method, string $url) {
+                $inDoor = str_contains($url, '192.168.1.156');
+                $rows = [];
+                if ($inDoor) {
+                    $rows = [
+                        [
+                            'major' => 5,
+                            'minor' => 6,
+                            'time' => '2026-12-04T08:42:08+05:30',
+                            'name' => 'GANESHKUMAR',
+                            'employeeNoString' => 'ATS018',
+                            'serialNo' => 11,
+                            'currentVerifyMode' => 'faceOrFpOrCardOrPw',
+                        ],
+                        [
+                            'major' => 5,
+                            'minor' => 75,
+                            'time' => '2026-12-04T08:50:00+05:30',
+                            'name' => 'GANESHKUMAR',
+                            'employeeNoString' => 'ATS018',
+                            'serialNo' => 12,
+                            'currentVerifyMode' => 'face',
+                            'attendanceStatus' => 'checkIn',
+                        ],
+                    ];
+                }
+
+                return [
+                    'status' => 200,
+                    'body' => json_encode([
+                        'AcsEvent' => [
+                            'numOfMatches' => count($rows),
+                            'responseStatusStrg' => 'OK',
+                            'InfoList' => $rows,
+                        ],
+                    ]),
+                ];
+            }
+        )));
+
+        $this->actingAsScoped($admin)
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-04'])
+            ->assertOk()
+            ->assertJsonPath('stored', 2);
+
+        $denied = AttendancePunch::query()
+            ->where('employee_id', $employee->id)
+            ->where('punched_at', '2026-12-04 08:42:08')
+            ->first();
+        $this->assertNotNull($denied);
+        $this->assertSame($in->id, (int) $denied->device_id);
+        $this->assertSame('in', $denied->direction);
+        $punch = AttendancePunch::query()
+            ->where('employee_id', $employee->id)
+            ->where('punched_at', '2026-12-04 08:50:00')
+            ->first();
+        $this->assertNotNull($punch);
+        $this->assertSame($in->id, (int) $punch->device_id);
+        $this->assertSame('in', $punch->direction);
+    }
 }

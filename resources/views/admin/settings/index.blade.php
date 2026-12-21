@@ -118,7 +118,7 @@
                 <section class="card st-stat" id="stMissingPunchCard">
                     <small>{{ __('Machine punches') }}</small>
                     <b>{{ __('Sync missing from machines') }}</b>
-                    <span>{{ __('Reads IN and OUT terminals for each date. Saves Thank you scans that the machine has and HRMS does not. Existing punches stay. Then rebuilds that day for every person who punched.') }}</span>
+                    <span>{{ __('Reads IN and OUT terminals for each date. Saves a face entry the machine has and HRMS does not, including a face row that is not a Thank you. Existing punches stay. Then rebuilds that day for every person who punched.') }}</span>
                     <div class="st-act" style="margin-top:12px;display:grid;gap:8px">
                         <label for="stMissFrom" style="margin:0">{{ __('From') }}</label>
                         <input id="stMissFrom" class="form-control" type="date" value="{{ now()->subDays(7)->toDateString() }}" max="{{ now()->toDateString() }}">
