@@ -13,7 +13,7 @@ Both doors take the application timezone (`config/app.php`, `Asia/Kolkata`) and 
 | IN | `192.168.1.156` port 80 | `103.214.226.146` TCP 18080 | `HIK1921681156` | V4.38 | FR8 |
 | OUT | `192.168.1.160` port 80 | `103.214.226.146` TCP 18081 | `HIK1921681160` | V3.21 | FR7 |
 
-Both are the same hardware. The face engines are not the same. Sophos allows only the HRMS server onto 18080 and 18081. An office PC can open the LAN addresses directly. A test of 18080 from the office does not prove the server path. The office gateway is `192.168.1.1`.
+Both are the same hardware. The face engines are not the same. Sophos allows only the HRMS server onto 18080 and 18081. Multiple office WAN public IPs (for example `103.84.105.236` and `103.214.226.146`) can be added in **Settings → Terminal public IPs (Multi-WAN)**; `HikvisionClient` tries the active IP first and automatically fails over across all saved IPs when an ISP switches. A secondary terminal without its own forwarded port (`port <= 80`, such as a 3rd LAN device) never falls back onto IN's `18080`. An office PC can open the LAN addresses directly. A test of 18080 from the office does not prove the server path. The office gateway is `192.168.1.1`.
 
 `HIKVISION_*` is the IN reader. `HIKVISION_OUT_*` is the OUT reader. Each has its own host, register id, and login. The OUT password line must not end with a space, or the OUT login is refused. Do not print passwords, `APP_KEY`, or the event token. Do not rotate them. The receiver is `POST /hikvision-events/{token}`. The token is the existing device forward token.
 

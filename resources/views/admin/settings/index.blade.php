@@ -64,6 +64,38 @@
                         hint="On for a game or a test: an IN does not close the OUT door, so people can go in and out. Off puts the rule back. OUT stays closed until the minutes above, and it opens only for an approved gate pass or that time. A person closed by hand stays closed."
                         :checked="$setting->out_lock_paused"
                     />
+                    <div class="st-days" style="margin-top:16px">
+                        <label class="form-label">{{ __('Terminal public IPs (Multi-WAN)') }}</label>
+                        <input type="hidden" name="hikvision_public_ips_present" value="1">
+                        <div id="stPublicIps" style="display:grid;gap:8px;max-width:460px">
+                            @forelse($publicIps as $idx => $ip)
+                                <div class="st-ip-row" style="display:flex;gap:8px;align-items:center">
+                                    <input class="form-control" type="text" name="hikvision_public_ips[]" value="{{ $ip }}" placeholder="e.g. 103.84.105.236" inputmode="decimal" aria-label="{{ __('Public IP') }}">
+                                    @if($activePublicIp !== '' && $activePublicIp === $ip)
+                                        <span class="b ok">{{ __('Active') }}</span>
+                                    @endif
+                                    <button class="btn sm" type="button" data-remove-ip aria-label="{{ __('Remove') }}">&times;</button>
+                                </div>
+                            @empty
+                                <div class="st-ip-row" style="display:flex;gap:8px;align-items:center">
+                                    <input class="form-control" type="text" name="hikvision_public_ips[]" value="" placeholder="e.g. 103.84.105.236" inputmode="decimal" aria-label="{{ __('Public IP') }}">
+                                    <button class="btn sm" type="button" data-remove-ip aria-label="{{ __('Remove') }}">&times;</button>
+                                </div>
+                            @endforelse
+                        </div>
+                        @if($errors->has('hikvision_public_ips.*') || $errors->has('hikvision_public_ips'))
+                            <p class="form-text" style="color:var(--danger, #dc2626)">{{ $errors->first('hikvision_public_ips.*') ?: $errors->first('hikvision_public_ips') }}</p>
+                        @endif
+                        <div style="margin-top:8px">
+                            <button class="btn sm" type="button" id="stAddPublicIp">+ {{ __('Add public IP') }}</button>
+                        </div>
+                        <p class="form-text">
+                            {{ __('Add all office WAN public IPs that forward ports 18080 (IN) / 18081 (OUT) to your face terminals. HRMS automatically tries every saved IP and fails over when your ISP switches.') }}
+                            @if($envPublicIp !== '')
+                                {{ __('Fallback .env IP:') }} <code>{{ $envPublicIp }}</code>
+                            @endif
+                        </p>
+                    </div>
                 </div>
             </form>
 
@@ -400,6 +432,48 @@
                         sessBtn.textContent = @json(__('Rebuilding...'));
                         run(days, 0, {employees: 0, sessions: 0});
                     });
+                });
+            }
+
+            const ipHost = document.getElementById('stPublicIps');
+            const ipAdd = document.getElementById('stAddPublicIp');
+            if (ipHost && ipAdd) {
+                const addRow = (val) => {
+                    const row = document.createElement('div');
+                    row.className = 'st-ip-row';
+                    row.style.cssText = 'display:flex;gap:8px;align-items:center';
+                    const input = document.createElement('input');
+                    input.className = 'form-control';
+                    input.type = 'text';
+                    input.name = 'hikvision_public_ips[]';
+                    input.value = val || '';
+                    input.placeholder = 'e.g. 103.84.105.236';
+                    input.inputMode = 'decimal';
+                    input.setAttribute('aria-label', @json(__('Public IP')));
+                    const btn = document.createElement('button');
+                    btn.className = 'btn sm';
+                    btn.type = 'button';
+                    btn.setAttribute('data-remove-ip', '');
+                    btn.setAttribute('aria-label', @json(__('Remove')));
+                    btn.innerHTML = '&times;';
+                    row.append(input, btn);
+                    ipHost.appendChild(row);
+                    return input;
+                };
+                ipAdd.addEventListener('click', () => {
+                    addRow('').focus();
+                });
+                ipHost.addEventListener('click', (event) => {
+                    const btn = event.target.closest('[data-remove-ip]');
+                    if (!btn) return;
+                    const rows = ipHost.querySelectorAll('.st-ip-row');
+                    const row = btn.closest('.st-ip-row');
+                    if (rows.length <= 1 && row) {
+                        const input = row.querySelector('input');
+                        if (input) input.value = '';
+                        return;
+                    }
+                    row?.remove();
                 });
             }
         })();

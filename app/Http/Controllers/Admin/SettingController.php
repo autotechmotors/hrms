@@ -18,6 +18,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class SettingController extends Controller
@@ -58,6 +60,12 @@ class SettingController extends Controller
 
         $missingPasswordsCount = $this->missingPasswordsQuery($this->companyId())->count();
 
+        $envPublicIp = CompanySetting::cleanPublicCandidate((string) (config('hikvision.public_host') ?: config('hikvision.host')));
+        $oldIps = old('hikvision_public_ips');
+        $publicIps = is_array($oldIps)
+            ? array_values(array_map('strval', $oldIps))
+            : $setting->publicIps();
+
         $data = [
             'setting' => $setting,
             'idle' => $idle,
@@ -65,6 +73,9 @@ class SettingController extends Controller
             'overdueTotal' => $people->count(),
             'overdueTerm' => $term,
             'missingPasswordsCount' => $missingPasswordsCount,
+            'publicIps' => $publicIps,
+            'envPublicIp' => $envPublicIp,
+            'activePublicIp' => (string) Cache::get('hikvision.active_public_ip', ''),
         ];
 
         if ($request->boolean('partial')) {
@@ -83,9 +94,17 @@ class SettingController extends Controller
             'block_inactive_days' => ['required', 'integer', 'min:1', 'max:365'],
             'out_inactive_minutes' => ['required', 'integer', 'min:0', 'max:240'],
             'out_lock_paused' => ['sometimes', 'boolean'],
+            'hikvision_public_ips' => ['nullable', 'array', 'max:20'],
+            'hikvision_public_ips.*' => ['nullable', 'string', 'max:64'],
         ]);
 
         $setting = CompanySetting::forCompany($this->companyId());
+        $publicIps = $this->validatedPublicIps(
+            $request->has('hikvision_public_ips') || $request->boolean('hikvision_public_ips_present')
+                ? (array) ($data['hikvision_public_ips'] ?? [])
+                : $setting->publicIps()
+        );
+
         $wasPaused = (bool) $setting->out_lock_paused;
         $paused = $request->boolean('out_lock_paused');
         $setting->update([
@@ -93,6 +112,7 @@ class SettingController extends Controller
             'block_inactive_days' => (int) $data['block_inactive_days'],
             'out_inactive_minutes' => (int) $data['out_inactive_minutes'],
             'out_lock_paused' => $paused,
+            'hikvision_public_ips' => $publicIps,
         ]);
         if ($wasPaused !== $paused) {
             app(FaceAccess::class)->syncOpen();
@@ -207,7 +227,7 @@ class SettingController extends Controller
             return response()->json(['message' => $exception->getMessage()], 422);
         }
 
-        if ($result['scanned'] === 0 && $result['failed'] !== []) {
+        if (($result['succeeded'] ?? 0) === 0 && $result['failed'] !== []) {
             return response()->json([
                 'message' => $this->missingPunchErrorMessage($result['failed'], $result['errors'] ?? []),
                 'failed' => $result['failed'],
@@ -228,6 +248,43 @@ class SettingController extends Controller
     }
 
     /**
+     * @param  array<int, mixed>  $rawIps
+     * @return list<string>
+     */
+    private function validatedPublicIps(array $rawIps): array
+    {
+        $clean = [];
+        $seen = [];
+        foreach (array_values($rawIps) as $index => $raw) {
+            $value = trim((string) $raw);
+            if ($value === '') {
+                continue;
+            }
+            $stripped = trim((string) preg_replace('#^https?://#i', '', $value));
+            $stripped = explode('/', $stripped)[0];
+            if (str_contains($stripped, ':')) {
+                $stripped = explode(':', $stripped)[0];
+            }
+            if (! filter_var($stripped, FILTER_VALIDATE_IP)) {
+                throw ValidationException::withMessages([
+                    'hikvision_public_ips.'.$index => 'Enter a valid public IP address (got '.$value.').',
+                ]);
+            }
+            if (filter_var($stripped, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                throw ValidationException::withMessages([
+                    'hikvision_public_ips.'.$index => 'Use an office public WAN IP instead of a local IP ('.$stripped.').',
+                ]);
+            }
+            if (! isset($seen[$stripped])) {
+                $seen[$stripped] = true;
+                $clean[] = $stripped;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
      * @param  list<string>  $failed
      * @param  array<string, array{host: string, auth: bool, message: string}>  $errors
      */
@@ -235,6 +292,7 @@ class SettingController extends Controller
     {
         $parts = [];
         $onlyAuth = true;
+        $hasPublic = CompanySetting::configuredPublicIps($this->companyId()) !== [];
         foreach ($failed as $registerId) {
             $info = $errors[$registerId] ?? null;
             if (! is_array($info)) {
@@ -248,7 +306,12 @@ class SettingController extends Controller
             $host = trim((string) ($info['host'] ?? ''));
             $detail = trim((string) ($info['message'] ?? ''));
             $label = $host !== '' ? $registerId.' ('.$host.')' : $registerId;
-            $parts[] = $detail !== '' ? $label.': '.$detail : $label;
+            $line = $detail !== '' ? $label.': '.$detail : $label;
+            $hostOnly = explode(':', $host)[0];
+            if (! ($info['auth'] ?? false) && $hasPublic && $hostOnly !== '' && filter_var($hostOnly, FILTER_VALIDATE_IP) && filter_var($hostOnly, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                $line .= ' [private LAN IP — set its forwarded port in Devices to reach remotely]';
+            }
+            $parts[] = $line;
         }
 
         if ($onlyAuth) {

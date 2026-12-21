@@ -26,7 +26,7 @@ class HikvisionAttendance
      * scans that HRMS does not. A face entry is kept even when it is not a Thank you.
      * Does not move the minute-pull cursor.
      *
-     * @return array{stored: int, held: int, scanned: int, truncated: bool, rebuilt: int, failed: list<string>, errors: array<string, array{host: string, auth: bool, message: string}>}
+     * @return array{stored: int, held: int, scanned: int, succeeded: int, truncated: bool, rebuilt: int, failed: list<string>, errors: array<string, array{host: string, auth: bool, message: string}>}
      */
     public function pullDay(Carbon $day): array
     {
@@ -46,14 +46,18 @@ class HikvisionAttendance
         $stored = 0;
         $held = 0;
         $scanned = 0;
+        $succeeded = 0;
         $truncated = false;
         $failed = [];
         $errors = [];
 
         foreach ($targets as $target) {
+            $device = $target['device'];
+            if ($device && ! $device->recordsAttendance()) {
+                continue;
+            }
             $registerId = $target['register'];
             $host = $target['host'];
-            $device = $target['device'];
             $username = $target['username'] !== '' ? $target['username'] : (string) config('hikvision.username');
             $secret = $target['password'] !== '' ? $target['password'] : $password;
             $pageTruncated = false;
@@ -83,6 +87,7 @@ class HikvisionAttendance
 
                 continue;
             }
+            $succeeded++;
             $truncated = $truncated || $pageTruncated;
             $device = $device ?? $this->deviceFor($registerId, $host);
             foreach ($scans as $scan) {
@@ -103,6 +108,7 @@ class HikvisionAttendance
             'stored' => $stored,
             'held' => $held,
             'scanned' => $scanned,
+            'succeeded' => $succeeded,
             'truncated' => $truncated,
             'rebuilt' => $rebuilt,
             'failed' => $failed,

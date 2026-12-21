@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
 use App\Models\AttendanceRule;
+use App\Models\CompanySetting;
 use App\Models\Device;
 use App\Services\Devices\HikvisionClient;
 use App\Services\Devices\HikvisionEvents;
@@ -288,5 +289,135 @@ class MissingPunchSyncTest extends TestCase
             ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-15'])
             ->assertStatus(422);
         $this->assertStringContainsString('Check the device username and password', (string) $authFail->json('message'));
+    }
+
+    public function test_settings_public_ips_fail_over_and_unforwarded_device_does_not_hijack_in_port(): void
+    {
+        $org = $this->makeCompany('MPW');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'ATS018');
+        AttendanceRule::query()->create([
+            'company_id' => $org['company']->id,
+            'grace_minutes' => 0,
+            'mark_absent_without_punch' => true,
+        ]);
+
+        config([
+            'hikvision.public_host' => '',
+            'hikvision.host' => '192.168.1.156',
+            'hikvision.port' => 18080,
+            'hikvision.terminals.in.port' => 18080,
+            'hikvision.terminals.out.port' => 18081,
+        ]);
+
+        // Reject private / invalid IPs cleanly in Settings.
+        $this->actingAsScoped($admin)
+            ->put(route('settings.update'), [
+                'block_inactive_days' => 7,
+                'out_inactive_minutes' => 10,
+                'hikvision_public_ips_present' => '1',
+                'hikvision_public_ips' => ['192.168.1.50'],
+            ])
+            ->assertSessionHasErrors('hikvision_public_ips.0');
+
+        // Save multiple public WAN IPs in Settings.
+        $this->actingAsScoped($admin)
+            ->put(route('settings.update'), [
+                'block_inactive_days' => 7,
+                'out_inactive_minutes' => 10,
+                'hikvision_public_ips_present' => '1',
+                'hikvision_public_ips' => ['103.84.105.236', '103.214.226.146', '103.84.105.236'],
+            ])
+            ->assertRedirect(route('settings.edit'));
+
+        $this->assertSame(
+            ['103.84.105.236', '103.214.226.146'],
+            CompanySetting::forCompany($org['company']->id)->publicIps()
+        );
+
+        $in = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'IN',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'username' => 'admin',
+            'password' => 'in-secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        $out = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'OUT',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'username' => 'admin',
+            'password' => 'out-secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+        // 3rd device without explicit forwarded port stays LAN-only instead of hijacking 18080 (IN).
+        $floor1 = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => '1st Floor 1',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681154',
+            'ip_address' => '192.168.1.154',
+            'username' => 'admin',
+            'password' => 'floor-secret',
+            'punch_role' => 'both',
+            'status' => 'online',
+        ]);
+
+        $this->assertSame('103.84.105.236:18080', $in->terminalHost());
+        $this->assertSame('103.84.105.236:18081', $out->terminalHost());
+        $this->assertSame('192.168.1.154', $floor1->terminalHost());
+
+        // First WAN IP times out -> client automatically fails over to second saved WAN IP;
+        // 192.168.1.154 times out without blocking the successful IN/OUT sync.
+        $attempted = [];
+        $this->app->instance(HikvisionEvents::class, new HikvisionEvents(new HikvisionClient(
+            function (string $method, string $url) use (&$attempted) {
+                $attempted[] = $url;
+                if (str_contains($url, '103.84.105.236') || str_contains($url, '192.168.1.154')) {
+                    throw new \RuntimeException('Hikvision connection failed: Connection timed out');
+                }
+                $rows = str_contains($url, '103.214.226.146:18081') ? [[
+                    'major' => 5,
+                    'minor' => 75,
+                    'time' => '2026-12-15T19:23:41+05:30',
+                    'name' => 'GANESHKUMAR',
+                    'employeeNoString' => 'ATS018',
+                    'serialNo' => 991,
+                    'currentVerifyMode' => 'face',
+                    'attendanceStatus' => 'checkOut',
+                ]] : [];
+
+                return [
+                    'status' => 200,
+                    'body' => json_encode([
+                        'AcsEvent' => [
+                            'numOfMatches' => count($rows),
+                            'responseStatusStrg' => 'OK',
+                            'InfoList' => $rows,
+                        ],
+                    ]),
+                ];
+            }
+        )));
+
+        $response = $this->actingAsScoped($admin)
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-15'])
+            ->assertOk()
+            ->assertJsonPath('stored', 1)
+            ->assertJsonPath('failed.0', 'HIK1921681154');
+
+        $this->assertStringContainsString('Connection timed out', (string) $response->json('errors.HIK1921681154.message'));
+        $this->assertContains('http://103.84.105.236:18080/ISAPI/AccessControl/AcsEvent?format=json', $attempted);
+        $this->assertContains('http://103.214.226.146:18080/ISAPI/AccessControl/AcsEvent?format=json', $attempted);
+        $this->assertContains('http://103.214.226.146:18081/ISAPI/AccessControl/AcsEvent?format=json', $attempted);
+        // Cached working IP stays active on next dial.
+        $this->assertSame('103.214.226.146:18080', $in->fresh()->terminalHost());
     }
 }

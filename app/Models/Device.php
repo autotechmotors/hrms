@@ -6,6 +6,7 @@ use App\Models\Concerns\AuditsChanges;
 use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Cache;
 
 class Device extends Model
 {
@@ -94,7 +95,10 @@ class Device extends Model
             return [$ip, $port > 0 ? $port : 80];
         }
         if ($public !== '') {
-            return [$public, $this->publishedPort($port)];
+            $published = $this->publishedPort($port, $ip);
+            if ($published !== null) {
+                return [$public, $published];
+            }
         }
         if ($ip !== '') {
             return [$ip, $port > 0 ? $port : 80];
@@ -106,19 +110,32 @@ class Device extends Model
         return [$fallback, $port > 0 ? $port : $fallbackPort];
     }
 
-    private function publicHost(): string
+    /**
+     * Ordered public WAN IPs configured in Settings / .env, floating the last working IP first.
+     *
+     * @return list<string>
+     */
+    public function publicHosts(): array
     {
-        foreach ([config('hikvision.public_host'), config('hikvision.host')] as $candidate) {
-            $host = $this->cleanHost((string) $candidate);
-            if ($host !== '' && ! $this->isPrivateAddress($host)) {
-                return $host;
-            }
+        $hosts = CompanySetting::configuredPublicIps($this->company_id ?: null);
+        if (count($hosts) <= 1) {
+            return $hosts;
         }
 
-        return '';
+        $active = (string) Cache::get('hikvision.active_public_ip', '');
+        if ($active !== '' && in_array($active, $hosts, true) && $hosts[0] !== $active) {
+            $hosts = array_values(array_merge([$active], array_filter($hosts, fn (string $ip): bool => $ip !== $active)));
+        }
+
+        return $hosts;
     }
 
-    private function publishedPort(int $devicePort): int
+    private function publicHost(): string
+    {
+        return $this->publicHosts()[0] ?? '';
+    }
+
+    private function publishedPort(int $devicePort, string $lanIp = ''): ?int
     {
         $devicePort = $this->httpPort($devicePort, 0);
         $inPort = $this->httpPort(config('hikvision.terminals.in.port'), 0) ?: $this->httpPort(config('hikvision.port'), 0);
@@ -133,11 +150,37 @@ class Device extends Model
         if ($devicePort > 80) {
             return $devicePort;
         }
-        if ($inPort > 0) {
+        if ($inPort > 0 && $this->usesInPublishedPort($lanIp)) {
             return $inPort;
         }
 
-        return 80;
+        return null;
+    }
+
+    private function usesInPublishedPort(string $ip): bool
+    {
+        if ($this->punch_role === self::ROLE_IN) {
+            return true;
+        }
+        if ($this->punch_role === self::ROLE_OUT || $this->punch_role === self::ROLE_ENROLL) {
+            return false;
+        }
+
+        $inHost = $this->cleanHost((string) (config('hikvision.terminals.in.host') ?: config('hikvision.host')));
+        if ($ip !== '' && $inHost !== '' && $this->isPrivateAddress($inHost)) {
+            return $ip === $inHost;
+        }
+
+        $inRegister = trim((string) config('hikvision.register_id'));
+        if ($inRegister !== '' && strcasecmp((string) $this->register_id, $inRegister) === 0) {
+            return ! static::query()
+                ->where('company_id', $this->company_id)
+                ->where('id', '!=', $this->id)
+                ->where('punch_role', self::ROLE_IN)
+                ->exists();
+        }
+
+        return $ip === '';
     }
 
     /** Ignore Hikvision binary SDK port 8000 when dialing ISAPI HTTP endpoints. */
