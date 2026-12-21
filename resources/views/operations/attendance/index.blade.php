@@ -84,7 +84,7 @@
                 <form method="post" action="{{ route('attendance.recalculate') }}" class="att-inline" id="attRecalcForm">
                     @csrf
                     <input type="hidden" name="work_date" id="attRecalcDate" value="{{ $date->toDateString() }}">
-                    <button class="btn" type="submit" title="{{ __('Recalculate this day') }}">
+                    <button class="btn" type="submit" id="attRecalcBtn" title="{{ __('Force recount this day') }}">
                         <x-i name="reset" :size="14" />{{ __('Calculate') }}
                     </button>
                 </form>
@@ -551,6 +551,31 @@
         clearTimeout(timer);
         load();
     };
+
+    $('#attRecalcForm').on('submit', function (event) {
+        event.preventDefault();
+        const formEl = this;
+        const btn = document.getElementById('attRecalcBtn');
+        if (btn) btn.disabled = true;
+        $.ajax({
+            url: formEl.getAttribute('action'),
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            data: {
+                _token: formEl.querySelector('[name="_token"]').value,
+                work_date: (document.getElementById('attRecalcDate') || {}).value,
+                partial: 1
+            }
+        }).done(function (data) {
+            if (window.toast && data && data.message) window.toast(data.message, 'ok');
+            load();
+        }).fail(function (xhr) {
+            const msg = (xhr.responseJSON && xhr.responseJSON.message) || @json(__('Could not calculate this day.'));
+            if (window.toast) window.toast(msg, 'err');
+        }).always(function () {
+            if (btn) btn.disabled = false;
+        });
+    });
 
     $('#attDateNav').on('click', '[data-date-nav]', function (event) {
         event.preventDefault();

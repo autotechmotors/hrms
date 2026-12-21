@@ -2,6 +2,8 @@
 
 Generate pay for one department, for the people you tick, and for a date range of up to 31 days. Generate uses `salary.manage` or `payroll.process`. The people must belong to that department and be people the user can already see. Approve and reject use `salary.decide`. Reject needs a reason of at least 3 characters. A sheet that is already decided cannot be decided again.
 
+Screen path and blockers: `docs/salary/PAY-WORKFLOW.md`. Advance month edit: `docs/advances/RECOVERY.md`. Out blank on a day: `docs/attendance/KEEP-OUT.md`.
+
 Open **Payroll → Salary sheets**.
 
 1. Set salary type on the employee profile (`hours` or `piece`). Set the day’s hours and monthly salary under **Hours & pay** for hours-based people. Piece-based people show their date-range attendance in the sheet picker and take direct salary per employee right inside the Pay column of the generate table.

@@ -138,7 +138,9 @@ class AttendanceCalculator
             'minutes_away' => $away,
             'minutes_personal' => $personal,
             'minutes_office' => $office,
-            'source' => $day->source ?: 'manual',
+            // Calculate / sync must not invent "manual". Only HR edit paths set manual.
+            // An empty Calculate row used to become manual and then block later device punches.
+            'source' => $day->source ?: 'device',
             'punch_out' => $coverOpenOffice ? null : ($storedOut ?: $out?->format('H:i:s')),
         ])->save();
 

@@ -30,6 +30,9 @@ class AttendanceSessions
     /** A session longer than this cannot be one visit. The next IN then starts a new session. */
     public const MAX_SESSION_HOURS = 24;
 
+    /** IN/both face within this many seconds after OUT is a door bounce, not a new visit. */
+    public const BOUNCE_AFTER_OUT_SECONDS = 300;
+
     private const ZONE = 'Asia/Kolkata';
 
     public function __construct(private readonly WorkHourResolver $hours) {}
@@ -138,32 +141,42 @@ class AttendanceSessions
             }
         };
 
+        $lastClosedOut = null;
+        $lastClosedInDate = null;
+
         foreach (self::clusters($punches) as $cluster) {
             $at = $cluster['start'];
             $group = collect($cluster['punches']);
             $roles = $group->map(fn (AttendancePunch $punch) => $punch->device?->punch_role);
             $onlyIn = $roles->isNotEmpty() && $roles->every(fn ($role) => $role === Device::ROLE_IN);
             $onlyOut = $roles->isNotEmpty() && $roles->every(fn ($role) => $role === Device::ROLE_OUT);
+            // Plant IN doors are often role "both". Same stale edge as IN so a next-day entry is not swallowed.
+            $onlyBoth = $roles->isNotEmpty() && $roles->every(fn ($role) => $role === Device::ROLE_BOTH);
+            $entryDoor = $onlyIn || $onlyBoth;
             $onDate = $at->toDateString() === $date;
 
             $stale = false;
             if ($active !== null) {
-                $stale = $at->greaterThanOrEqualTo($this->staleAt($employee, $active['in'], $onlyIn, $onlyOut));
+                $stale = $at->greaterThanOrEqualTo($this->staleAt($employee, $active['in'], $entryDoor, $onlyOut));
             }
 
-            $isOut = match (true) {
-                $onlyIn => false,
-                $onlyOut => $active !== null && ! $stale,
-                default => $active !== null && ! $stale
-                    && $access->inShiftOutWindow($employee, $at, $active['in']->copy()->startOfDay()),
-            };
+            if ($entryDoor) {
+                $isOut = false;
+            } elseif ($onlyOut) {
+                $isOut = $active !== null && ! $stale;
+            } else {
+                $isOut = $active !== null && ! $stale
+                    && $access->inShiftOutWindow($employee, $at, $active['in']->copy()->startOfDay());
+            }
 
             if ($isOut) {
                 $session = $this->close($active, $at, $cluster['punches']);
                 $sessions[] = $session;
                 $note($active['punches'], 'in', $active['in']->toDateString() === $date);
                 $note($cluster['punches'], 'out', $at->toDateString() === $date || $session['date'] === $date);
+                $lastClosedInDate = $session['date'];
                 $active = null;
+                $lastClosedOut = $at->copy();
 
                 continue;
             }
@@ -182,21 +195,129 @@ class AttendanceSessions
                 continue;
             }
 
+            // Same-day face bounce shortly after OUT must not open a ghost visit.
+            // A new calendar day (or overnight out then morning in) may open immediately.
+            if ($lastClosedOut !== null
+                && $lastClosedInDate === $at->toDateString()
+                && ($at->getTimestamp() - $lastClosedOut->getTimestamp()) < self::BOUNCE_AFTER_OUT_SECONDS) {
+                continue;
+            }
+
             if ($active !== null) {
-                $sessions[] = $this->open($active);
-                $note($active['punches'], 'in', $active['in']->toDateString() === $date);
+                $this->emitOpenOrDropGhost(
+                    $sessions,
+                    $note,
+                    $employee,
+                    $active,
+                    $lastClosedOut,
+                    $lastClosedInDate,
+                    $punches,
+                    $date,
+                );
             }
             $active = ['in' => $at->copy(), 'punches' => $cluster['punches'], 'in_punch_id' => $cluster['punches'][0]->id];
+            $lastClosedOut = null;
+            $lastClosedInDate = null;
         }
 
         if ($active !== null) {
-            $sessions[] = $this->open($active);
-            $note($active['punches'], 'in', $active['in']->toDateString() === $date);
+            $this->emitOpenOrDropGhost(
+                $sessions,
+                $note,
+                $employee,
+                $active,
+                $lastClosedOut,
+                $lastClosedInDate,
+                $punches,
+                $date,
+            );
         }
 
         $mine = array_values(array_filter($sessions, fn (array $session) => $session['date'] === $date));
 
         return ['sessions' => $mine, 'directions' => $directions];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $sessions
+     * @param  callable(array, string, bool): void  $note
+     * @param  array{in: Carbon, punches: list<AttendancePunch>, in_punch_id: int}  $active
+     * @param  Collection<int, AttendancePunch>  $punches
+     */
+    protected function emitOpenOrDropGhost(
+        array &$sessions,
+        callable $note,
+        Employee $employee,
+        array $active,
+        ?Carbon $lastClosedOut,
+        ?string $lastClosedInDate,
+        Collection $punches,
+        string $date,
+    ): void {
+        $closedOut = $lastClosedOut;
+        $closedInDate = $lastClosedInDate;
+        if ($closedOut === null) {
+            foreach (array_reverse($sessions) as $row) {
+                if ($row['out'] !== null && $row['date'] === $active['in']->toDateString()) {
+                    $closedOut = $row['out'];
+                    $closedInDate = $row['date'];
+                    break;
+                }
+            }
+        }
+
+        // Post-shift reopen that already has a next-day entry blanks Out on salary. Drop it.
+        // Overnight OT with no next-day entry yet stays open until OUT arrives.
+        if ($this->isPostShiftGhost($employee, $active['in'], $closedOut, $closedInDate, $punches)) {
+            $note($active['punches'], 'in', $active['in']->toDateString() === $date);
+
+            return;
+        }
+        $sessions[] = $this->open($active);
+        $note($active['punches'], 'in', $active['in']->toDateString() === $date);
+    }
+
+    /**
+     * Same-day reopen after OUT, at or after shift end, when the next calendar day already has an entry.
+     *
+     * @param  Collection<int, AttendancePunch>  $punches
+     */
+    protected function isPostShiftGhost(
+        Employee $employee,
+        Carbon $in,
+        ?Carbon $lastClosedOut,
+        ?string $lastClosedInDate,
+        Collection $punches,
+    ): bool {
+        if ($lastClosedOut === null || $lastClosedInDate === null) {
+            return false;
+        }
+        if ($lastClosedInDate !== $in->toDateString()) {
+            return false;
+        }
+        if ($in->lessThanOrEqualTo($lastClosedOut)) {
+            return false;
+        }
+
+        $finish = $this->hours->fullShiftEnd($employee, $in->copy()->startOfDay());
+        if ($in->lessThan($finish)) {
+            return false;
+        }
+
+        $inDay = $in->toDateString();
+
+        return $punches->contains(function (AttendancePunch $punch) use ($in, $inDay): bool {
+            if ($punch->gate_pass_id) {
+                return false;
+            }
+            $at = $punch->punched_at->copy()->timezone(self::ZONE);
+            if ($at->lessThanOrEqualTo($in) || $at->toDateString() <= $inDay) {
+                return false;
+            }
+            $role = $punch->device?->punch_role;
+
+            return $role !== Device::ROLE_OUT;
+        });
     }
 
     /**
@@ -234,8 +355,10 @@ class AttendanceSessions
 
     /**
      * From this moment a punch can no longer close the active session, and an IN starts a new one.
+     *
+     * @param  bool  $entryDoor  IN or BOTH door — use the attendance span end (not next shift start).
      */
-    protected function staleAt(Employee $employee, Carbon $in, bool $onlyIn, bool $onlyOut): Carbon
+    protected function staleAt(Employee $employee, Carbon $in, bool $entryDoor, bool $onlyOut): Carbon
     {
         $cap = $in->copy()->addHours(self::MAX_SESSION_HOURS);
         if ($onlyOut) {
@@ -243,7 +366,7 @@ class AttendanceSessions
         }
 
         $day = $in->copy()->startOfDay();
-        if ($onlyIn) {
+        if ($entryDoor) {
             $edge = $this->hours->attendanceSpan($employee, $day)['to'];
         } else {
             $next = $day->copy()->addDay();

@@ -8,7 +8,7 @@ Department, in, out, worked time (`minutes_worked` shown as `Xh YYm`), status, p
 
 Statuses stay: present, late, half day, absent, on leave, holiday, weekly off, unmarked, pending. **Missing OUT** is a filter, not a stored status: the day has an IN and no OUT, or a session on that date is still open.
 
-Opening the register (not a partial filter) pulls punches, then rebuilds leftover days that have punches or an IN and no session row, including older dates, and calculates punched days on the open date that still have no day row. A leftover manual day keeps its typed times and gets a session row. People with no punch stay Not calculated until Calculate. Settings rebuild stays for a date range.
+Opening the register or switching the date auto-calculates that day for every visible person: punches rebuild into sessions, and people with no punch get absent / weekly off / holiday / leave. A leftover manual day keeps its typed times. Full open also heals stuck sessions over the last 90 days. Device sync already calculates when a punch lands. Calculate stays as a force recount on the same page (no layout reload). Settings rebuild stays for a date range.
 
 How a day is marked: a company holiday that closes the office, or one person’s paid day, is holiday. Approved leave is on leave. Sunday off with no punch is weekly off; a punch that day is present. A roster off day, or a calendar day that is not working, is weekly off. Personal work that is still open after the pass expires, when the person has clocked in, is half day. A clock in on a working day is present. No punch is absent, unless the company rule is set to leave that day unmarked. The door terminal is not switched off for a wrong shift. A punch outside that date’s clock does not join the day. A second face before the out window is not the clock out. Clock out is a face inside the minutes saved in Settings before the scheduled end, a face any time after that end (including the next morning), or a face an approved gate pass allows. The person record keeps In and Out for the shift. A gate-pass let out does not fill Out.
 
@@ -34,7 +34,9 @@ The signed-in person sees their own attendance and every person below them in th
 
 - `resources/views/operations/attendance/index.blade.php`
 - `resources/views/operations/attendance/show.blade.php`
-- `app/Http/Controllers/Operations/AttendanceController.php`
+- `app/Http/Controllers/Operations/AttendanceController.php` — `ensureOpenDate()`
 - `app/Services/Operations/AttendanceCalculator.php` — do not change the math
+- Auto calculate: `docs/attendance/AUTO-CALCULATE.md`
+- Out must match punches: `docs/attendance/KEEP-OUT.md`
 
 Calculation, recalculate, rules, selfie storage, and device ingest stay. Office-work gate pass is the exception: those hours stay in the day. See `docs/attendance/GATE-PASS.md`, `docs/prompts/HRMS-FREEZE.md`, and `docs/devices/TERMINALS.md`.

@@ -6,6 +6,7 @@ use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
 use App\Models\AttendancePunchSkip;
 use App\Models\AttendanceRule;
+use App\Models\AttendanceSession;
 use App\Models\DepartmentWorkHour;
 use App\Models\Device;
 use App\Models\DeviceTerminalUser;
@@ -520,15 +521,128 @@ class DeviceSync
     }
 
     /**
-     * A new OUT can close the session of the day before, so that day is rebuilt first while it is still open.
-     */
-    /**
      * Rebuild the sessions of one date from the punches that already exist, then recalculate it.
-     * Punches are never deleted. A manual day keeps its hand-entered times.
+     * Punches are never deleted. Hand-typed clocks stay. An empty Calculate absent unlocks.
+     * If the day before is still open, that day is rebuilt first so a late OUT can close it.
      */
     public function rebuildDay(Employee $employee, Carbon $date): void
     {
-        $this->applyDay($employee, $date);
+        $this->applyPunchDay($employee, $date->copy()->timezone('Asia/Kolkata')->startOfDay());
+    }
+
+    /**
+     * Rebuild stuck attendance for many people: empty Calculate manuals with punches,
+     * punch days with no session, and a same-day open ghost after a closed session.
+     *
+     * @param  Collection<int, int|string>|array<int, int|string>  $employeeIds
+     * @return int number of employee-date rebuilds attempted
+     */
+    public function healStuckDays($employeeIds, CarbonInterface $from, CarbonInterface $to): int
+    {
+        $ids = collect($employeeIds)->map(fn ($id) => (int) $id)->unique()->filter()->values();
+        if ($ids->isEmpty()) {
+            return 0;
+        }
+
+        $fromDay = Carbon::parse($from)->timezone('Asia/Kolkata')->startOfDay();
+        $toDay = Carbon::parse($to)->timezone('Asia/Kolkata')->startOfDay();
+        if ($toDay->lessThan($fromDay)) {
+            return 0;
+        }
+
+        $jobs = [];
+
+        AttendanceDay::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', '>=', $fromDay->toDateString())
+            ->whereDate('work_date', '<=', $toDay->toDateString())
+            ->where('source', 'manual')
+            ->where('in_edited', false)
+            ->where('out_edited', false)
+            ->where(function ($query): void {
+                $query->whereNull('punch_in')->orWhere('punch_in', '');
+            })
+            ->where(function ($query): void {
+                $query->whereNull('punch_out')->orWhere('punch_out', '');
+            })
+            ->get(['employee_id', 'work_date'])
+            ->each(function (AttendanceDay $day) use (&$jobs): void {
+                $start = $day->work_date->copy()->timezone('Asia/Kolkata')->startOfDay();
+                $hasPunch = AttendancePunch::query()
+                    ->where('employee_id', $day->employee_id)
+                    ->whereNull('gate_pass_id')
+                    ->where('punched_at', '>=', $start)
+                    ->where('punched_at', '<', $start->copy()->addDay())
+                    ->exists();
+                if (! $hasPunch) {
+                    return;
+                }
+                $key = $day->employee_id.'|'.$start->toDateString();
+                $jobs[$key] = [(int) $day->employee_id, $start->toDateString()];
+            });
+
+        $punchDays = DB::table('attendance_punches')
+            ->selectRaw('employee_id, DATE(punched_at) as work_date')
+            ->whereIn('employee_id', $ids->all())
+            ->whereNull('gate_pass_id')
+            ->where('direction', 'in')
+            ->where('punched_at', '>=', $fromDay->toDateTimeString())
+            ->where('punched_at', '<', $toDay->copy()->addDay()->toDateTimeString())
+            ->groupByRaw('employee_id, DATE(punched_at)')
+            ->get();
+
+        foreach ($punchDays as $row) {
+            $date = (string) $row->work_date;
+            $hasSession = AttendanceSession::query()
+                ->where('employee_id', $row->employee_id)
+                ->whereDate('work_date', $date)
+                ->exists();
+            if ($hasSession) {
+                continue;
+            }
+            $key = $row->employee_id.'|'.$date;
+            $jobs[$key] = [(int) $row->employee_id, $date];
+        }
+
+        AttendanceSession::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', '>=', $fromDay->toDateString())
+            ->whereDate('work_date', '<=', $toDay->toDateString())
+            ->whereNull('out_at')
+            ->whereExists(function ($query): void {
+                $query->selectRaw('1')
+                    ->from('attendance_sessions as closed')
+                    ->whereColumn('closed.employee_id', 'attendance_sessions.employee_id')
+                    ->whereColumn('closed.work_date', 'attendance_sessions.work_date')
+                    ->whereNotNull('closed.out_at')
+                    ->whereColumn('closed.in_at', '<', 'attendance_sessions.in_at');
+            })
+            ->get(['employee_id', 'work_date'])
+            ->each(function (AttendanceSession $row) use (&$jobs): void {
+                $key = $row->employee_id.'|'.$row->work_date->toDateString();
+                $jobs[$key] = [(int) $row->employee_id, $row->work_date->toDateString()];
+            });
+
+        if ($jobs === []) {
+            return 0;
+        }
+
+        $people = Employee::query()->whereIn('id', collect($jobs)->map(fn ($job) => $job[0])->unique()->all())->get()->keyBy('id');
+        $done = 0;
+        foreach ($jobs as [$employeeId, $workDate]) {
+            $employee = $people->get($employeeId);
+            if (! $employee) {
+                continue;
+            }
+            try {
+                $this->rebuildDay($employee, Carbon::parse($workDate, 'Asia/Kolkata')->startOfDay());
+                $done++;
+            } catch (\Throwable) {
+                // Register still shows the punches already stored.
+            }
+        }
+
+        return $done;
     }
 
     private function applyPunchDay(Employee $employee, Carbon $start): void
@@ -553,7 +667,8 @@ class DeviceSync
             ->where('employee_id', $employee->id)
             ->whereDate('work_date', $start->toDateString())
             ->first();
-        if ($kept?->source === 'manual') {
+        // Hand-typed times stay. An empty Calculate "manual" absent must not block later punches.
+        if ($kept?->source === 'manual' && $this->manualClocksLocked($kept)) {
             $this->calculator->recalculate($employee, $date);
             $this->syncFace($employee);
 
@@ -607,5 +722,20 @@ class DeviceSync
     private function direction(string $type): string
     {
         return in_array(strtolower($type), ['exit', 'out'], true) ? 'out' : 'in';
+    }
+
+    /**
+     * True when HR has typed clocks or marked an edit. Empty absent rows are not locked.
+     */
+    private function manualClocksLocked(AttendanceDay $day): bool
+    {
+        if ($day->in_edited || $day->out_edited) {
+            return true;
+        }
+
+        $in = $day->punch_in;
+        $out = $day->punch_out;
+
+        return ($in !== null && $in !== '') || ($out !== null && $out !== '');
     }
 }

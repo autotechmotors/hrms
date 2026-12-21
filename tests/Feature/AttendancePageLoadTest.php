@@ -178,4 +178,31 @@ class AttendancePageLoadTest extends TestCase
             ->assertSee('OpenOut')
             ->assertDontSee('ClosedOut');
     }
-};
+
+    public function test_opening_or_switching_date_auto_calculates_people_without_punches(): void
+    {
+        $org = $this->makeCompany('AUC');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $noPunch = $this->makeEmployee($org, 'AUC1');
+        $noPunch->update(['first_name' => 'AutoCalc']);
+        $date = '2026-12-12';
+
+        $this->assertNull(
+            AttendanceDay::query()->where('employee_id', $noPunch->id)->whereDate('work_date', $date)->first()
+        );
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', ['date' => $date, 'partial' => 1]))
+            ->assertOk();
+
+        $day = AttendanceDay::query()->where('employee_id', $noPunch->id)->whereDate('work_date', $date)->first();
+        $this->assertNotNull($day);
+        $this->assertContains($day->status, ['absent', 'weekly_off', 'holiday', 'on_leave', 'unmarked']);
+        $this->assertSame('device', $day->source);
+
+        $this->actingAsScoped($hr)
+            ->post(route('attendance.recalculate'), ['work_date' => $date], ['HTTP_X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+    }
+}

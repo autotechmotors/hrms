@@ -192,6 +192,130 @@ class AttendanceSessionsTest extends TestCase
         $this->assertSame('18:00:00', $this->day($employee, '2026-12-03')->punch_out);
     }
 
+    public function test_a_both_door_bounce_after_out_does_not_hide_the_real_out(): void
+    {
+        $employee = $this->makeEmployee($this->org, 'BOUNCE1');
+        $both = Device::query()->create([
+            'company_id' => $this->org['company']->id,
+            'name' => 'BOTH',
+            'register_id' => 'SES-BOTH',
+            'punch_role' => Device::ROLE_BOTH,
+            'status' => 'online',
+        ]);
+
+        $this->feedOn($employee, $both, $this->out, [
+            ['2026-12-02 08:23', 'in'],
+            ['2026-12-02 19:24:25', 'out'],
+            ['2026-12-02 19:26:36', 'in'],
+            ['2026-12-03 08:38', 'in'],
+            ['2026-12-03 18:16', 'out'],
+        ]);
+
+        $day2 = $this->sessionsOn($employee, '2026-12-02');
+        $this->assertCount(1, $day2);
+        $this->assertSame(661, (int) $day2->first()->minutes);
+        $this->assertSame('19:24:25', $this->day($employee, '2026-12-02')->punch_out);
+
+        $day3 = $this->sessionsOn($employee, '2026-12-03');
+        $this->assertCount(1, $day3);
+        $this->assertSame(578, (int) $day3->first()->minutes);
+        $this->assertSame('08:38:00', $this->day($employee, '2026-12-03')->punch_in);
+        $this->assertSame('18:16:00', $this->day($employee, '2026-12-03')->punch_out);
+        $this->assertSame('present', $this->day($employee, '2026-12-03')->status);
+    }
+
+    public function test_an_empty_manual_absent_still_takes_later_device_punches(): void
+    {
+        $employee = $this->makeEmployee($this->org, 'LOCK1');
+        AttendanceDay::query()->create([
+            'employee_id' => $employee->id,
+            'work_date' => '2026-12-03',
+            'punch_in' => null,
+            'punch_out' => null,
+            'status' => 'absent',
+            'source' => 'manual',
+            'in_edited' => false,
+            'out_edited' => false,
+            'minutes_worked' => 0,
+        ]);
+
+        $this->feed($employee, [['2026-12-03 08:38', 'in'], ['2026-12-03 18:16', 'out']]);
+
+        $day = $this->day($employee, '2026-12-03');
+        $this->assertSame('device', $day->source);
+        $this->assertSame('08:38:00', $day->punch_in);
+        $this->assertSame('18:16:00', $day->punch_out);
+        $this->assertSame('present', $day->status);
+        $this->assertSame(578, $this->minutesOn($employee, '2026-12-03'));
+    }
+
+    public function test_a_post_shift_reopen_is_dropped_once_the_next_day_entry_exists(): void
+    {
+        $employee = $this->makeEmployee($this->org, 'GHOST1');
+        $this->feed($employee, [
+            ['2026-12-02 09:00', 'in'],
+            ['2026-12-02 18:00', 'out'],
+            ['2026-12-02 19:30', 'in'],
+            ['2026-12-03 09:00', 'in'],
+            ['2026-12-03 18:00', 'out'],
+        ]);
+
+        $sessions = $this->sessionsOn($employee, '2026-12-02');
+        $this->assertCount(1, $sessions);
+        $this->assertSame(540, (int) $sessions->first()->minutes);
+        $this->assertSame('18:00:00', $this->day($employee, '2026-12-02')->punch_out);
+        $this->assertSame(540, $this->minutesOn($employee, '2026-12-03'));
+    }
+
+    public function test_heal_stuck_days_fixes_empty_manuals_for_many_people(): void
+    {
+        $one = $this->makeEmployee($this->org, 'HEAL1');
+        $two = $this->makeEmployee($this->org, 'HEAL2');
+        foreach ([$one, $two] as $employee) {
+            AttendancePunch::query()->create([
+                'employee_id' => $employee->id,
+                'device_id' => $this->in->id,
+                'punched_at' => Carbon::parse('2026-11-15 08:40', 'Asia/Kolkata'),
+                'direction' => 'in',
+                'external_key' => 'heal-in|'.$employee->id,
+            ]);
+            AttendancePunch::query()->create([
+                'employee_id' => $employee->id,
+                'device_id' => $this->out->id,
+                'punched_at' => Carbon::parse('2026-11-15 18:10', 'Asia/Kolkata'),
+                'direction' => 'out',
+                'external_key' => 'heal-out|'.$employee->id,
+            ]);
+            AttendanceDay::query()->create([
+                'employee_id' => $employee->id,
+                'work_date' => '2026-11-15',
+                'punch_in' => null,
+                'punch_out' => null,
+                'status' => 'absent',
+                'source' => 'manual',
+                'in_edited' => false,
+                'out_edited' => false,
+                'minutes_worked' => 0,
+            ]);
+        }
+
+        $done = app(DeviceSync::class)->healStuckDays(
+            [$one->id, $two->id],
+            Carbon::parse('2026-11-01', 'Asia/Kolkata'),
+            Carbon::parse('2026-11-30', 'Asia/Kolkata'),
+        );
+
+        $this->assertSame(2, $done);
+        foreach ([$one, $two] as $employee) {
+            $day = $this->day($employee, '2026-11-15');
+            $this->assertSame('device', $day->source);
+            $this->assertSame('present', $day->status);
+            $this->assertSame('08:40:00', $day->punch_in);
+            $this->assertSame('18:10:00', $day->punch_out);
+            $this->assertSame(570, $this->minutesOn($employee, '2026-11-15'));
+        }
+    }
+
     public function test_an_out_before_any_in_is_an_orphan(): void
     {
         $employee = $this->makeEmployee($this->org, 'INV1');
@@ -517,11 +641,17 @@ class AttendanceSessionsTest extends TestCase
     /** Punch like the device does: one punch at a time, rebuilding the day each time. */
     private function feed(Employee $employee, array $punches): void
     {
+        $this->feedOn($employee, $this->in, $this->out, $punches);
+    }
+
+    /** @param  list<array{0: string, 1: string}>  $punches */
+    private function feedOn(Employee $employee, Device $inDoor, Device $outDoor, array $punches): void
+    {
         foreach ($punches as [$at, $role]) {
             $time = Carbon::parse($at, 'Asia/Kolkata');
             AttendancePunch::query()->create([
                 'employee_id' => $employee->id,
-                'device_id' => ($role === 'in' ? $this->in : $this->out)->id,
+                'device_id' => ($role === 'in' ? $inDoor : $outDoor)->id,
                 'punched_at' => $time,
                 'direction' => $role,
                 'external_key' => 'ses|'.$employee->id.'|'.(++$this->seq),

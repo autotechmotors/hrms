@@ -45,6 +45,8 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `attendance` | `GATE-PASS.md` | Gate pass request, approval, and office-work hours |
 | `attendance` | `GATE-PASS-CUTOFF.md` | Approve box: cut or keep working hours for a personal pass, break note |
 | `attendance` | `SESSIONS.md` | IN-date sessions: pairing rules, cross-midnight, overtime, gap cut, manual fix, day and salary views |
+| `attendance` | `AUTO-CALCULATE.md` | Open date and punches auto-fill the day; Calculate is force recount only |
+| `attendance` | `KEEP-OUT.md` | Out on the punch log must stay on the day and salary sheet |
 | `attendance` | `BREAK-IN-HOURS.md` | Scheduled break stays in attended hours; free zone for personal gate pass only |
 | `shifts` | `ROSTERS.md` | Shifts and rosters |
 | `shifts` | `SCHEDULE.md` | Day and night by date for one person |
@@ -56,6 +58,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `salary` | `STRUCTURES.md` | Salary Structures screen removed; amount is on Hours & pay |
 | `salary` | `HOURS-AND-PAY.md` | Department hours, a person’s own hours, and monthly salary |
 | `salary` | `SHEETS.md` | Generate a salary sheet for a department, people, and date range |
+| `salary` | `PAY-WORKFLOW.md` | Screen path: Hours & pay → attendance → sheet → approve → bank |
 | `advances` | `DEDUCTIONS.md` | Advances and deductions |
 | `advances` | `RECOVERY.md` | Month-wise advance recovery, edit, and history |
 | `devices` | `TERMINALS.md` | Device hub (Hikvision) |

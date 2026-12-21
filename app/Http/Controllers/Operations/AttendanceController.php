@@ -48,9 +48,9 @@ class AttendanceController extends Controller
         $this->applyEmployeeFilters($filtered, $request);
         $scopedIds = (clone $filtered)->pluck('id');
         $workDate = $date->toDateString();
-        if (! $request->boolean('partial')) {
-            $this->healDate($date, $this->activeEmployees()->pluck('id'));
-        }
+        // Auto Calculate: every open date (full load or date switch) fills missing day rows.
+        // Full load also heals stuck sessions across recent dates.
+        $this->ensureOpenDate($date, $this->activeEmployees()->pluck('id'), ! $request->boolean('partial'));
 
         $statusRows = AttendanceDay::query()
             ->whereIn('employee_id', $scopedIds)
@@ -204,12 +204,24 @@ class AttendanceController extends Controller
             ->with('success', 'Attendance for that date deleted.');
     }
 
-    public function recalculate(Request $request, AttendanceCalculator $calculator): RedirectResponse
+    public function recalculate(Request $request, AttendanceCalculator $calculator)
     {
         $this->authorizeAny('attendance.edit');
         $data = $request->validate(['work_date' => ['required', 'date']]);
         $date = Carbon::parse($data['work_date'])->startOfDay();
-        $this->activeEmployees()->each(fn ($employee) => $calculator->recalculate($employee, $date));
+        $ids = $this->activeEmployees()->pluck('id');
+        $this->ensureOpenDate($date, $ids, false);
+        Employee::query()->whereIn('id', $ids)->orderBy('id')->each(
+            fn (Employee $employee) => $calculator->recalculate($employee, $date)
+        );
+
+        if ($request->ajax() || $request->boolean('partial')) {
+            return response()->json([
+                'ok' => true,
+                'message' => __('Attendance calculated from punches, shifts, leave, and holidays.'),
+                'date' => $date->toDateString(),
+            ]);
+        }
 
         return redirect()->route('attendance.index', ['date' => $date->toDateString()])->with('success', 'Attendance calculated from punches, shifts, leave, and holidays.');
     }
@@ -220,7 +232,7 @@ class AttendanceController extends Controller
         $this->guardEmployee($employee);
         $this->pull();
         $selected = Carbon::parse($request->input('date', now()->toDateString()))->startOfDay();
-        $this->healDate($selected, collect([$employee->id]));
+        $this->ensureOpenDate($selected, collect([$employee->id]), true);
         $employee->load(['department', 'employeeType', 'credentials']);
 
         return view('operations.attendance.show', [
@@ -446,11 +458,13 @@ class AttendanceController extends Controller
     }
 
     /**
-     * After punches land, rebuild leftover days that have an IN but no session row, and calculate days that still have punches and no day row.
+     * Auto Calculate for one open date. Rebuilds punched / stuck rows, then marks
+     * everyone still without a day row (absent, weekly off, holiday, leave).
+     * Full register open also heals stuck sessions over the last 90 days.
      *
      * @param  Collection<int, int|string>  $employeeIds
      */
-    protected function healDate(Carbon $date, Collection $employeeIds): void
+    protected function ensureOpenDate(Carbon $date, Collection $employeeIds, bool $healRecent = false): void
     {
         if ($employeeIds->isEmpty()) {
             return;
@@ -482,8 +496,24 @@ class AttendanceController extends Controller
             ->pluck('employee_id')
             ->map(fn ($id) => (int) $id);
 
+        $emptyManual = AttendanceDay::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', $workDate)
+            ->where('source', 'manual')
+            ->where(function ($query): void {
+                $query->whereNull('punch_in')->orWhere('punch_in', '');
+            })
+            ->where(function ($query): void {
+                $query->whereNull('punch_out')->orWhere('punch_out', '');
+            })
+            ->where('in_edited', false)
+            ->where('out_edited', false)
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+
         $todo = $dayIns->merge($punched)->unique()->diff($sessionIds)
             ->merge($punched->diff($hasDay))
+            ->merge($emptyManual->intersect($punched))
             ->unique()
             ->values();
 
@@ -498,52 +528,29 @@ class AttendanceController extends Controller
             });
         }
 
-        $this->healLeftoverSessions($ids);
-    }
-
-    /**
-     * Days that already have an IN and no session row, on any date.
-     *
-     * @param  Collection<int, int>  $employeeIds
-     */
-    protected function healLeftoverSessions(Collection $employeeIds): void
-    {
-        $leftovers = AttendanceDay::query()
-            ->whereIn('employee_id', $employeeIds)
-            ->whereNotNull('punch_in')
-            ->whereNotExists(function ($query): void {
-                $query->selectRaw('1')
-                    ->from('attendance_sessions')
-                    ->whereColumn('attendance_sessions.employee_id', 'attendance_days.employee_id')
-                    ->whereColumn('attendance_sessions.work_date', 'attendance_days.work_date');
-            })
-            ->get(['employee_id', 'work_date', 'punch_in', 'punch_out', 'source']);
-
-        if ($leftovers->isEmpty()) {
-            return;
+        $hasDay = AttendanceDay::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', $workDate)
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+        $missing = $ids->diff($hasDay)->values();
+        if ($missing->isNotEmpty()) {
+            $calculator = app(AttendanceCalculator::class);
+            Employee::query()->whereIn('id', $missing->all())->orderBy('id')->each(
+                function (Employee $employee) use ($calculator, $date): void {
+                    try {
+                        $calculator->recalculate($employee, $date);
+                    } catch (\Throwable) {
+                        // Row stays Not calculated until the next open or Calculate.
+                    }
+                }
+            );
         }
 
-        $people = Employee::query()->whereIn('id', $leftovers->pluck('employee_id')->unique())->get()->keyBy('id');
-        $sync = app(DeviceSync::class);
-        $sessions = app(AttendanceSessions::class);
-        $calculator = app(AttendanceCalculator::class);
-
-        foreach ($leftovers as $day) {
-            $employee = $people->get($day->employee_id);
-            if (! $employee) {
-                continue;
-            }
-            $workDate = Carbon::parse($day->work_date)->timezone('Asia/Kolkata')->startOfDay();
-            try {
-                if ($day->source === 'manual') {
-                    $sessions->replaceManual($employee, $workDate, $day->punch_in ? substr((string) $day->punch_in, 0, 8) : null, $day->punch_out ? substr((string) $day->punch_out, 0, 8) : null);
-                    $calculator->recalculate($employee, $workDate);
-                    continue;
-                }
-                $sync->rebuildDay($employee, $workDate);
-            } catch (\Throwable) {
-                // The register still shows the punches already stored.
-            }
+        if ($healRecent) {
+            $to = now('Asia/Kolkata')->startOfDay();
+            $from = $to->copy()->subDays(90);
+            $sync->healStuckDays($ids, $from, $to);
         }
     }
 

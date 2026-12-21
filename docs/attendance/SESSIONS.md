@@ -23,10 +23,13 @@ The OUT date never decides the attendance date. Nothing is split at 12:00 AM.
 - Punches of the window D−2 … D+2 are ordered by time. Gate pass punches (`gate_pass_id`) are left out. A gate pass stays inside the session.
 - An IN with no active session opens one. A second IN while one is active is a duplicate and is ignored.
 - An OUT closes the active session. An OUT with nothing active is an orphan and is ignored.
-- Device role decides IN or OUT. A device with no role uses the shift-end window.
+- Device role decides IN or OUT. A device with no role uses the shift-end window. A `both` door is an entry door: it opens sessions like IN and never closes one by role alone.
 - A session older than 24 hours cannot be closed. The next IN starts a new one.
-- A forgotten OUT never swallows the next shift: an IN-role punch after the end of the shift span, or a no-role punch after the next shift start, opens a new session.
+- A forgotten OUT never swallows the next shift: an IN or `both` punch after the end of the shift span, or a no-role punch after the next shift start, opens a new session.
+- A same-day face on the IN/`both` door within five minutes after that day's OUT is a door bounce. It does not open a second open session that would hide the real Out. An overnight out then morning in may open immediately.
+- A same-day reopen at or after the shift end is dropped when the next day's entry already exists. That stops a late face from blanking Out on salary. Overnight OT with no next-day entry yet stays open. A mid-shift return that is still open stays pending.
 - A missing OUT stays open (pending). No OUT is ever invented. Open sessions add no minutes.
+- An empty Calculate day must not be stored as `manual`. Only HR typed clocks lock the day. An empty `manual` absent with no edit flags still accepts later device punches.
 
 ## Overtime
 
@@ -38,7 +41,7 @@ With two or more sessions: late is first IN against the window start, early is t
 
 ## Manual fix
 
-HR edits on the day page or the punch form replace the device sessions of that date with one manual session. A manual out earlier than the in means the next day. A later punch never overwrites a manual day.
+HR edits on the day page or the punch form replace the device sessions of that date with one manual session. A manual out earlier than the in means the next day. A later punch never overwrites a manual day that has typed clocks. An empty Calculate absent (no in, no out, no edit flags) still accepts device punches when they arrive.
 
 ## Old data
 
@@ -51,14 +54,17 @@ Days with no session rows use one session built from the saved `punch_in` and `p
 
 ## Rebuild old dates (Settings)
 
-Opening Attendance rebuilds leftover rows on any date: an IN with no session. On the open date it also rebuilds punches with no session, and punched days with no day row. Settings still has a card "Rebuild from saved punches" for a From and To range. Pick From and To, press Rebuild sessions. The page calls `settings.rebuild-sessions` once per date, oldest first, and shows progress. Each call rebuilds the sessions of that date for every employee who has a punch on it, then recalculates the day.
+Opening Attendance or switching the date auto-calculates that day for every visible person (punches rebuild; no-punch people get absent / off / holiday / leave). Full open also heals stuck rows over the last 90 days: empty Calculate manuals that still have punches, punch days with no session, and a same-day open ghost after a closed OUT. Settings still has a card "Rebuild from saved punches" for a From and To range. Pick From and To, press Rebuild sessions. The page calls `settings.rebuild-sessions` once per date, oldest first, and shows progress. Each call rebuilds that date (and the open day before when needed) for every employee who has a punch on it.
 
-- No punch is deleted. Hand-edited days keep their times. Running it twice gives the same rows.
+- No punch is deleted. Hand-typed clocks stay. Empty Calculate absents unlock and take device punches. Running it twice gives the same rows.
 - Punches at the same second keep the order they were saved in (lower id first). An OUT saved before an IN closes, then the IN reopens.
 - Needs `settings.manage`. Up to 400 days at a time.
+- Code: `DeviceSync::healStuckDays()` and `DeviceSync::rebuildDay()`.
 
 ## Deploy
 
 Run `php artisan migrate` (creates `attendance_sessions`).
 
-Tests: `tests/Feature/AttendanceSessionsTest.php`.
+Tests: `tests/Feature/AttendanceSessionsTest.php`, `tests/Feature/AttendancePageLoadTest.php`.
+
+Key notes: `docs/attendance/AUTO-CALCULATE.md`, `docs/attendance/KEEP-OUT.md`.
