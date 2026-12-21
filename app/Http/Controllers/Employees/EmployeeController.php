@@ -45,6 +45,8 @@ class EmployeeController extends Controller
 {
     use GuardsCompany;
 
+    private bool $salaryJoined = false;
+
     public function __construct(
         private readonly EmployeeService $employees,
         private readonly EmployeeImporter $importer,
@@ -1397,8 +1399,11 @@ class EmployeeController extends Controller
      */
     private function filteredEmployees(Request $request, bool $withSalary = false): array
     {
+        $this->salaryJoined = false;
         $query = $this->applyDevSalaryListOptions($this->employeeListQuery($request), $request, $withSalary);
-        $analytics = $withSalary ? $this->salaryAnalytics($query) : null;
+        $analytics = ($withSalary && $request->boolean('salary_analytics'))
+            ? $this->salaryAnalytics($query)
+            : null;
 
         $employees = $this->applyEmployeeListOrder($query, $request, $withSalary)
             ->with($this->employeeRowRelations($withSalary))
@@ -1408,7 +1413,7 @@ class EmployeeController extends Controller
             ])
             ->paginate(PageSize::resolve($request, 12))
             ->onEachSide(1)
-            ->appends($request->except(['page', 'partial', 'refresh_devices']));
+            ->appends($request->except(['page', 'partial', 'refresh_devices', 'salary_analytics']));
 
         return [$employees, $analytics];
     }
@@ -1427,6 +1432,7 @@ class EmployeeController extends Controller
             return [$employees, $parity, $counts, $analytics];
         }
 
+        $this->salaryJoined = false;
         $candidates = $this->applyDevSalaryListOptions($this->employeeListQuery($request), $request, $withSalary)
             ->orderBy('employee_code')
             ->limit(2000)
@@ -1438,9 +1444,12 @@ class EmployeeController extends Controller
             ->pluck('id')
             ->all();
 
+        $this->salaryJoined = false;
         $query = $this->applyDevSalaryListOptions($this->employeeListQuery($request), $request, $withSalary)
             ->when($matchedIds === [], fn ($inner) => $inner->whereRaw('1 = 0'), fn ($inner) => $inner->whereIn('id', $matchedIds));
-        $analytics = $withSalary ? $this->salaryAnalytics($query) : null;
+        $analytics = ($withSalary && $request->boolean('salary_analytics'))
+            ? $this->salaryAnalytics($query)
+            : null;
 
         $employees = $this->applyEmployeeListOrder($query, $request, $withSalary)
             ->with($this->employeeRowRelations($withSalary))
@@ -1450,7 +1459,7 @@ class EmployeeController extends Controller
             ])
             ->paginate(PageSize::resolve($request, 12))
             ->onEachSide(1)
-            ->appends($request->except(['page', 'partial', 'refresh_devices']));
+            ->appends($request->except(['page', 'partial', 'refresh_devices', 'salary_analytics']));
 
         $pageCounts = [];
         $pageParity = [];
@@ -1467,7 +1476,40 @@ class EmployeeController extends Controller
     }
 
     /**
-     * Dev-mode only: salary range filters. Ignored unless the list unlock session is active.
+     * Latest monthly salary per employee (effective_from <= today), one row each.
+     */
+    private function latestSalaryAmountsSubquery()
+    {
+        $today = now()->toDateString();
+        $ranked = DB::table('employee_salaries')
+            ->selectRaw('employee_id, gross_monthly, ROW_NUMBER() OVER (PARTITION BY employee_id ORDER BY effective_from DESC, id DESC) as rn')
+            ->where('effective_from', '<=', $today);
+
+        return DB::query()
+            ->fromSub($ranked, 'ranked_salaries')
+            ->where('rn', 1)
+            ->select('employee_id', 'gross_monthly');
+    }
+
+    /**
+     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Employee>  $query
+     * @return \Illuminate\Database\Eloquent\Builder<\App\Models\Employee>
+     */
+    private function joinLatestSalary($query, bool $inner = false)
+    {
+        if ($this->salaryJoined) {
+            return $query;
+        }
+
+        $this->salaryJoined = true;
+        $join = $inner ? 'joinSub' : 'leftJoinSub';
+
+        return $query->{$join}($this->latestSalaryAmountsSubquery(), 'cur_sal', 'cur_sal.employee_id', '=', 'employees.id')
+            ->select('employees.*');
+    }
+
+    /**
+     * Dev-mode only: salary range filters via one join (not ofMany whereHas).
      */
     private function applyDevSalaryListOptions($query, Request $request, bool $withSalary)
     {
@@ -1490,60 +1532,62 @@ class EmployeeController extends Controller
             [$min, $max] = [$max, $min];
         }
 
-        return $query
-            ->where('salary_type', Employee::SALARY_HOURS)
-            ->whereHas('currentSalary', function ($salary) use ($hasMin, $hasMax, $min, $max): void {
-                $salary->where('gross_monthly', '>', 0);
-                if ($hasMin) {
-                    $salary->where('gross_monthly', '>=', $min);
-                }
-                if ($hasMax) {
-                    $salary->where('gross_monthly', '<=', $max);
-                }
-            });
+        $query = $this->joinLatestSalary($query, true)
+            ->where('employees.salary_type', Employee::SALARY_HOURS)
+            ->where('cur_sal.gross_monthly', '>', 0);
+
+        if ($hasMin) {
+            $query->where('cur_sal.gross_monthly', '>=', $min);
+        }
+        if ($hasMax) {
+            $query->where('cur_sal.gross_monthly', '<=', $max);
+        }
+
+        return $query;
     }
 
     /**
-     * Default order is employee_code. Dev-mode can sort by current monthly salary.
+     * Default order is employee_code. Dev-mode can sort by joined current monthly salary.
      */
     private function applyEmployeeListOrder($query, Request $request, bool $withSalary)
     {
         $sort = $withSalary ? trim((string) $request->input('salary_sort', '')) : '';
-        if (in_array($sort, ['high', 'low'], true)) {
-            $dir = $sort === 'high' ? 'desc' : 'asc';
-            $today = now()->toDateString();
-            $amountSql = '(select es.gross_monthly from employee_salaries es where es.employee_id = employees.id and es.effective_from <= ? order by es.effective_from desc, es.id desc limit 1)';
-
-            return $query
-                ->orderByRaw($amountSql.' is null asc', [$today])
-                ->orderByRaw($amountSql.' '.$dir, [$today])
-                ->orderBy('employee_code');
+        if (! in_array($sort, ['high', 'low'], true)) {
+            return $query->orderBy('employees.employee_code');
         }
 
-        return $query->orderBy('employee_code');
+        $dir = $sort === 'high' ? 'desc' : 'asc';
+        $query = $this->joinLatestSalary($query, false);
+
+        return $query
+            ->orderByRaw('cur_sal.gross_monthly is null asc')
+            ->orderBy('cur_sal.gross_monthly', $dir)
+            ->orderBy('employees.employee_code');
     }
 
     /**
-     * Totals for the current filtered set (not only the page): hours-based people with a set monthly salary.
+     * Totals for the current filtered set. Only when Analytics is open (salary_analytics=1).
      *
      * @return array{total_salary: float, salary_employees: int, avg_salary: float}
      */
     private function salaryAnalytics($query): array
     {
-        $today = now()->toDateString();
-        $ids = (clone $query)->reorder()->select('employees.id');
+        $ids = (clone $query)->reorder()->toBase()->select('employees.id')->distinct()->pluck('id');
+        if ($ids->isEmpty()) {
+            return [
+                'total_salary' => 0.0,
+                'salary_employees' => 0,
+                'avg_salary' => 0.0,
+            ];
+        }
 
-        $row = DB::table('employee_salaries as es')
-            ->join('employees as e', 'e.id', '=', 'es.employee_id')
-            ->whereIn('e.id', $ids)
+        $row = DB::query()
+            ->fromSub($this->latestSalaryAmountsSubquery(), 'cur_sal')
+            ->join('employees as e', 'e.id', '=', 'cur_sal.employee_id')
+            ->whereIn('e.id', $ids->all())
             ->where('e.salary_type', Employee::SALARY_HOURS)
-            ->where('es.effective_from', '<=', $today)
-            ->whereRaw(
-                'es.id = (select es2.id from employee_salaries es2 where es2.employee_id = es.employee_id and es2.effective_from <= ? order by es2.effective_from desc, es2.id desc limit 1)',
-                [$today]
-            )
-            ->where('es.gross_monthly', '>', 0)
-            ->selectRaw('COUNT(*) as salary_employees, COALESCE(SUM(es.gross_monthly), 0) as total_salary')
+            ->where('cur_sal.gross_monthly', '>', 0)
+            ->selectRaw('COUNT(*) as salary_employees, COALESCE(SUM(cur_sal.gross_monthly), 0) as total_salary')
             ->first();
 
         $count = (int) ($row->salary_employees ?? 0);

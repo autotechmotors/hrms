@@ -11,7 +11,8 @@ While unlocked (partial ajax only):
   - **Total salary** — sum of current monthly gross for hours-based people with salary set
   - **With salary set** — count of those people
   - **Avg salary** — total ÷ count (per employee / month)
-- Cards refresh on every list partial reload when filters, search, or pagination change.
+- Totals run only while Analytics is open (`salary_analytics=1` on the partial). Closed panel keeps the list light.
+- Salary range/sort use one joined “latest salary” subquery, not per-row correlated lookups.
 - Server ignores `salary_sort`, `salary_min`, and `salary_max` unless the unlock session flag is on. Scope still uses `visibleTo`.
 
 Routes stay the same: `employees.index` with `partial=1`, plus `employees.dev-mode.unlock` / `employees.dev-mode.lock`.

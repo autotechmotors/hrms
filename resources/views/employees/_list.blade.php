@@ -12,7 +12,7 @@
     $salCount = (int) ($salaryAnalytics['salary_employees'] ?? 0);
     $salAvg = (float) ($salaryAnalytics['avg_salary'] ?? 0);
 @endphp
-<div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($devSalary) data-dev-salary="1" data-sal-total="{{ $salTotal }}" data-sal-count="{{ $salCount }}" data-sal-avg="{{ $salAvg }}" @endif @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
+<div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($devSalary) data-dev-salary="1" @if($salaryAnalytics !== null) data-sal-total="{{ $salTotal }}" data-sal-count="{{ $salCount }}" data-sal-avg="{{ $salAvg }}" @endif @endif @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
     @if($canBlock)
         <div class="el-bulk">
             <label class="el-bulk-check"><input type="checkbox" class="el-pick-all"> {{ __('This page') }}</label>

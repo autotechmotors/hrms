@@ -299,6 +299,7 @@
     function paintSalaryAnalytics(body) {
         const host = body && body.length ? body : results.find('.el-body');
         if (!host.length || host.attr('data-dev-salary') !== '1') return;
+        if (typeof host.attr('data-sal-total') === 'undefined') return;
         $('#elSalTotal').text(formatInr(host.attr('data-sal-total')));
         $('#elSalCount').text(String(host.attr('data-sal-count') || '0'));
         $('#elSalAvg').text(formatInr(host.attr('data-sal-avg')));
@@ -342,6 +343,9 @@
         if (!data.some((item) => item.name === 'per_page')) {
             const size = results.find('[data-page-size]').val() || new URL(window.location.href).searchParams.get('per_page');
             if (size) data.push({ name: 'per_page', value: size });
+        }
+        if (analyticsOpen && !data.some((item) => item.name === 'salary_analytics')) {
+            data.push({ name: 'salary_analytics', value: '1' });
         }
         if (extra) {
             Object.keys(extra).forEach((key) => data.push({ name: key, value: extra[key] }));
@@ -1120,13 +1124,14 @@
 
     form.on('change', '[data-filter]', function () {
         if (phone()) return;
+        if (this.name === 'salary_min' || this.name === 'salary_max') return;
         load();
     });
 
     form.on('input', '[name=salary_min], [name=salary_max]', function () {
         if (phone()) return;
         window.clearTimeout(salaryTimer);
-        salaryTimer = window.setTimeout(function () { load(); }, 320);
+        salaryTimer = window.setTimeout(function () { load(); }, 500);
     });
 
     $('#elAnalyticsBtn').on('click', function () {
@@ -1134,7 +1139,9 @@
         analyticsOpen = !analyticsOpen;
         $('#elSalaryAnalytics').prop('hidden', !analyticsOpen);
         $(this).toggleClass('on', analyticsOpen).attr('aria-expanded', analyticsOpen ? 'true' : 'false');
-        if (analyticsOpen) paintSalaryAnalytics();
+        if (analyticsOpen) {
+            load();
+        }
     });
 
     const sheet = document.getElementById('elFilterSheet');
