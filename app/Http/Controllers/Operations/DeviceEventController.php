@@ -32,6 +32,7 @@ class DeviceEventController extends Controller
             'seq' => ['required', 'string', 'max:100'],
             'image' => ['nullable', 'string'],
             'event' => ['required', 'array'],
+            'ignore_skips' => ['sometimes', 'boolean'],
         ]);
 
         $device = Device::query()->where('register_id', $data['register_id'])->first();
@@ -42,7 +43,7 @@ class DeviceEventController extends Controller
         $result = $sync->receive($device, [
             'RegisterID' => $data['register_id'],
             'NotifyInfo' => ['Events' => [$data['event']]],
-        ], $data['seq'], $data['image'] ?? null);
+        ], $data['seq'], $data['image'] ?? null, (bool) ($data['ignore_skips'] ?? false));
 
         DeviceLog::debug('forward POST /device-events', [
             'register_id' => $data['register_id'],

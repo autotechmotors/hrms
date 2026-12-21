@@ -51,6 +51,16 @@ class HikvisionAttendance
         $failed = [];
         $errors = [];
 
+        usort($targets, function (array $left, array $right): int {
+            $rank = static fn (?Device $device): int => match ($device?->punch_role) {
+                Device::ROLE_IN => 0,
+                Device::ROLE_OUT => 2,
+                default => 1,
+            };
+
+            return $rank($left['device']) <=> $rank($right['device']);
+        });
+
         foreach ($targets as $target) {
             $device = $target['device'];
             if ($device && ! $device->recordsAttendance()) {
@@ -92,7 +102,7 @@ class HikvisionAttendance
             $device = $device ?? $this->deviceFor($registerId, $host);
             foreach ($scans as $scan) {
                 $scanned++;
-                $result = $this->publish($device, $scan);
+                $result = $this->publish($device, $scan, true, false);
                 if ($result['held']) {
                     $held++;
                 }
@@ -102,7 +112,7 @@ class HikvisionAttendance
             }
         }
 
-        $rebuilt = $this->rebuildDayPunches($from);
+        $rebuilt = $this->rebuildDayPunches($day);
 
         return [
             'stored' => $stored,
@@ -121,9 +131,13 @@ class HikvisionAttendance
      */
     private function rebuildDayPunches(Carbon $day): int
     {
+        $workDay = $day->copy()
+            ->timezone((string) config('app.timezone', 'Asia/Kolkata'))
+            ->startOfDay();
+
         $ids = \App\Models\AttendancePunch::query()
-            ->where('punched_at', '>=', $day->copy()->startOfDay())
-            ->where('punched_at', '<', $day->copy()->addDay()->startOfDay())
+            ->where('punched_at', '>=', $workDay->copy()->startOfDay())
+            ->where('punched_at', '<', $workDay->copy()->addDay()->startOfDay())
             ->distinct()
             ->pluck('employee_id');
 
@@ -131,8 +145,8 @@ class HikvisionAttendance
         Employee::query()
             ->whereIn('id', $ids)
             ->orderBy('id')
-            ->each(function (Employee $employee) use ($day, &$done): void {
-                $this->sync->rebuildDay($employee, $day->copy()->startOfDay());
+            ->each(function (Employee $employee) use ($workDay, &$done): void {
+                $this->sync->rebuildDay($employee, $workDay->copy());
                 $done++;
             });
 
@@ -329,7 +343,7 @@ class HikvisionAttendance
      * @param  array{serial: string, user_id: string, name: string, utc: int, type: string, image: ?string}  $scan
      * @return array{done: bool, stored: bool, held: bool, added: bool}
      */
-    private function publish(Device $device, array $scan): array
+    private function publish(Device $device, array $scan, bool $ignoreSkips = false, bool $recalculate = true): array
     {
         $event = [
             'Code' => 'AccessControl',
@@ -349,9 +363,9 @@ class HikvisionAttendance
             $local = $this->sync->receive($device, [
                 'RegisterID' => (string) $device->register_id,
                 'NotifyInfo' => ['Events' => [$event]],
-            ], $scan['serial'], $scan['image']);
+            ], $scan['serial'], $scan['image'], $ignoreSkips, $recalculate);
         }
-        $forward = $this->forward->outcome($device, $event, $scan['serial'], $scan['image']);
+        $forward = $this->forward->outcome($device, $event, $scan['serial'], $scan['image'], $ignoreSkips);
         $localSaved = (int) ($local['saved'] ?? 0);
         $stored = $localSaved > 0 || ($forward === 'sent' && ($local === null || ($local['pending'] ?? false)));
         $done = in_array($forward, ['sent', 'queued'], true)

@@ -113,7 +113,7 @@ class DeviceSync
      * @param  array<string, mixed>  $data
      * @return array{saved: int, pending: bool}
      */
-    public function receive(Device $device, array $data, string $seq, ?string $image): array
+    public function receive(Device $device, array $data, string $seq, ?string $image, bool $ignoreSkips = false, bool $recalculate = true): array
     {
         $pending = false;
         foreach ($data['NotifyInfo']['Events'] ?? [] as $event) {
@@ -133,7 +133,7 @@ class DeviceSync
             }
         }
 
-        $saved = $this->importEventFile($device, $data, $seq, true, $image);
+        $saved = $this->importEventFile($device, $data, $seq, true, $image, $ignoreSkips, $recalculate);
 
         return ['saved' => $saved, 'pending' => $pending && $saved === 0];
     }
@@ -185,7 +185,7 @@ class DeviceSync
     /**
      * @param  array<string, mixed>  $data
      */
-    private function importEventFile(Device $device, array $data, string $seq, bool $knownOnly = false, ?string $image = null): int
+    private function importEventFile(Device $device, array $data, string $seq, bool $knownOnly = false, ?string $image = null, bool $ignoreSkips = false, bool $recalculate = true): int
     {
         if (! $device->recordsAttendance()) {
             return 0;
@@ -243,7 +243,9 @@ class DeviceSync
                 default => $this->direction((string) ($row['Type'] ?? 'Entry')),
             };
             $key = $device->register_id.'|'.$seq.'|'.$userId.'|'.$utc.'|'.$direction;
-            if (AttendancePunchSkip::query()->where('external_key', $key)->exists()) {
+            if ($ignoreSkips) {
+                AttendancePunchSkip::query()->where('external_key', $key)->delete();
+            } elseif (AttendancePunchSkip::query()->where('external_key', $key)->exists()) {
                 continue;
             }
             $punch = AttendancePunch::query()->firstOrCreate(
@@ -276,7 +278,9 @@ class DeviceSync
                     'at' => $at->toDateTimeString(),
                     'seq' => $seq,
                 ]);
-                $this->applyPunchDay($employee, $at->copy()->startOfDay());
+                if ($recalculate) {
+                    $this->applyPunchDay($employee, $at->copy()->startOfDay());
+                }
                 if (! $knownOnly) {
                     app(PunchForward::class)->send($device, $event, $seq, $image);
                 }

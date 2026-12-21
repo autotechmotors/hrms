@@ -4,9 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
+use App\Models\AttendancePunchSkip;
 use App\Models\AttendanceRule;
+use App\Models\AttendanceSession;
 use App\Models\CompanySetting;
 use App\Models\Device;
+use App\Services\Devices\DeviceSync;
 use App\Services\Devices\HikvisionClient;
 use App\Services\Devices\HikvisionEvents;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -419,5 +422,123 @@ class MissingPunchSyncTest extends TestCase
         $this->assertContains('http://103.214.226.146:18081/ISAPI/AccessControl/AcsEvent?format=json', $attempted);
         // Cached working IP stays active on next dial.
         $this->assertSame('103.214.226.146:18080', $in->fresh()->terminalHost());
+    }
+
+    public function test_settings_sync_restores_punches_and_sessions_after_a_day_is_deleted_in_hrms(): void
+    {
+        $org = $this->makeCompany('MPR');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'ATS018');
+        AttendanceRule::query()->create([
+            'company_id' => $org['company']->id,
+            'grace_minutes' => 0,
+            'mark_absent_without_punch' => true,
+        ]);
+
+        // Give OUT lower DB ID than IN (matching live order) to ensure IN still processes before OUT.
+        $out = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'OUT',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+        $in = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'IN',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+
+        $this->app->instance(HikvisionEvents::class, new HikvisionEvents(new HikvisionClient(
+            function (string $method, string $url) {
+                $isOut = str_contains($url, '192.168.1.160');
+                $rows = $isOut ? [[
+                    'major' => 5,
+                    'minor' => 75,
+                    'time' => '2026-12-04T19:23:41+05:30',
+                    'name' => 'GANESHKUMAR',
+                    'employeeNoString' => 'ATS018',
+                    'serialNo' => 991,
+                    'currentVerifyMode' => 'face',
+                    'attendanceStatus' => 'checkOut',
+                ]] : [[
+                    'major' => 5,
+                    'minor' => 75,
+                    'time' => '2026-12-04T08:22:54+05:30',
+                    'name' => 'GANESHKUMAR',
+                    'employeeNoString' => 'ATS018',
+                    'serialNo' => 11,
+                    'currentVerifyMode' => 'face',
+                    'attendanceStatus' => 'checkIn',
+                ]];
+
+                return [
+                    'status' => 200,
+                    'body' => json_encode([
+                        'AcsEvent' => [
+                            'numOfMatches' => 1,
+                            'responseStatusStrg' => 'OK',
+                            'InfoList' => $rows,
+                        ],
+                    ]),
+                ];
+            }
+        )));
+
+        // Initial sync saves both punches.
+        $this->actingAsScoped($admin)
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-04'])
+            ->assertOk()
+            ->assertJsonPath('stored', 2);
+
+        // User deletes 4 Dec from HRMS (creates AttendancePunchSkip rows and deletes day/session/punches).
+        $this->actingAsScoped($admin)
+            ->delete(route('attendance.day.destroy', $employee), ['work_date' => '2026-12-04'])
+            ->assertRedirect();
+
+        $this->assertSame(0, AttendancePunch::query()->where('employee_id', $employee->id)->count());
+        $this->assertSame(2, AttendancePunchSkip::query()->count());
+        $this->assertNull(AttendanceDay::query()->where('employee_id', $employee->id)->whereDate('work_date', '2026-12-04')->first());
+
+        // Normal background receive() still respects skips.
+        $bgSaved = app(DeviceSync::class)->receive($in, [
+            'RegisterID' => $in->register_id,
+            'NotifyInfo' => ['Events' => [[
+                'Code' => 'AccessControl',
+                'Data' => [
+                    'ErrorCode' => 0,
+                    'Type' => 'Entry',
+                    'RealUTC' => \Carbon\Carbon::parse('2026-12-04 08:22:54', 'Asia/Kolkata')->utc()->timestamp,
+                    'UserID' => 'ATS018',
+                    'UserName' => 'GANESHKUMAR',
+                    'SN' => $in->register_id,
+                ],
+            ]]],
+        ], '11', null);
+        $this->assertSame(0, $bgSaved['saved']);
+
+        // Settings -> Sync missing punches ignores/clears skips and restores BOTH IN & OUT on 4 Dec!
+        $this->actingAsScoped($admin)
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-04'])
+            ->assertOk()
+            ->assertJsonPath('stored', 2);
+
+        $this->assertSame(0, AttendancePunchSkip::query()->count());
+        $this->assertSame(2, AttendancePunch::query()->where('employee_id', $employee->id)->count());
+        $day = AttendanceDay::query()->where('employee_id', $employee->id)->whereDate('work_date', '2026-12-04')->firstOrFail();
+        $this->assertSame('08:22:54', $day->punch_in);
+        $this->assertSame('19:23:41', $day->punch_out);
+        $this->assertSame('device', $day->source);
+        $this->assertSame(1, AttendanceSession::query()->where('employee_id', $employee->id)->whereDate('work_date', '2026-12-04')->count());
     }
 }

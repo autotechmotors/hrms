@@ -74,14 +74,19 @@ class PunchForward
     /**
      * @return 'sent'|'queued'|'dropped'|'skipped'|'failed'
      */
-    public function outcome(Device $device, array $event, string $seq, ?string $image): string
+    public function outcome(Device $device, array $event, string $seq, ?string $image, bool $ignoreSkips = false): string
     {
-        return $this->post([
+        $payload = [
             'register_id' => (string) $device->register_id,
             'seq' => $seq,
             'image' => $image,
             'event' => $event,
-        ]);
+        ];
+        if ($ignoreSkips) {
+            $payload['ignore_skips'] = true;
+        }
+
+        return $this->post($payload);
     }
 
     /**
