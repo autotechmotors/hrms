@@ -2,7 +2,7 @@
 
 Keywords: `devmode`, employees list, salary column, salary sort, salary range, analytics cards.
 
-The employees list can unlock a hidden **Salary info** column with `?devmode=1` and the six-character code (`config('app.employees_dev_code')`). Unlock is session-only; a full page load, tab blur, or hide locks it again.
+The employees list can unlock a hidden **Salary info** column with `?devmode=1` and the six-character code (`config('app.employees_dev_code')`). Unlock is session-only and stays on across list pagination, filters, and per-page changes. A full page load or hiding the browser tab locks it again (`?devmode=1` is kept in the URL while unlocked so the gate can reopen).
 
 While unlocked (partial ajax only):
 

@@ -286,9 +286,20 @@
     let req = null;
     let salaryTimer = null;
     let analyticsOpen = false;
+    let detUnlocked = false;
 
     const phone = function () { return window.matchMedia('(max-width: 700px)').matches; };
     let loadingMore = false;
+
+    function keepDevModeInUrl() {
+        if (!detUnlocked) return;
+        const next = new URL(window.location.href);
+        if (next.searchParams.get('devmode') === '1') return;
+        next.searchParams.set('devmode', '1');
+        if (window.history && window.history.replaceState) {
+            window.history.replaceState({}, '', next.pathname + next.search);
+        }
+    }
 
     function formatInr(amount) {
         const n = Number(amount);
@@ -389,7 +400,10 @@
                 meta.text(peopleInScope.replace(':count', total));
             }
             if (!append && window.history && window.history.replaceState) {
-                window.history.replaceState({}, '', nextUrl);
+                const stamped = new URL(nextUrl, window.location.origin);
+                if (detUnlocked) stamped.searchParams.set('devmode', '1');
+                else stamped.searchParams.delete('devmode');
+                window.history.replaceState({}, '', stamped.pathname + stamped.search);
             }
             bindRowActions();
             paintFilterMark();
@@ -414,6 +428,17 @@
 
     results.on('hrms:list-updated', function () {
         bindRowActions();
+        const shown = results.find('.el-body');
+        const total = shown.attr('data-total');
+        if (typeof total !== 'undefined') {
+            meta.text(peopleInScope.replace(':count', total));
+        }
+        // Pagination / per-page goes through app.js — keep unlock UI and ?devmode=1 in sync.
+        if (shown.attr('data-dev-salary') === '1') {
+            detUnlocked = true;
+        }
+        syncDevSalaryUi();
+        keepDevModeInUrl();
     });
 
     function applyBlockedState(row, blocked) {
@@ -1562,7 +1587,8 @@
         kids.prop('hidden', open);
     });
 
-    // Hidden list salary column: ?devmode=1 → 6-char A–Z/0–9 boxes → unlock until blur / tab / refresh.
+    // Hidden list salary column: ?devmode=1 → 6-char A–Z/0–9 boxes → unlock until tab hide / refresh.
+    // Stay unlocked across list pagination, filters, and per-page changes (partial ajax).
     (function () {
         const want = new URL(window.location.href).searchParams.get('devmode') === '1';
         if (!want) return;
@@ -1572,7 +1598,6 @@
         const err = $('#elDevGateErr');
         const unlockUrl = @json(route('employees.dev-mode.unlock'));
         const lockUrl = @json(route('employees.dev-mode.lock'));
-        let unlocked = false;
         let locking = false;
         let gateOpen = false;
 
@@ -1609,7 +1634,7 @@
 
         function openGate() {
             gateOpen = true;
-            unlocked = false;
+            detUnlocked = false;
             err.prop('hidden', true);
             clearCells();
             gate.prop('hidden', false);
@@ -1625,7 +1650,7 @@
         function lockNow(reloadList) {
             if (locking) return;
             locking = true;
-            unlocked = false;
+            detUnlocked = false;
             analyticsOpen = false;
             clearSalaryFilters();
             const done = function () {
@@ -1664,8 +1689,9 @@
             cells.removeClass('is-bad');
             $.post(unlockUrl, { _token: csrf, code: code })
                 .done(function () {
-                    unlocked = true;
+                    detUnlocked = true;
                     closeGate();
+                    keepDevModeInUrl();
                     load();
                 })
                 .fail(function () {
@@ -1755,15 +1781,13 @@
             fillFrom(index, text);
         });
 
+        // Lock only when the tab is hidden or the document is unloading — not on
+        // window blur (pagination / focus changes were incorrectly locking unlock).
         document.addEventListener('visibilitychange', function () {
-            if (document.hidden && unlocked) lockNow(true);
-        });
-        window.addEventListener('blur', function () {
-            if (gateOpen) return;
-            if (unlocked) lockNow(true);
+            if (document.hidden && detUnlocked) lockNow(true);
         });
         window.addEventListener('pagehide', function () {
-            if (unlocked) lockNow(false);
+            if (detUnlocked) lockNow(false);
         });
 
         openGate();
