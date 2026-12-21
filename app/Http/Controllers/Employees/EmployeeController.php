@@ -65,7 +65,7 @@ class EmployeeController extends Controller
 
         $devSalary = $isPartial && $request->session()->get('employees_list_dev_mode') === true;
         $fresh = $request->boolean('refresh_devices');
-        [$employees, $deviceParity, $credentialCounts] = $this->filteredEmployeesWithParity($request, $credentials, $fresh, $devSalary);
+        [$employees, $deviceParity, $credentialCounts, $salaryAnalytics] = $this->filteredEmployeesWithParity($request, $credentials, $fresh, $devSalary);
         $canEdit = $request->user()->hasPermission('employees.edit');
         $canDelete = $request->user()->hasPermission('employees.delete');
         $canBlock = $canEdit;
@@ -81,6 +81,7 @@ class EmployeeController extends Controller
                 'canBlock' => $canBlock,
                 'canSalary' => $canSalary,
                 'devSalary' => $devSalary,
+                'salaryAnalytics' => $salaryAnalytics,
                 'credentialCounts' => $credentialCounts,
                 'credentialSlots' => $credentialSlots,
                 'deviceParity' => $deviceParity,
@@ -97,6 +98,7 @@ class EmployeeController extends Controller
             'canBlock' => $canBlock,
             'canSalary' => $canSalary,
             'devSalary' => false,
+            'salaryAnalytics' => null,
             'departments' => Department::query()->visibleTo($request->user())->orderBy('name')->get(),
             'roles' => $this->filterRoleOptions($request->user()),
             'statuses' => EmploymentStatus::query()->visibleTo($request->user())->orderBy('name')->get(),
@@ -1390,35 +1392,42 @@ class EmployeeController extends Controller
         return $counts;
     }
 
-    private function filteredEmployees(Request $request, bool $withSalary = false): LengthAwarePaginator
+    /**
+     * @return array{0: LengthAwarePaginator, 1: array{total_salary: float, salary_employees: int, avg_salary: float}|null}
+     */
+    private function filteredEmployees(Request $request, bool $withSalary = false): array
     {
-        return $this->employeeListQuery($request)
+        $query = $this->applyDevSalaryListOptions($this->employeeListQuery($request), $request, $withSalary);
+        $analytics = $withSalary ? $this->salaryAnalytics($query) : null;
+
+        $employees = $this->applyEmployeeListOrder($query, $request, $withSalary)
             ->with($this->employeeRowRelations($withSalary))
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',
             ])
-            ->orderBy('employee_code')
             ->paginate(PageSize::resolve($request, 12))
             ->onEachSide(1)
             ->appends($request->except(['page', 'partial', 'refresh_devices']));
+
+        return [$employees, $analytics];
     }
 
     /**
-     * @return array{0: LengthAwarePaginator, 1: array<int, array<string, mixed>>, 2: array<int, array<string, int>>}
+     * @return array{0: LengthAwarePaginator, 1: array<int, array<string, mixed>>, 2: array<int, array<string, int>>, 3: array{total_salary: float, salary_employees: int, avg_salary: float}|null}
      */
     private function filteredEmployeesWithParity(Request $request, HikvisionCredentials $credentials, bool $fresh = false, bool $withSalary = false): array
     {
         $syncFilter = trim((string) $request->input('biometric_sync', ''));
         if (! in_array($syncFilter, ['mismatch', 'synced', 'missing'], true)) {
-            $employees = $this->filteredEmployees($request, $withSalary);
+            [$employees, $analytics] = $this->filteredEmployees($request, $withSalary);
             $counts = $this->credentialCounts($employees->getCollection());
             $parity = $credentials->deviceParity($employees->getCollection(), $counts, $fresh);
 
-            return [$employees, $parity, $counts];
+            return [$employees, $parity, $counts, $analytics];
         }
 
-        $candidates = $this->employeeListQuery($request)
+        $candidates = $this->applyDevSalaryListOptions($this->employeeListQuery($request), $request, $withSalary)
             ->orderBy('employee_code')
             ->limit(2000)
             ->get(['id', 'company_id', 'employee_code']);
@@ -1429,14 +1438,16 @@ class EmployeeController extends Controller
             ->pluck('id')
             ->all();
 
-        $employees = $this->employeeListQuery($request)
-            ->when($matchedIds === [], fn ($query) => $query->whereRaw('1 = 0'), fn ($query) => $query->whereIn('id', $matchedIds))
+        $query = $this->applyDevSalaryListOptions($this->employeeListQuery($request), $request, $withSalary)
+            ->when($matchedIds === [], fn ($inner) => $inner->whereRaw('1 = 0'), fn ($inner) => $inner->whereIn('id', $matchedIds));
+        $analytics = $withSalary ? $this->salaryAnalytics($query) : null;
+
+        $employees = $this->applyEmployeeListOrder($query, $request, $withSalary)
             ->with($this->employeeRowRelations($withSalary))
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',
             ])
-            ->orderBy('employee_code')
             ->paginate(PageSize::resolve($request, 12))
             ->onEachSide(1)
             ->appends($request->except(['page', 'partial', 'refresh_devices']));
@@ -1452,7 +1463,97 @@ class EmployeeController extends Controller
             }
         }
 
-        return [$employees, $pageParity, $pageCounts];
+        return [$employees, $pageParity, $pageCounts, $analytics];
+    }
+
+    /**
+     * Dev-mode only: salary range filters. Ignored unless the list unlock session is active.
+     */
+    private function applyDevSalaryListOptions($query, Request $request, bool $withSalary)
+    {
+        if (! $withSalary) {
+            return $query;
+        }
+
+        $minRaw = $request->input('salary_min');
+        $maxRaw = $request->input('salary_max');
+        $hasMin = is_numeric($minRaw) && (string) $minRaw !== '';
+        $hasMax = is_numeric($maxRaw) && (string) $maxRaw !== '';
+
+        if (! $hasMin && ! $hasMax) {
+            return $query;
+        }
+
+        $min = $hasMin ? (float) $minRaw : null;
+        $max = $hasMax ? (float) $maxRaw : null;
+        if ($hasMin && $hasMax && $min > $max) {
+            [$min, $max] = [$max, $min];
+        }
+
+        return $query
+            ->where('salary_type', Employee::SALARY_HOURS)
+            ->whereHas('currentSalary', function ($salary) use ($hasMin, $hasMax, $min, $max): void {
+                $salary->where('gross_monthly', '>', 0);
+                if ($hasMin) {
+                    $salary->where('gross_monthly', '>=', $min);
+                }
+                if ($hasMax) {
+                    $salary->where('gross_monthly', '<=', $max);
+                }
+            });
+    }
+
+    /**
+     * Default order is employee_code. Dev-mode can sort by current monthly salary.
+     */
+    private function applyEmployeeListOrder($query, Request $request, bool $withSalary)
+    {
+        $sort = $withSalary ? trim((string) $request->input('salary_sort', '')) : '';
+        if (in_array($sort, ['high', 'low'], true)) {
+            $dir = $sort === 'high' ? 'desc' : 'asc';
+            $today = now()->toDateString();
+            $amountSql = '(select es.gross_monthly from employee_salaries es where es.employee_id = employees.id and es.effective_from <= ? order by es.effective_from desc, es.id desc limit 1)';
+
+            return $query
+                ->orderByRaw($amountSql.' is null asc', [$today])
+                ->orderByRaw($amountSql.' '.$dir, [$today])
+                ->orderBy('employee_code');
+        }
+
+        return $query->orderBy('employee_code');
+    }
+
+    /**
+     * Totals for the current filtered set (not only the page): hours-based people with a set monthly salary.
+     *
+     * @return array{total_salary: float, salary_employees: int, avg_salary: float}
+     */
+    private function salaryAnalytics($query): array
+    {
+        $today = now()->toDateString();
+        $ids = (clone $query)->reorder()->select('employees.id');
+
+        $row = DB::table('employee_salaries as es')
+            ->join('employees as e', 'e.id', '=', 'es.employee_id')
+            ->whereIn('e.id', $ids)
+            ->where('e.salary_type', Employee::SALARY_HOURS)
+            ->where('es.effective_from', '<=', $today)
+            ->whereRaw(
+                'es.id = (select es2.id from employee_salaries es2 where es2.employee_id = es.employee_id and es2.effective_from <= ? order by es2.effective_from desc, es2.id desc limit 1)',
+                [$today]
+            )
+            ->where('es.gross_monthly', '>', 0)
+            ->selectRaw('COUNT(*) as salary_employees, COALESCE(SUM(es.gross_monthly), 0) as total_salary')
+            ->first();
+
+        $count = (int) ($row->salary_employees ?? 0);
+        $total = round((float) ($row->total_salary ?? 0), 2);
+
+        return [
+            'total_salary' => $total,
+            'salary_employees' => $count,
+            'avg_salary' => $count > 0 ? round($total / $count, 2) : 0.0,
+        ];
     }
 
     private function scopedEmployeeListQuery(Request $request, HikvisionCredentials $credentials)

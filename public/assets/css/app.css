@@ -2262,6 +2262,112 @@ html[data-theme="dark"] .el-block-switch.is-door input:checked+.el-switch-ui {
   margin-top: 6px
 }
 
+.el-sal-filters {
+  display: contents
+}
+
+.el-sal-filters[hidden] {
+  display: none !important
+}
+
+.el-sal-range {
+  width: 108px;
+  max-width: 100%
+}
+
+.el-sal-analytics {
+  margin: 0 16px 12px;
+  padding: 12px;
+  border: 1px solid var(--bd);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sf, #f7f8fb) 88%, transparent);
+  box-shadow: var(--sh)
+}
+
+.el-sal-analytics[hidden] {
+  display: none !important
+}
+
+.el-sal-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px
+}
+
+.el-sal-kpi {
+  position: relative;
+  overflow: hidden;
+  min-height: 84px;
+  padding: 12px 14px;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  background: var(--panel, #fff);
+  display: grid;
+  align-content: start;
+  gap: 4px
+}
+
+.el-sal-kpi::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--ac, #c62828)
+}
+
+.el-sal-kpi span {
+  font-size: 12px;
+  color: var(--mu);
+  font-weight: 600
+}
+
+.el-sal-kpi b {
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -.3px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, var(--tx))
+}
+
+.el-sal-kpi small {
+  font-size: 11px;
+  color: var(--mu)
+}
+
+#elAnalyticsBtn.on {
+  border-color: color-mix(in srgb, var(--ac, #c62828) 40%, var(--bd));
+  color: var(--ac, #c62828);
+  background: color-mix(in srgb, var(--ac, #c62828) 8%, var(--panel, #fff))
+}
+
+@media (max-width: 900px) {
+  .el-sal-kpis {
+    grid-template-columns: 1fr
+  }
+}
+
+@media (max-width: 700px) {
+  .el-sal-analytics {
+    margin: 0 12px 10px
+  }
+
+  .el-sal-range {
+    width: 100%
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .el-sal-analytics {
+    background: var(--sf, #f7f8fb)
+  }
+}
+
+html[data-theme="dark"] .el-sal-kpi {
+  background: color-mix(in srgb, var(--panel, #1b2230) 94%, transparent)
+}
+
 .el-devgate {
   position: fixed;
   inset: 0;

@@ -7,6 +7,9 @@
             <p id="elMeta">{{ __(':count people in your scope', ['count' => $employees->total()]) }}</p>
         </div>
         <div class="ac">
+            <button class="btn" type="button" id="elAnalyticsBtn" hidden aria-controls="elSalaryAnalytics" aria-expanded="false">
+                <x-i name="chart" :size="14" />{{ __('Analytics') }}
+            </button>
             @permission('employees.create')
                 <a class="btn" href="{{ route('employees.import') }}"><x-i name="dl" :size="14" />{{ __('Import') }}</a>
             @endpermission
@@ -59,6 +62,15 @@
                     <option value="synced" @selected(request('biometric_sync') === 'synced')>{{ __('IN = OUT (Synced)') }}</option>
                     <option value="missing" @selected(request('biometric_sync') === 'missing')>{{ __('No face & finger') }}</option>
                 </select>
+                <div class="el-sal-filters" id="elSalaryDevFilters" hidden>
+                    <select class="in" name="salary_sort" data-filter form="employeeFilters" title="{{ __('Salary sort') }}">
+                        <option value="">{{ __('Salary sort') }}</option>
+                        <option value="high" @selected(request('salary_sort') === 'high')>{{ __('Highest first') }}</option>
+                        <option value="low" @selected(request('salary_sort') === 'low')>{{ __('Lowest first') }}</option>
+                    </select>
+                    <input class="in el-sal-range" type="number" name="salary_min" data-filter form="employeeFilters" min="0" step="1" inputmode="numeric" placeholder="{{ __('Min ₹') }}" value="{{ request('salary_min') }}" title="{{ __('Minimum monthly salary') }}" aria-label="{{ __('Minimum monthly salary') }}">
+                    <input class="in el-sal-range" type="number" name="salary_max" data-filter form="employeeFilters" min="0" step="1" inputmode="numeric" placeholder="{{ __('Max ₹') }}" value="{{ request('salary_max') }}" title="{{ __('Maximum monthly salary') }}" aria-label="{{ __('Maximum monthly salary') }}">
+                </div>
                 <div class="el-sheet-actions">
                     <button class="btn el-reset" type="button" id="employeeReset" title="Reset filters">
                         <x-i name="reset" :size="14" />{{ __('Reset') }}
@@ -76,6 +88,26 @@
                 <button class="ib" type="button" data-view="block" title="Block view" aria-pressed="false"><x-i name="grid" :size="16" /></button>
             </div>
         </form>
+
+        <div class="el-sal-analytics" id="elSalaryAnalytics" hidden>
+            <div class="el-sal-kpis">
+                <div class="el-sal-kpi">
+                    <span>{{ __('Total salary') }}</span>
+                    <b id="elSalTotal">₹0</b>
+                    <small>{{ __('Monthly · filtered list') }}</small>
+                </div>
+                <div class="el-sal-kpi">
+                    <span>{{ __('With salary set') }}</span>
+                    <b id="elSalCount">0</b>
+                    <small>{{ __('Hours-based employees') }}</small>
+                </div>
+                <div class="el-sal-kpi">
+                    <span>{{ __('Avg salary') }}</span>
+                    <b id="elSalAvg">₹0</b>
+                    <small>{{ __('Per employee / month') }}</small>
+                </div>
+            </div>
+        </div>
 
         @if($canEdit)
             <div class="el-bulk-assign" id="elBulkAssignPanel" data-url="{{ route('employees.bulk-assign') }}" data-options-url="{{ route('employees.bulk-assign.options') }}" hidden>
@@ -138,7 +170,7 @@
         @endif
 
         <div class="el-wrap" id="employeeResults" data-view="list">
-            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'canSalary' => $canSalary, 'devSalary' => $devSalary ?? false, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? []])
+            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'canSalary' => $canSalary, 'devSalary' => $devSalary ?? false, 'salaryAnalytics' => $salaryAnalytics ?? null, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? []])
         </div>
     </section>
 
@@ -252,9 +284,46 @@
     const csrf = $('meta[name="csrf-token"]').attr('content') || '{{ csrf_token() }}';
     let timer = null;
     let req = null;
+    let salaryTimer = null;
+    let analyticsOpen = false;
 
     const phone = function () { return window.matchMedia('(max-width: 700px)').matches; };
     let loadingMore = false;
+
+    function formatInr(amount) {
+        const n = Number(amount);
+        if (!Number.isFinite(n)) return '₹0';
+        return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+    }
+
+    function paintSalaryAnalytics(body) {
+        const host = body && body.length ? body : results.find('.el-body');
+        if (!host.length || host.attr('data-dev-salary') !== '1') return;
+        $('#elSalTotal').text(formatInr(host.attr('data-sal-total')));
+        $('#elSalCount').text(String(host.attr('data-sal-count') || '0'));
+        $('#elSalAvg').text(formatInr(host.attr('data-sal-avg')));
+    }
+
+    function clearSalaryFilters() {
+        const box = $('#elSalaryDevFilters');
+        box.find('[name=salary_sort]').val('');
+        box.find('[name=salary_min], [name=salary_max]').val('');
+    }
+
+    function syncDevSalaryUi() {
+        const on = results.find('.el-body').attr('data-dev-salary') === '1';
+        $('#elSalaryDevFilters').prop('hidden', !on);
+        $('#elAnalyticsBtn').prop('hidden', !on);
+        if (!on) {
+            analyticsOpen = false;
+            $('#elSalaryAnalytics').prop('hidden', true);
+            $('#elAnalyticsBtn').removeClass('on').attr('aria-expanded', 'false');
+            return;
+        }
+        $('#elSalaryAnalytics').prop('hidden', !analyticsOpen);
+        $('#elAnalyticsBtn').toggleClass('on', analyticsOpen).attr('aria-expanded', analyticsOpen ? 'true' : 'false');
+        paintSalaryAnalytics();
+    }
 
     setView(localStorage.getItem('employees.view') || 'list');
 
@@ -321,6 +390,7 @@
             bindRowActions();
             paintFilterMark();
             paintPickCount();
+            if (!append) syncDevSalaryUi();
             if (typeof window.__hrmsSyncSidebarEmployeeTree === 'function') {
                 window.__hrmsSyncSidebarEmployeeTree(
                     form.find('[name="role_id"]').val(),
@@ -1053,6 +1123,20 @@
         load();
     });
 
+    form.on('input', '[name=salary_min], [name=salary_max]', function () {
+        if (phone()) return;
+        window.clearTimeout(salaryTimer);
+        salaryTimer = window.setTimeout(function () { load(); }, 320);
+    });
+
+    $('#elAnalyticsBtn').on('click', function () {
+        if ($(this).prop('hidden')) return;
+        analyticsOpen = !analyticsOpen;
+        $('#elSalaryAnalytics').prop('hidden', !analyticsOpen);
+        $(this).toggleClass('on', analyticsOpen).attr('aria-expanded', analyticsOpen ? 'true' : 'false');
+        if (analyticsOpen) paintSalaryAnalytics();
+    });
+
     const sheet = document.getElementById('elFilterSheet');
     const sheetBg = document.getElementById('elFilterBg');
     const sheetAnchor = form.find('.el-toggle').get(0);
@@ -1071,9 +1155,14 @@
     function setSheet(open) {
         if (!sheet) return;
         if (open) {
+            const els = form.get(0).elements;
             sheetSnapshot = {
-                department_id: $(form.get(0).elements.department_id).val(),
-                employment_status_id: $(form.get(0).elements.employment_status_id).val(),
+                department_id: $(els.department_id).val(),
+                employment_status_id: $(els.employment_status_id).val(),
+                biometric_sync: els.biometric_sync ? String(els.biometric_sync.value || '') : '',
+                salary_sort: els.salary_sort ? String(els.salary_sort.value || '') : '',
+                salary_min: els.salary_min ? String(els.salary_min.value || '') : '',
+                salary_max: els.salary_max ? String(els.salary_max.value || '') : '',
             };
         }
         sheet.classList.toggle('open', open);
@@ -1084,6 +1173,18 @@
         if (!sheetSnapshot) return;
         $(form.get(0).elements.department_id).val(sheetSnapshot.department_id).trigger('change.select2');
         $(form.get(0).elements.employment_status_id).val(sheetSnapshot.employment_status_id).trigger('change.select2');
+        if (form.get(0).elements.biometric_sync) {
+            $(form.get(0).elements.biometric_sync).val(sheetSnapshot.biometric_sync);
+        }
+        if (form.get(0).elements.salary_sort) {
+            $(form.get(0).elements.salary_sort).val(sheetSnapshot.salary_sort || '');
+        }
+        if (form.get(0).elements.salary_min) {
+            $(form.get(0).elements.salary_min).value = sheetSnapshot.salary_min || '';
+        }
+        if (form.get(0).elements.salary_max) {
+            $(form.get(0).elements.salary_max).value = sheetSnapshot.salary_max || '';
+        }
     }
     $('#elFilterOpen').on('click', function () { setSheet(true); });
     $('#elFilterClose, #elFilterBg').on('click', function () {
@@ -1095,12 +1196,18 @@
         load();
     });
     function paintFilterMark() {
-        const active = String($(form.get(0).elements.role_id).val() || '') !== ''
-            || String($(form.get(0).elements.department_id).val() || '') !== ''
-            || String($(form.get(0).elements.employment_status_id).val() || '') !== '';
+        const els = form.get(0).elements;
+        const active = String(els.role_id?.value || '') !== ''
+            || String(els.department_id?.value || '') !== ''
+            || String(els.employment_status_id?.value || '') !== ''
+            || String(els.biometric_sync?.value || '') !== ''
+            || String(els.salary_sort?.value || '') !== ''
+            || String(els.salary_min?.value || '') !== ''
+            || String(els.salary_max?.value || '') !== '';
         $('#elFilterOpen').toggleClass('on', active);
     }
     paintFilterMark();
+    syncDevSalaryUi();
     window.addEventListener('resize', function () {
         placeSheet();
         setView(localStorage.getItem('employees.view') || 'list');
@@ -1115,6 +1222,7 @@
                 select.trigger('change.select2');
             }
         });
+        clearSalaryFilters();
         sheetSnapshot = null;
         results.find('[data-page-size]').val('12');
         form.find('input[name=per_page]').val('12');
@@ -1511,11 +1619,15 @@
             if (locking) return;
             locking = true;
             unlocked = false;
+            analyticsOpen = false;
+            clearSalaryFilters();
             const done = function () {
                 locking = false;
                 if (reloadList !== false) {
                     load();
                     if (want) openGate();
+                } else {
+                    syncDevSalaryUi();
                 }
             };
             if (reloadList === false) {
@@ -1525,6 +1637,7 @@
                     if (navigator.sendBeacon) {
                         navigator.sendBeacon(lockUrl, body);
                         locking = false;
+                        syncDevSalaryUi();
                         return;
                     }
                 } catch (e) {}
