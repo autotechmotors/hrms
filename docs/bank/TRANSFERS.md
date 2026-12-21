@@ -12,9 +12,11 @@ Only one company account is primary. Saving a new account as primary clears the 
 
 ## Bulk payment file
 
-A new file needs an approved salary sheet, a company bank account, and a schedule date. Pending sheets do not appear. Each line is that person’s sheet net, from the company account into that person’s active payout account. A person with no active account still gets a line (blank bank fields). The batch starts as draft. Download marks it exported. HRMS does not send money. Upload the Excel at the bank.
+A new file needs an approved salary sheet, a company bank account, and a schedule date. Pending sheets do not appear. After approve, **Prepare bank file** on that sheet opens `/bank` with the sheet already picked. Each Ready line is that person’s sheet net, from the company debit account into that person’s active payout account. People with no active account stay off the Ready sheet. A zero or negative net stays off the file for payroll review. The batch starts as draft. Download marks it exported. HRMS does not send money. Upload the Excel at the bank.
 
-Download is an `.xlsx` with one Payout sheet and these columns only: Employee Code, Name, Account Holder Name, IFSC Code, Account Number, Net Salary. Net Salary is rounded up to a whole rupee, same as the salary sheet grid. Account number and IFSC are stored as text so leading zeros stay.
+The pay-from account must be the real company debit account. A Sample Bank / `SBIN0001234` row cannot prepare a file. HRMS does not invent that account; save it on this page.
+
+Download is an `.xlsx` with two sheets. **Ready** columns: Debit Account Number, Debit IFSC, Employee Code, Name, Account Holder Name, IFSC Code, Account Number, Net Salary. **Missing bank** columns: Employee Code, Name, Net Salary, Missing. Net Salary is rounded up to a whole rupee, same as the salary sheet grid. Account number and IFSC are stored as text so leading zeros stay. The batch total is the Ready net only.
 
 ## Code
 

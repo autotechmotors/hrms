@@ -28,6 +28,9 @@
             <a class="btn pr" href="{{ route('salary-sheets.pdf', $sheet) }}">PDF</a>
             @if($sheet->status === 'approved')
                 <a class="btn ok sg-payout-btn" href="{{ route('salary-sheets.payout-excel', $sheet) }}"><x-i name="dl" :size="14" /> {{ __('Payout Excel') }}</a>
+                @if($canPrepareBank ?? false)
+                    <a class="btn sg-bank-btn" href="{{ route('bank.index', ['salary_sheet_id' => $sheet->id]) }}">{{ __('Prepare bank file') }}</a>
+                @endif
             @endif
             @if($canDelete ?? false)
                 <form class="sg-del" method="post" action="{{ route('salary-sheets.destroy', $sheet) }}" data-confirm="{{ __('Delete “:title”? This cannot be undone.', ['title' => $sheet->title]) }}">
@@ -41,18 +44,31 @@
 
     @include('operations.salary-sheets._decision')
 
+    @if(!empty($stale))
+        <div class="sg-alert-inline" id="sgStale" role="status">
+            {{ __('Needs regenerate.') }}
+            {{ __('This approved sheet stays frozen.') }}
+            {{ trans_choice(':count person would change if counted again.|:count people would change if counted again.', $stale['people'], ['count' => $stale['people']]) }}
+            @if(!empty($stale['names']))
+                {{ implode(', ', $stale['names']) }}{{ $stale['people'] > count($stale['names']) ? '…' : '' }}.
+            @endif
+            {{ __('Generate a new sheet after a rule change such as early overtime.') }}
+        </div>
+    @endif
+
     @php $rs = fn ($value) => \App\Support\SalarySheetMoney::rupees($value); @endphp
     <div class="sg-stats g c4">
         <div class="card kp"><small>{{ __('Earned') }}</small><b data-stat="earned">{{ $rs($earned) }}</b><span>{{ __('Day pay after salary cutoff') }}</span></div>
-        <div class="card kp"><small>{{ __('Advances') }}</small><b data-stat="advance">{{ $rs($advance) }}</b><span>{{ __('Full amount, if given in these dates') }}</span></div>
+        <div class="card kp"><small>{{ __('Advances') }}</small><b data-stat="advance">{{ $rs($advance) }}</b><span>{{ __('Recovery planned on this sheet') }}</span></div>
         <div class="card kp"><small>{{ __('Other deductions') }}</small><b data-stat="deductions">{{ $rs($deductions) }}</b><span>{{ __('Advances are the deduction') }}</span></div>
         <div class="card kp"><small>{{ __('Net') }}</small><b data-stat="net">{{ $rs($net) }}</b><span>{{ __('Earned minus advances and other deductions') }}</span></div>
     </div>
 
     @foreach($sheet->lines as $line)
-        @include('operations.salary-sheets._line', ['sheet' => $sheet, 'line' => $line, 'dates' => $dates, 'canAdjustNet' => $canAdjustNet ?? false, 'canEditPunch' => $canEditPunch ?? false])
+        @include('operations.salary-sheets._line', ['sheet' => $sheet, 'line' => $line, 'dates' => $dates, 'canAdjustNet' => $canAdjustNet ?? false, 'canEditAdvance' => $canEditAdvance ?? false, 'canEditPunch' => $canEditPunch ?? false])
     @endforeach
     @include('operations.salary-sheets._reject')
+    @include('operations.salary-sheets._advance-modal')
 
     <div class="modal fade" id="sgPunchModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-sm">
@@ -124,5 +140,6 @@
 
 @push('scripts')
     @include('operations.salary-sheets._decide-script')
+    @include('operations.salary-sheets._advance-script')
     @include('operations.salary-sheets._punch-script')
 @endpush

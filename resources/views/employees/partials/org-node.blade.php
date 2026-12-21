@@ -2,32 +2,34 @@
     $depth = (int) ($depth ?? 0);
     $groups = $node['department_groups'] ?? [];
     $children = $node['children'] ?? [];
-    $useBands = $depth === 0 && count($groups) > 0;
+    $open = $depth < 3;
 @endphp
-<div class="oc-node" data-depth="{{ $depth }}">
-    @include('employees.partials.org-person', ['node' => $node])
+<div class="oc-node" data-depth="{{ $depth }}" data-open="{{ $children === [] || $open ? '1' : '0' }}" data-id="{{ $node['id'] }}">
+    <div class="oc-card-wrap">
+        @include('employees.partials.org-person', ['node' => $node])
+        @if($children !== [])
+            <button class="oc-fold" type="button" data-oc-fold aria-expanded="{{ $open ? 'true' : 'false' }}" aria-label="{{ __('Show or hide reports') }}">
+                <span>{{ $open ? '−' : '+' }}</span>
+            </button>
+        @endif
+    </div>
 
-    @if($useBands)
-        <div class="oc-join" aria-hidden="true"></div>
-        <div class="oc-depts">
-            @foreach($groups as $group)
-                @php $tone = abs(crc32((string) ($group['id'] ?? $group['name']))) % 6; @endphp
-                <div class="oc-dept" data-tone="{{ $tone }}">
-                    <div class="oc-band">{{ $group['name'] }}</div>
-                    <div class="oc-stack">
-                        @foreach($group['nodes'] as $child)
-                            @include('employees.partials.org-node', ['node' => $child, 'depth' => $depth + 1])
-                        @endforeach
-                    </div>
+    @if($children !== [])
+        <div class="oc-down" @if(! $open) hidden @endif>
+            <div class="oc-join" aria-hidden="true"></div>
+            @if(count($groups) > 1)
+                <div class="oc-depts">
+                    @foreach($groups as $group)
+                        @php $tone = abs(crc32((string) ($group['id'] ?? $group['name']))) % 6; @endphp
+                        <div class="oc-dept" data-tone="{{ $tone }}">
+                            <div class="oc-band">{{ $group['name'] }} <small>{{ count($group['nodes']) }}</small></div>
+                            @include('employees.partials.org-kids', ['nodes' => $group['nodes'], 'depth' => $depth + 1])
+                        </div>
+                    @endforeach
                 </div>
-            @endforeach
-        </div>
-    @elseif(count($children) > 0)
-        <div class="oc-join" aria-hidden="true"></div>
-        <div class="oc-stack">
-            @foreach($children as $child)
-                @include('employees.partials.org-node', ['node' => $child, 'depth' => $depth + 1])
-            @endforeach
+            @else
+                @include('employees.partials.org-kids', ['nodes' => $children, 'depth' => $depth + 1])
+            @endif
         </div>
     @endif
 </div>

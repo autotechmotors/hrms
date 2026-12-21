@@ -113,26 +113,82 @@ class BankTransferTest extends TestCase
         file_put_contents($tmp, $response->streamedContent());
         try {
             $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp);
-            $tab = $book->getActiveSheet();
-            $this->assertSame('Employee Code', $tab->getCell('A1')->getValue());
-            $this->assertSame('Name', $tab->getCell('B1')->getValue());
-            $this->assertSame('Account Holder Name', $tab->getCell('C1')->getValue());
-            $this->assertSame('IFSC Code', $tab->getCell('D1')->getValue());
-            $this->assertSame('Account Number', $tab->getCell('E1')->getValue());
-            $this->assertSame('Net Salary', $tab->getCell('F1')->getValue());
-            $this->assertSame('BNK1', $tab->getCell('A2')->getValue());
-            $this->assertSame('Ravi Solanki', $tab->getCell('C2')->getValue());
-            $this->assertSame('EXAM0001111', $tab->getCell('D2')->getValue());
-            $this->assertSame('111122223333', $tab->getCell('E2')->getValue());
-            $this->assertSame(18001.0, (float) $tab->getCell('F2')->getValue());
-            $this->assertSame('BNK2', $tab->getCell('A3')->getValue());
-            $this->assertSame('', (string) $tab->getCell('E3')->getValue());
-            $this->assertSame(9000.0, (float) $tab->getCell('F3')->getValue());
+            $this->assertSame(2, $book->getSheetCount());
+            $tab = $book->getSheetByName('Ready');
+            $this->assertSame('Debit Account Number', $tab->getCell('A1')->getValue());
+            $this->assertSame('Debit IFSC', $tab->getCell('B1')->getValue());
+            $this->assertSame('Employee Code', $tab->getCell('C1')->getValue());
+            $this->assertSame('Name', $tab->getCell('D1')->getValue());
+            $this->assertSame('Account Holder Name', $tab->getCell('E1')->getValue());
+            $this->assertSame('IFSC Code', $tab->getCell('F1')->getValue());
+            $this->assertSame('Account Number', $tab->getCell('G1')->getValue());
+            $this->assertSame('Net Salary', $tab->getCell('H1')->getValue());
+            $this->assertSame('555566667779', $tab->getCell('A2')->getValue());
+            $this->assertSame('EXAM0003333', $tab->getCell('B2')->getValue());
+            $this->assertSame('BNK1', $tab->getCell('C2')->getValue());
+            $this->assertSame('Ravi Solanki', $tab->getCell('E2')->getValue());
+            $this->assertSame('EXAM0001111', $tab->getCell('F2')->getValue());
+            $this->assertSame('111122223333', $tab->getCell('G2')->getValue());
+            $this->assertSame(18001.0, (float) $tab->getCell('H2')->getValue());
+            $this->assertSame('', (string) $tab->getCell('C3')->getValue());
+
+            $missing = $book->getSheetByName('Missing bank');
+            $this->assertSame('BNK2', $missing->getCell('A2')->getValue());
+            $this->assertSame(9000.0, (float) $missing->getCell('C2')->getValue());
+            $this->assertSame('No active bank account', $missing->getCell('D2')->getValue());
         } finally {
             @unlink($tmp);
         }
 
-        $page = $this->actingAsScoped($accounts)->get(route('bank.index'))->assertOk();
-        $page->assertSee('bk-i', false)->assertSee('Download Excel');
+        $page = $this->actingAsScoped($accounts)->get(route('bank.index', ['salary_sheet_id' => $sheet->id]))->assertOk();
+        $page->assertSee('bk-i', false)->assertSee('Download Excel')->assertSee('1 ready')->assertSee('1 missing bank');
+    }
+
+    public function test_sample_debit_account_cannot_prepare_a_file(): void
+    {
+        $org = $this->makeCompany('SMP');
+        $accounts = $this->makeUser('accounts', $org['company']);
+        $paid = $this->makeEmployee($org, 'SMP1');
+        EmployeeBankAccount::query()->create([
+            'employee_id' => $paid->id,
+            'beneficiary_name' => 'Ravi Solanki',
+            'bank_name' => 'Example Bank',
+            'account_number' => '111122223333',
+            'account_last4' => '3333',
+            'ifsc' => 'EXAM0001111',
+            'effective_from' => '2026-04-01',
+            'is_active' => true,
+        ]);
+        $this->actingAsScoped($accounts)->post(route('bank.accounts.store'), [
+            'label' => 'Salary',
+            'account_holder' => 'Autotech',
+            'bank_name' => 'Sample Bank',
+            'account_number' => '123456789012',
+            'ifsc' => 'SBIN0001234',
+            'is_primary' => 1,
+        ])->assertRedirect();
+
+        $sheet = SalarySheet::query()->create([
+            'company_id' => $org['company']->id,
+            'title' => 'Sample debit',
+            'starts_on' => '2026-09-01',
+            'ends_on' => '2026-09-30',
+            'status' => 'approved',
+        ]);
+        SalarySheetLine::query()->create([
+            'salary_sheet_id' => $sheet->id,
+            'employee_id' => $paid->id,
+            'net' => 1000,
+            'days' => [],
+            'breakdown' => [],
+        ]);
+        $accountId = CompanyBankAccount::query()->where('company_id', $org['company']->id)->value('id');
+
+        $this->actingAsScoped($accounts)->post(route('bank.batches.store'), [
+            'salary_sheet_id' => $sheet->id,
+            'company_bank_account_id' => $accountId,
+            'scheduled_on' => '2026-10-01',
+        ])->assertSessionHasErrors('company_bank_account_id');
+        $this->assertSame(0, PaymentBatch::query()->count());
     }
 }

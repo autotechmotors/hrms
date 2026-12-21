@@ -2,7 +2,6 @@
 
 namespace App\Services\Operations;
 
-use App\Models\Advance;
 use App\Models\Employee;
 use App\Models\SalarySheet;
 use App\Models\SalarySheetLine;
@@ -11,7 +10,10 @@ use Illuminate\Support\Facades\DB;
 
 class SalarySheetBuilder
 {
-    public function __construct(private readonly PayDayMath $pay) {}
+    public function __construct(
+        private readonly PayDayMath $pay,
+        private readonly AdvanceRecoveryService $recoveries,
+    ) {}
 
     /**
      * Freeze one sheet for the chosen people and dates.
@@ -44,7 +46,9 @@ class SalarySheetBuilder
             ]);
 
             foreach ($employees as $employee) {
-                SalarySheetLine::query()->create($this->line($sheet->id, $employee, $from, $to, $piecePay[(int) $employee->id] ?? null));
+                $payload = $this->line($sheet, $employee, $from, $to, $piecePay[(int) $employee->id] ?? null);
+                $line = SalarySheetLine::query()->create($payload);
+                $this->recoveries->persistPlan($sheet, $line, $payload['breakdown']['advances'] ?? [], $userId);
             }
 
             return $sheet->load('lines');
@@ -63,7 +67,7 @@ class SalarySheetBuilder
             ]
             : null;
         $payload = $this->line(
-            (int) $sheet->id,
+            $sheet,
             $line->employee,
             Carbon::parse($sheet->starts_on)->startOfDay(),
             Carbon::parse($sheet->ends_on)->startOfDay(),
@@ -72,6 +76,9 @@ class SalarySheetBuilder
         );
         unset($payload['salary_sheet_id'], $payload['employee_id']);
         $line->update($payload);
+        if ($sheet->isPending()) {
+            $this->recoveries->persistPlan($sheet, $line->fresh(), $payload['breakdown']['advances'] ?? []);
+        }
 
         return $line->fresh();
     }
@@ -89,20 +96,70 @@ class SalarySheetBuilder
     }
 
     /**
+     * Approved sheets stay frozen. This only reports people whose live count no longer matches the saved line.
+     *
+     * @return array{people: int, names: list<string>}|null
+     */
+    public function approvedDrift(SalarySheet $sheet): ?array
+    {
+        if ($sheet->isPending() || $sheet->status !== 'approved') {
+            return null;
+        }
+
+        $sheet->loadMissing(['lines.employee.workHour', 'lines.employee.department.workHour', 'lines.employee.shiftSpans']);
+        $from = Carbon::parse($sheet->starts_on)->startOfDay();
+        $to = Carbon::parse($sheet->ends_on)->startOfDay();
+        $names = [];
+
+        foreach ($sheet->lines as $line) {
+            if (! $line->employee) {
+                continue;
+            }
+            $existing = is_array($line->breakdown) ? $line->breakdown : [];
+            $pieceInput = $line->employee->isPieceSalary()
+                ? ['amount' => (float) ($existing['piece_amount'] ?? $line->earned)]
+                : null;
+            $fresh = $this->line($sheet, $line->employee, $from, $to, $pieceInput, $existing);
+            $oldComputed = round((float) ($existing['computed_net'] ?? $line->net), 2);
+            $newComputed = round((float) ($fresh['breakdown']['computed_net'] ?? $fresh['net']), 2);
+            if (
+                (int) $line->ot_minutes !== (int) $fresh['ot_minutes']
+                || round((float) $line->earned, 2) !== round((float) $fresh['earned'], 2)
+                || round((float) $line->monthly_salary, 2) !== round((float) $fresh['monthly_salary'], 2)
+                || $oldComputed !== $newComputed
+            ) {
+                $names[] = $line->employee->full_name;
+            }
+        }
+
+        if ($names === []) {
+            return null;
+        }
+
+        return [
+            'people' => count($names),
+            'names' => array_slice($names, 0, 8),
+        ];
+    }
+
+    /**
      * @param  array{amount: float}|null  $pieceInput
      * @param  array<string, mixed>|null  $existingBreakdown
      * @return array<string, mixed>
      */
-    private function line(int $sheetId, Employee $employee, Carbon $from, Carbon $to, ?array $pieceInput = null, ?array $existingBreakdown = null): array
+    private function line(SalarySheet $sheet, Employee $employee, Carbon $from, Carbon $to, ?array $pieceInput = null, ?array $existingBreakdown = null): array
     {
         $isPiece = $employee->isPieceSalary();
         $pay = $this->pay->range($employee, $from, $to, $isPiece);
-        $advances = $this->advances($employee, $from, $to);
+        $payable = $isPiece
+            ? round((float) ($pieceInput['amount'] ?? 0), 2)
+            : round((float) $pay['earned'] + (float) $pay['overtime_pay'], 2);
+        $advances = $this->recoveries->rowsForSheet($sheet, $employee, $from, $to, $payable);
         $advanceTotal = round(array_sum(array_column($advances, 'amount')), 2);
 
         if ($isPiece) {
             $earned = round((float) ($pieceInput['amount'] ?? 0), 2);
-            $computedNet = max(0, round($earned - $advanceTotal, 2));
+            $computedNet = round($earned - $advanceTotal, 2);
             $presentDays = collect($pay['days'])->filter(fn ($cell) => ($cell['status'] ?? '') === 'P')->count();
             $breakdown = [
                 'salary_type' => Employee::SALARY_PIECE,
@@ -115,18 +172,19 @@ class SalarySheetBuilder
                 'overtime' => [],
                 'overtime_pay' => 0.0,
                 'computed_net' => $computedNet,
+                'advance_review' => $computedNet < 0,
             ];
             $net = $computedNet;
             $adjust = $existingBreakdown['net_adjustment'] ?? null;
             if (is_array($adjust) && ($adjust['reason'] ?? '') !== '' && isset($adjust['to'])) {
-                $net = max(0, round((float) $adjust['to'], 2));
+                $net = round((float) $adjust['to'], 2);
                 $adjust['from'] = $computedNet;
                 $adjust['delta'] = round($net - $computedNet, 2);
                 $breakdown['net_adjustment'] = $adjust;
             }
 
             return [
-                'salary_sheet_id' => $sheetId,
+                'salary_sheet_id' => $sheet->id,
                 'employee_id' => $employee->id,
                 'monthly_salary' => 0,
                 'hours_per_day' => $pay['hours_per_day'],
@@ -165,10 +223,10 @@ class SalarySheetBuilder
         $deductionLines = [];
         $deductions = 0.0;
         $overtimePay = round((float) $pay['overtime_pay'], 2);
-        $net = max(0, round($earned - $deductions - $advanceTotal + $overtimePay, 2));
+        $net = round($earned - $deductions - $advanceTotal + $overtimePay, 2);
 
         return [
-            'salary_sheet_id' => $sheetId,
+            'salary_sheet_id' => $sheet->id,
             'employee_id' => $employee->id,
             'monthly_salary' => $monthly,
             'hours_per_day' => $hoursPerDay,
@@ -196,52 +254,13 @@ class SalarySheetBuilder
                 'overtime' => $pay['overtime'],
                 'overtime_pay' => $overtimePay,
                 'computed_net' => $net,
+                'advance_review' => $net < 0,
             ],
         ];
     }
 
-    public function settleAdvances(SalarySheet $sheet): void
+    public function settleAdvances(SalarySheet $sheet, ?int $userId = null): void
     {
-        $sheet->loadMissing('lines');
-        foreach ($sheet->lines as $line) {
-            Advance::query()
-                ->where('employee_id', $line->employee_id)
-                ->where('status', 'active')
-                ->whereDate('starts_on', '>=', $sheet->starts_on)
-                ->whereDate('starts_on', '<=', $sheet->ends_on)
-                ->orderBy('id')
-                ->get()
-                ->each(function (Advance $advance): void {
-                    $take = max(0, min((float) $advance->amount, (float) $advance->balance));
-                    if ($take <= 0) {
-                        return;
-                    }
-                    $advance->balance = 0;
-                    $advance->status = 'completed';
-                    $advance->save();
-                });
-        }
-    }
-
-    /**
-     * @return list<array{name: string, amount: float}>
-     */
-    private function advances(Employee $employee, Carbon $from, Carbon $to): array
-    {
-        return Advance::query()
-            ->where('employee_id', $employee->id)
-            ->where('status', 'active')
-            ->whereDate('starts_on', '>=', $from)
-            ->whereDate('starts_on', '<=', $to)
-            ->orderBy('id')
-            ->get()
-            ->map(function (Advance $advance) {
-                $take = max(0, min((float) $advance->amount, (float) $advance->balance));
-
-                return ['name' => 'Advance · '.$advance->title, 'amount' => round($take, 2)];
-            })
-            ->filter(fn (array $row) => $row['amount'] > 0)
-            ->values()
-            ->all();
+        $this->recoveries->postSheet($sheet, $userId);
     }
 }

@@ -56,6 +56,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `salary` | `HOURS-AND-PAY.md` | Department hours, a person’s own hours, and monthly salary |
 | `salary` | `SHEETS.md` | Generate a salary sheet for a department, people, and date range |
 | `advances` | `DEDUCTIONS.md` | Advances and deductions |
+| `advances` | `RECOVERY.md` | Month-wise advance recovery, edit, and history |
 | `devices` | `TERMINALS.md` | Device hub (Hikvision) |
 | `devices` | `IN-OUT-MACHINES.md` | IN and OUT door wiring, which scans count, and what must not change |
 | `reports` | `ANALYTICS.md` | Reports |

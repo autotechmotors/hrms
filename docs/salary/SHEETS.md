@@ -5,10 +5,10 @@ Generate pay for one department, for the people you tick, and for a date range o
 Open **Payroll → Salary sheets**.
 
 1. Set salary type on the employee profile (`hours` or `piece`). Set the day’s hours and monthly salary under **Hours & pay** for hours-based people. Piece-based people show their date-range attendance in the sheet picker and take direct salary per employee right inside the Pay column of the generate table.
-2. Use the single **Date range** picker to choose the start and end dates (up to 31 days), select the department, and check the people to include (both Hours-based and Piece-based people in the same department can be included together on one sheet).
-3. Generate. Hours-based selected people require a monthly amount greater than zero, and checked Piece-based people require a positive salary amount (`Salary ₹`); otherwise generate stops with a clear validation message asking to add salary first. Use **Attendance list** when you only need the attendance report without payroll amounts.
-4. The accountant approves it, or rejects it with a reason. Super Admin and HR Admin can take the same decision. Open the sheet for the day grid, summary, and full Excel/PDF downloads (including piece work counts and date-range attendance).
-5. **Approved Payout Excel**: once a sheet is approved (single employee or group), the **Payout Excel** button appears on Requests rows and the sheet detail header to download a clean 6-column bank transfer Excel (`Employee Code`, `Name`, `IFSC Code`, `Account Holder Name`, `Account Number`, `Net Salary`) with no cutoff or extra columns.
+2. The Date range picker opens on this month. Use it to choose the start and end dates (up to 31 days), select the department, and check the people to include (both Hours-based and Piece-based people in the same department can be included together on one sheet). Hours-based people with a monthly amount start ticked. Piece-based people start unticked until a salary ₹ is entered. Hours people with no monthly amount stay unticked; **Salary not set** opens that person on Hours & pay.
+3. Generate. Hours-based selected people require a monthly amount greater than zero, and checked Piece-based people require a positive salary amount (`Salary ₹`); otherwise generate stops with a clear validation message asking to add salary first. If a pending or approved sheet already covers any of those people on overlapping dates, generate warns and waits for Generate anyway. Use **Attendance list** when you only need the attendance report without payroll amounts.
+4. Opening a pending sheet recounts it from live attendance, joining, and salary. The accountant approves it, or rejects it with a reason. Super Admin and HR Admin can take the same decision. Open the sheet for the day grid, summary, and full Excel/PDF downloads (including piece work counts and date-range attendance).
+5. **Approved Payout Excel**: once a sheet is approved (single employee or group), the **Payout Excel** button appears on Requests rows and the sheet detail header to download a clean 6-column bank transfer Excel (`Employee Code`, `Name`, `IFSC Code`, `Account Holder Name`, `Account Number`, `Net Salary`) with no cutoff or extra columns. A zero or negative net stays off that file. **Prepare bank file** on the same approved sheet opens Bank with that sheet already picked.
 
 ## Decision
 
@@ -37,14 +37,14 @@ Overtime is a separate line. It does not change late, early, or a personal cutof
 - Approved leave with salary cutoff pays nothing for those days. The day grid says which leave it was.
 - A granted gate pass shows on that day even when the cut is zero: type, out, in, and “no cutoff” or the minutes cut. The sheet, the Excel file, and the PDF use that same text. Pending and rejected passes are not shown.
 - Each cut is listed with the date, window, in, out, minutes, rupees, and the reason: late, left early, absent, paid holiday, or holiday cutoff.
-- An active advance whose given date falls inside the range is deducted in full, once. Approving the sheet sets that advance to completed and its balance to zero. Closing an advance sets it closed and leaves it off the sheet. A completed or closed advance is not deducted again.
-- Advances are the only extra deduction. They come off the earned pay, not off a salary structure.
+- An approved advance stays outstanding after its given date. The sheet plans a recovery for each open advance, defaulting to what this month can pay. A pending sheet can change that amount. The rest carries to the next sheet. Approving posts the recovery. Closing an advance leaves it off later sheets. A completed or closed advance is not deducted again. Details: `docs/advances/RECOVERY.md`.
+- Advances are the only extra deduction. They come off the earned pay, not off a salary structure. Net pay stays negative when a reviewed deduction is higher than payable salary.
 
 See `docs/prompts/HRMS-PAY-DAYS.md`.
 
-The numbers on a saved sheet do not change if attendance is edited later. Generate again to pick up new punches, leave, or advances.
+Pending sheets recount when opened. Approved sheets stay frozen if attendance is edited later, or if a pay rule such as early overtime changes. Opening an approved sheet that no longer matches the live count shows **Needs regenerate**. Generate a new sheet to pick up new punches, leave, advances, or rule changes.
 
-Approving a sheet marks the advances inside its dates as deducted. There is no separate payroll run.
+Approving a sheet posts the planned advance recoveries. There is no separate payroll run.
 
 ## Demo
 

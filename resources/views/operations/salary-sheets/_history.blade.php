@@ -54,6 +54,9 @@
                                 <a class="btn sm sg-payout-btn" href="{{ route('salary-sheets.payout-excel', $row) }}" title="{{ __('Bank Payout Excel (Account & Approved Net)') }}" aria-label="{{ __('Payout Excel') }}">
                                     <x-i name="dl" :size="14" /> {{ __('Payout Excel') }}
                                 </a>
+                                @if(auth()->user()->hasPermission('bank.view') || auth()->user()->hasPermission('payments.release') || auth()->user()->hasPermission('bank_accounts.manage'))
+                                    <a class="btn sm sg-bank-btn" href="{{ route('bank.index', ['salary_sheet_id' => $row->id]) }}">{{ __('Prepare bank file') }}</a>
+                                @endif
                             @endif
                             @if($canDelete)
                                 <form class="sg-del" method="post" action="{{ route('salary-sheets.destroy', $row) }}" data-confirm="{{ __('Delete “:title”? This cannot be undone.', ['title' => $row->title]) }}">

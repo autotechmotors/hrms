@@ -22,6 +22,7 @@
             'weekly_off' => __('Weekly off'),
             'unmarked' => __('Unmarked'),
             'pending' => __('Not calculated'),
+            'missing_out' => __('Missing OUT'),
         ];
         $statusClass = [
             'present' => 'ok',

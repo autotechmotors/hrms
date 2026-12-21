@@ -164,6 +164,13 @@
                             @endforeach
                         </select>
                     </label>
+                    <label>
+                        <span class="visually-hidden">{{ __('Pay') }}</span>
+                        <select class="form-select" name="pay" data-native>
+                            <option value="">{{ __('All pay') }}</option>
+                            <option value="no_salary" @selected(($filters['pay'] ?? '') === 'no_salary')>{{ __('No salary') }}</option>
+                        </select>
+                    </label>
                 </form>
                 <div id="hpPeople">
                     @include('operations.hours-pay._people')
@@ -211,7 +218,7 @@
         timer = setTimeout(() => load(), 300);
     });
     find.addEventListener('change', function (event) {
-        if (event.target.name === 'department_id') load();
+        if (event.target.name === 'department_id' || event.target.name === 'pay') load();
     });
     people.addEventListener('click', function (event) {
         const link = event.target.closest('.hp-pager a');

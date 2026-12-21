@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Operations;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\Advance;
+use App\Models\Employee;
 use App\Models\User;
 use App\Notifications\AdvanceNotice;
 use App\Services\AccessScope;
+use App\Services\Operations\AdvanceRecoveryService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -17,6 +19,8 @@ use Illuminate\View\View;
 class AdvanceController extends Controller
 {
     use UsesWorkspace;
+
+    public function __construct(private readonly AdvanceRecoveryService $recoveries) {}
 
     public function index(Request $request): View
     {
@@ -79,6 +83,7 @@ class AdvanceController extends Controller
             'starts_on' => $given->toDateString(),
             'status' => 'pending',
         ]);
+        $this->recoveries->recordAdvanceEvent($advance, 'created', $request->user()->id);
         $this->notify($advance, 'pending', $request->user()->id);
 
         $message = 'Advance request sent for '.$given->format('F Y').'. The accountant must approve it before salary can deduct it.';
@@ -158,7 +163,17 @@ class AdvanceController extends Controller
             return back()->withErrors(['status' => $message]);
         }
 
+        if ($this->recoveries->hasPendingRecovery($advance)) {
+            $message = 'This advance is planned on a pending salary sheet. Change that deduction first.';
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $message], 422);
+            }
+
+            return back()->withErrors(['status' => $message]);
+        }
+
         $advance->update(['status' => 'closed']);
+        $this->recoveries->recordAdvanceEvent($advance, 'closed', $request->user()->id);
 
         $message = 'Advance closed. It will not be deducted from salary.';
         if ($request->expectsJson()) {
@@ -203,6 +218,7 @@ class AdvanceController extends Controller
             'decision_note' => $reason,
         ]);
         $advance->load(['employee', 'author', 'decider']);
+        $this->recoveries->recordAdvanceEvent($advance, $status === 'active' ? 'approved' : 'rejected', $request->user()->id, $reason);
         $this->notify($advance, $status === 'active' ? 'approved' : 'rejected', $request->user()->id);
 
         $message = $status === 'active' ? 'Advance approved.' : 'Advance rejected.';
@@ -217,6 +233,10 @@ class AdvanceController extends Controller
     {
         $advance->loadMissing('employee');
         abort_unless($advance->employee && (int) $advance->employee->company_id === $this->companyId(), 404);
+        abort_unless(
+            Employee::query()->visibleTo(request()->user())->whereKey($advance->employee_id)->exists(),
+            404,
+        );
     }
 
     private function notify(Advance $advance, string $event, ?int $exceptUserId = null): void

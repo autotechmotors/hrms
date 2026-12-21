@@ -26,7 +26,7 @@
                     </div>
                 </a>
             @empty
-                <p class="hp-empty" data-list-empty>{{ __('No people match this search.') }}</p>
+                <p class="hp-empty" data-list-empty>{{ ($filters['pay'] ?? '') === 'no_salary' ? __('No hours-based people are missing a monthly salary.') : __('No people match this search.') }}</p>
             @endforelse
         </div>
     </div>

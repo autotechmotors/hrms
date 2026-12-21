@@ -21,6 +21,8 @@ One screen sets the clock windows and the monthly salary. Attendance punches sta
 
 The Payroll item "Hours & pay" uses `salary.view`. Saves use `salary.manage`. Rows stay inside `visibleTo`.
 
-The employee list shows a Salary action beside View, Edit, and Delete when the signed-in person has `salary.view`. It opens `hours-pay.show` for that person.
+The people list can filter **No salary**: hours-based people, and people with no salary type yet, who have no monthly amount effective today. Piece-based people stay off that filter. Search, department, and this pay filter stay on the page.
+
+The employee list shows a Salary action beside View, Edit, and Delete when the signed-in person has `salary.view`. It opens `hours-pay.show` for that person. Salary sheet generate uses the same person page when Pay says Salary not set.
 
 Salary heads and structures stay on `docs/salary/STRUCTURES.md`.

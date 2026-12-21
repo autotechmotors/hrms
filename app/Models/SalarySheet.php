@@ -51,4 +51,9 @@ class SalarySheet extends Model
     {
         return $this->hasMany(SalarySheetLine::class);
     }
+
+    public function recoveries(): HasMany
+    {
+        return $this->hasMany(AdvanceRecovery::class);
+    }
 }

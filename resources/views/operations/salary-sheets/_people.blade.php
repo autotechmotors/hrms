@@ -7,8 +7,8 @@
     @endphp
     <div class="sg-people-bar">
         <label class="sg-all">
-            <input type="checkbox" id="sgAll" checked>
-            <span>Select all listed</span>
+            <input type="checkbox" id="sgAll">
+            <span>Select all ready</span>
         </label>
         <div class="sg-bar-meta">
             <b id="sgCount">0 selected</b>
@@ -43,6 +43,12 @@
                         default => '₹'.number_format((float) $person->currentSalary->gross_monthly, 2).' / month',
                     };
                     $oldAmount = old('piece_amounts.'.$person->id);
+                    $oldIds = collect(old('employee_ids', []))->map(fn ($id) => (int) $id);
+                    $hasOld = old('employee_ids') !== null;
+                    $pieceAmount = is_numeric($oldAmount) ? (float) $oldAmount : 0.0;
+                    $checked = $hasOld
+                        ? $oldIds->contains((int) $person->id)
+                        : ($hoursReadyPerson || ($piece && $pieceAmount > 0));
                 @endphp
                 <tr
                     class="sg-pick-row {{ $canPick ? '' : 'sg-skip' }} {{ $piece ? 'is-piece' : 'is-hours' }} {{ $errors->has('piece_amounts.'.$person->id) ? 'is-missing-pay' : '' }}"
@@ -59,7 +65,7 @@
                                 name="employee_ids[]"
                                 value="{{ $person->id }}"
                                 data-kind="{{ $piece ? 'piece' : 'hours' }}"
-                                checked
+                                @checked($checked)
                             >
                         @else
                             <input type="checkbox" disabled>
@@ -87,7 +93,13 @@
                                 <span class="sg-chip is-h">{{ number_format(((int) ($att['attended_minutes'] ?? 0)) / 60, 1) }}h</span>
                             </div>
                         @else
-                            <small class="sg-pay-note">{{ $hoursReadyPerson ? __('Calculated from punches & shift') : __('Salary not set') }}</small>
+                            @if($hoursReadyPerson)
+                                <small class="sg-pay-note">{{ __('Calculated from punches & shift') }}</small>
+                            @elseif($person->isHoursSalary())
+                                <a class="sg-pay-note" href="{{ route('hours-pay.show', $person) }}">{{ __('Salary not set') }}</a>
+                            @else
+                                <small class="sg-pay-note">{{ __('Salary not set') }}</small>
+                            @endif
                         @endif
                     </td>
                     <td>
@@ -111,7 +123,11 @@
                                 <small class="sg-field-err">{{ $message }}</small>
                             @enderror
                         @else
-                            <small class="sg-pay-note">{{ $payNote }}</small>
+                            @if($person->isHoursSalary() && ! $hoursReadyPerson)
+                                <a class="sg-pay-note" href="{{ route('hours-pay.show', $person) }}">{{ $payNote }}</a>
+                            @else
+                                <small class="sg-pay-note">{{ $payNote }}</small>
+                            @endif
                         @endif
                     </td>
                 </tr>
@@ -120,6 +136,6 @@
         </table>
     </div>
     <p class="sg-people-hint">
-        {{ __('Hours based') }} ({{ $hoursReady }} ready) &amp; {{ __('Piece based') }} ({{ $pieceCount }}) can both generate on the same salary sheet. Add salary ₹ for checked piece employees first, or click Attendance list for attendance-only.
+        {{ __('Hours based') }} ({{ $hoursReady }} ready) start ticked. {{ __('Piece based') }} ({{ $pieceCount }}) stay unticked until you add salary ₹. Hours people with no monthly amount stay off the sheet — open Salary not set to fill Hours &amp; pay.
     </p>
 @endif

@@ -348,6 +348,10 @@
                 </section>
                 @endpermission
 
+                @if(!empty($advanceHistory))
+                    @include('employees._advances', ['advanceHistory' => $advanceHistory])
+                @endif
+
                 @if(($canViewAccount ?? false) || ($canManageBank ?? false) || auth()->user()->hasPermission('bank_accounts.view') || auth()->user()->hasPermission('employees.edit'))
                 <section class="card ef-sec" id="bank">
                     <header>

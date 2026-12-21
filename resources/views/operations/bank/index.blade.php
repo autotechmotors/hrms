@@ -15,8 +15,8 @@
                         <span class="bk-tipbox" hidden>
                             <b>{{ __('How bank payout works') }}</b>
                             <span class="bk-tiprow"><em>1</em><span><b>{{ __('Company account') }}</b> — {{ __('Add the account that will debit the salary.') }}</span></span>
-                            <span class="bk-tiprow"><em>2</em><span><b>{{ __('Prepare file') }}</b> — {{ __('Pick an approved salary sheet, pay-from account, and date.') }}</span></span>
-                            <span class="bk-tiprow"><em>3</em><span><b>{{ __('Download Excel') }}</b> — {{ __('Upload that file in your bank’s bulk transfer screen.') }}</span></span>
+                            <span class="bk-tiprow"><em>2</em><span><b>{{ __('Prepare file') }}</b> — {{ __('Pick an approved salary sheet, the real pay-from account, and date. Ready people and missing bank stay apart.') }}</span></span>
+                            <span class="bk-tiprow"><em>3</em><span><b>{{ __('Download Excel') }}</b> — {{ __('Upload the Ready sheet. Missing bank is a second sheet, not a blank payout row.') }}</span></span>
                         </span>
                     </button>
                 </h1>
@@ -32,6 +32,13 @@
         </div>
 
         @include('operations.errors')
+
+        @if($placeholderDebit)
+            <div class="bk-empty" role="status">
+                <b>{{ __('Put the real debit account') }}</b>
+                <p>{{ __('The company pay-from account is still a sample. Save the real bank, account number, and IFSC before you prepare a salary file.') }}</p>
+            </div>
+        @endif
 
         <div class="bk-stats g c4">
             <div class="card kp">
@@ -61,7 +68,7 @@
                 <header>
                     <div>
                         <h3>{{ __('Prepare bulk payment file') }}</h3>
-                        <p>{{ __('Only approved salary sheets appear. Each line uses that person’s sheet net.') }}</p>
+                        <p>{{ __('Only approved salary sheets appear. Ready people go on the bank file. Missing bank stay on their own sheet.') }}</p>
                     </div>
                 </header>
                 <div class="cb">
@@ -83,7 +90,7 @@
                             <x-select-field name="salary_sheet_id" :label="__('Approved salary sheet')" required>
                                 <option value="">{{ __('Select sheet') }}</option>
                                 @foreach($sheets as $sheet)
-                                    <option value="{{ $sheet->id }}" @selected((string) old('salary_sheet_id') === (string) $sheet->id)>
+                                    <option value="{{ $sheet->id }}" @selected((string) old('salary_sheet_id', $pickedSheetId) === (string) $sheet->id)>
                                         {{ $sheet->title }} · {{ $sheet->starts_on->format('d M') }}–{{ $sheet->ends_on->format('d M Y') }} · {{ $sheet->lines_count }} {{ __('people') }}
                                     </option>
                                 @endforeach
@@ -99,7 +106,12 @@
                             <x-text-field name="scheduled_on" :label="__('Date on the file')" type="date" :value="old('scheduled_on', now()->toDateString())" required />
                             <div class="bk-form-act">
                                 <button class="btn pr" type="submit">{{ __('Prepare bulk file') }}</button>
-                                <span class="mu">{{ __('Creates a draft file you can download as Excel.') }}</span>
+                                <span class="mu">
+                                    @if($pickedSheetId)
+                                        {{ $readyCount }} {{ __('ready') }} · {{ $missingCount }} {{ __('missing bank') }}@if(($reviewCount ?? 0) > 0) · {{ $reviewCount }} {{ __('payroll review') }}@endif.
+                                    @endif
+                                    {{ __('Creates a draft file. Ready rows debit the company account you pick.') }}
+                                </span>
                             </div>
                         </form>
                     @endif
@@ -299,6 +311,15 @@
             if (!$(event.target).closest('.bk-tip, .bk-i').length) closeTip();
         });
         document.addEventListener('scroll', closeTip, true);
+        var sheetPick = document.querySelector('[name="salary_sheet_id"]');
+        if (sheetPick) {
+            sheetPick.addEventListener('change', function () {
+                var url = new URL(window.location.href);
+                if (this.value) url.searchParams.set('salary_sheet_id', this.value);
+                else url.searchParams.delete('salary_sheet_id');
+                window.location = url.toString();
+            });
+        }
     })(window.jQuery);
 </script>
 @endpush

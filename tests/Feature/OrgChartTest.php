@@ -31,6 +31,8 @@ class OrgChartTest extends TestCase
             ->assertSee($ceo->full_name)
             ->assertSee($head->full_name)
             ->assertSee($report->full_name)
+            ->assertSee('oc-kids', false)
+            ->assertSee('Find a person')
             ->assertSee('Org Chart', false);
     }
 

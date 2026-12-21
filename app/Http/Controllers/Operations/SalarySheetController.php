@@ -4,13 +4,16 @@ namespace App\Http\Controllers\Operations;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
+use App\Models\Advance;
 use App\Models\AttendanceDay;
 use App\Models\Department;
+use App\Models\Employee;
 use App\Models\SalarySheet;
 use App\Models\SalarySheetLine;
 use App\Models\User;
 use App\Notifications\SalarySheetNotice;
 use App\Services\AccessScope;
+use App\Services\Operations\AdvanceRecoveryService;
 use App\Services\Operations\AttendanceCalculator;
 use App\Services\Operations\AttendanceListExporter;
 use App\Services\Operations\AttendanceSessions;
@@ -35,6 +38,7 @@ class SalarySheetController extends Controller
         private readonly SalarySheetExporter $exporter,
         private readonly AttendanceListExporter $attendanceExporter,
         private readonly PayDayMath $pay,
+        private readonly AdvanceRecoveryService $recoveries,
     ) {}
 
     public function index(Request $request): View
@@ -61,8 +65,8 @@ class SalarySheetController extends Controller
             ]);
         }
 
-        $starts = (string) $request->input('starts_on', '2026-11-02');
-        $ends = (string) $request->input('ends_on', '2026-11-06');
+        $starts = (string) $request->input('starts_on', now()->startOfMonth()->toDateString());
+        $ends = (string) $request->input('ends_on', now()->endOfMonth()->toDateString());
         [$startDate, $endDate] = $this->resolveRange($starts, $ends);
 
         $people = $selected > 0
@@ -105,6 +109,7 @@ class SalarySheetController extends Controller
             'employee_ids.*' => ['integer'],
             'piece_amounts' => ['nullable', 'array'],
             'piece_amounts.*' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'overlap_ok' => ['nullable', 'boolean'],
         ]);
 
         $start = Carbon::parse($data['starts_on'])->startOfDay();
@@ -170,6 +175,15 @@ class SalarySheetController extends Controller
         }
 
         $allowed = $people->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $overlaps = $this->overlappingSheets((int) $department->company_id, (int) $department->id, $allowed, $start, $end);
+        if ($overlaps->isNotEmpty() && ! $request->boolean('overlap_ok')) {
+            $titles = $overlaps->map(fn (SalarySheet $sheet) => $sheet->title.' ('.$sheet->status.', '.$sheet->starts_on->format('d M').'–'.$sheet->ends_on->format('d M Y').')')->implode('; ');
+
+            return back()
+                ->withErrors(['overlap' => 'These people already have a pending or approved sheet on overlapping dates: '.$titles.'. Generate anyway only if you mean to keep both.'])
+                ->withInput()
+                ->with('overlap_sheets', $overlaps->pluck('title')->all());
+        }
 
         $sheet = $this->builder->make(
             (int) $department->company_id,
@@ -253,6 +267,7 @@ class SalarySheetController extends Controller
         $this->guard($request, $salarySheet);
 
         $title = $salarySheet->title;
+        $this->recoveries->cancelSheet($salarySheet, $request->user()->id);
         $salarySheet->lines()->delete();
         $salarySheet->delete();
 
@@ -277,13 +292,20 @@ class SalarySheetController extends Controller
         }
 
         $user = $request->user();
+        $canBank = $user->hasPermission('bank.view')
+            || $user->hasPermission('bank_accounts.view')
+            || $user->hasPermission('bank_accounts.manage')
+            || $user->hasPermission('payments.release');
 
         return view('operations.salary-sheets.show', [
             'sheet' => $salarySheet,
             'canDecide' => $user->hasPermission('salary.decide'),
             'canAdjustNet' => $user->hasPermission('salary.manage'),
+            'canEditAdvance' => $user->hasPermission('salary.manage') || $user->hasPermission('advances.manage'),
             'canDelete' => $user->hasPermission('salary.manage'),
             'canEditPunch' => $user->hasPermission('attendance.edit') && $salarySheet->isPending(),
+            'canPrepareBank' => $canBank && $salarySheet->status === 'approved',
+            'stale' => $salarySheet->status === 'approved' ? $this->builder->approvedDrift($salarySheet) : null,
         ]);
     }
 
@@ -446,6 +468,7 @@ class SalarySheetController extends Controller
             'line' => $line,
             'dates' => $dates,
             'canAdjustNet' => $user->hasPermission('salary.manage'),
+            'canEditAdvance' => $user->hasPermission('salary.manage') || $user->hasPermission('advances.manage'),
             'canEditPunch' => true,
         ])->render();
 
@@ -476,6 +499,20 @@ class SalarySheetController extends Controller
             return back()->withErrors(['status' => $message]);
         }
 
+        if ($status === 'approved') {
+            $sheet->loadMissing('lines.employee');
+            $review = $sheet->lines->filter(fn (SalarySheetLine $line) => (float) $line->net < 0);
+            if ($review->isNotEmpty() && ! $request->boolean('review_ok')) {
+                $names = $review->map(fn (SalarySheetLine $line) => $line->employee?->full_name ?: 'Employee')->implode(', ');
+                $message = 'Advance deduction exceeds payable salary for '.$names.'. Review the recovery amount before approving payroll.';
+                if ($request->expectsJson()) {
+                    return response()->json(['message' => $message, 'review' => true], 422);
+                }
+
+                return back()->withErrors(['status' => $message]);
+            }
+        }
+
         DB::transaction(function () use ($sheet, $status, $request, $reason): void {
             $sheet->update([
                 'status' => $status,
@@ -484,7 +521,9 @@ class SalarySheetController extends Controller
                 'decision_note' => $reason,
             ]);
             if ($status === 'approved') {
-                $this->builder->settleAdvances($sheet);
+                $this->builder->settleAdvances($sheet, $request->user()->id);
+            } else {
+                $this->recoveries->cancelSheet($sheet, $request->user()->id);
             }
         });
         $sheet->load(['author', 'decider']);
@@ -498,6 +537,7 @@ class SalarySheetController extends Controller
             return response()->json([
                 'message' => $message,
                 'payout_url' => $status === 'approved' ? route('salary-sheets.payout-excel', $sheet) : null,
+                'bank_url' => $status === 'approved' ? route('bank.index', ['salary_sheet_id' => $sheet->id]) : null,
                 'decision' => view('operations.salary-sheets._decision', [
                     'sheet' => $sheet,
                     'canDecide' => true,
@@ -689,6 +729,99 @@ class SalarySheetController extends Controller
             'dates' => $dates,
             'rows' => $rows,
         ];
+    }
+
+    /**
+     * @param  list<int>  $employeeIds
+     * @return \Illuminate\Support\Collection<int, SalarySheet>
+     */
+    private function overlappingSheets(int $companyId, int $departmentId, array $employeeIds, Carbon $start, Carbon $end)
+    {
+        if ($employeeIds === []) {
+            return collect();
+        }
+
+        return SalarySheet::query()
+            ->where('company_id', $companyId)
+            ->where('department_id', $departmentId)
+            ->whereIn('status', ['pending', 'approved'])
+            ->whereDate('starts_on', '<=', $end->toDateString())
+            ->whereDate('ends_on', '>=', $start->toDateString())
+            ->whereHas('lines', fn ($query) => $query->whereIn('employee_id', $employeeIds))
+            ->orderByDesc('id')
+            ->get(['id', 'title', 'status', 'starts_on', 'ends_on']);
+    }
+
+    public function adjustAdvance(Request $request, SalarySheet $salarySheet, SalarySheetLine $line): JsonResponse
+    {
+        abort_unless($request->user()->hasPermission('salary.manage') || $request->user()->hasPermission('advances.manage'), 403);
+        $this->guard($request, $salarySheet);
+        abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
+        abort_unless(
+            Employee::query()->visibleTo($request->user())->whereKey($line->employee_id)->exists(),
+            404,
+        );
+        if (! $salarySheet->isPending()) {
+            return response()->json(['message' => 'This salary request is already decided.'], 422);
+        }
+
+        $data = $request->validate([
+            'advance_id' => ['required', 'integer'],
+            'amount' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
+            'reason' => ['nullable', 'string', 'max:500'],
+            'confirmed' => ['accepted'],
+        ]);
+        $advance = Advance::query()->whereKey($data['advance_id'])->where('employee_id', $line->employee_id)->firstOrFail();
+
+        try {
+            $recovery = $this->recoveries->change(
+                $salarySheet,
+                $line,
+                $advance,
+                (float) $data['amount'],
+                $data['reason'] ?? null,
+                (int) $request->user()->id,
+            );
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            return response()->json([
+                'message' => collect($exception->errors())->flatten()->first(),
+                'errors' => $exception->errors(),
+            ], 422);
+        }
+
+        $line = $line->fresh(['employee.department', 'employee.employeeType']);
+        $sheet = $salarySheet->fresh(['lines']);
+        $dates = [];
+        $cursor = $sheet->starts_on->copy();
+        while ($cursor->lte($sheet->ends_on)) {
+            $dates[] = $cursor->toDateString();
+            $cursor->addDay();
+        }
+        $user = $request->user();
+        $html = view('operations.salary-sheets._line', [
+            'sheet' => $sheet,
+            'line' => $line,
+            'dates' => $dates,
+            'canAdjustNet' => $user->hasPermission('salary.manage'),
+            'canEditAdvance' => $user->hasPermission('salary.manage') || $user->hasPermission('advances.manage'),
+            'canEditPunch' => $user->hasPermission('attendance.edit'),
+        ])->render();
+
+        return response()->json([
+            'message' => 'Advance deduction saved for '.$line->employee?->full_name.'.',
+            'line_id' => $line->id,
+            'html' => $html,
+            'recovery' => [
+                'amount' => (float) $recovery->amount,
+                'remaining' => (float) $recovery->closing_balance,
+            ],
+            'totals' => [
+                'earned' => round((float) $sheet->lines->sum('earned'), 2),
+                'advance' => round((float) $sheet->lines->sum('advance'), 2),
+                'deductions' => round((float) $sheet->lines->sum('deductions'), 2),
+                'net' => round((float) $sheet->lines->sum('net'), 2),
+            ],
+        ]);
     }
 
     private function guard(Request $request, SalarySheet $sheet): void

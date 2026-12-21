@@ -46,6 +46,10 @@ class OrgChartBuilder
                 }
                 $groups[$key]['nodes'][] = $childNode;
             }
+            $team = 0;
+            foreach ($children as $childNode) {
+                $team += 1 + (int) ($childNode['team'] ?? 0);
+            }
 
             return [
                 'id' => (int) $person->id,
@@ -56,6 +60,8 @@ class OrgChartBuilder
                 'department_id' => $person->department_id ? (int) $person->department_id : null,
                 'url' => route('employees.show', $person),
                 'photo' => filled($person->photograph_path) ? route('employees.photo', $person) : null,
+                'reports' => count($children),
+                'team' => $team,
                 'children' => $children,
                 'department_groups' => array_values($groups),
             ];

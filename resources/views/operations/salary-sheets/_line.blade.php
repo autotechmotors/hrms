@@ -68,15 +68,61 @@
             @endif
         </div>
 
-        @if(($line->breakdown['deductions'] ?? []) !== [] || ($line->breakdown['advances'] ?? []) !== [])
+        @if(($line->breakdown['deductions'] ?? []) !== [])
             <ul class="sg-breaks">
                 @foreach($line->breakdown['deductions'] ?? [] as $item)
                     <li>{{ $item['name'] }} <b>₹{{ number_format((float) $item['amount'], 2) }}</b></li>
                 @endforeach
-                @foreach($line->breakdown['advances'] ?? [] as $item)
-                    <li>{{ $item['name'] }} <b>₹{{ number_format((float) $item['amount'], 2) }}</b></li>
-                @endforeach
             </ul>
+        @endif
+
+        @if(($line->breakdown['advances'] ?? []) !== [])
+            <div class="sg-adv">
+                <div class="sg-adv-head">
+                    <b>{{ __('Advance recovery') }}</b>
+                    <span>{{ __('Outstanding stays until it is recovered on an approved sheet.') }}</span>
+                </div>
+                @foreach($line->breakdown['advances'] as $item)
+                    <article class="sg-adv-card">
+                        <div>
+                            <b>{{ $item['title'] ?? $item['name'] }}</b>
+                            <small>{{ __('Opening') }} {{ $rs($item['opening'] ?? $item['amount']) }} · {{ __('Default') }} {{ $rs($item['default_amount'] ?? $item['amount']) }}</small>
+                        </div>
+                        <div class="sg-adv-amt">
+                            <span>{{ __('This month') }}</span>
+                            <b>{{ $rs($item['amount'] ?? 0) }}</b>
+                            <small>{{ __('Left') }} {{ $rs($item['remaining'] ?? 0) }}</small>
+                        </div>
+                        @if($sheet->isPending() && ($canEditAdvance ?? false) && !empty($item['advance_id']))
+                            <button
+                                class="btn sm sg-adv-edit"
+                                type="button"
+                                data-url="{{ route('salary-sheets.line.advance', [$sheet, $line]) }}"
+                                data-advance="{{ $item['advance_id'] }}"
+                                data-name="{{ $person?->full_name }}"
+                                data-title="{{ $item['title'] ?? $item['name'] }}"
+                                data-opening="{{ number_format((float) ($item['opening'] ?? 0), 2, '.', '') }}"
+                                data-default="{{ number_format((float) ($item['default_amount'] ?? $item['amount']), 2, '.', '') }}"
+                                data-amount="{{ number_format((float) ($item['amount'] ?? 0), 2, '.', '') }}"
+                                data-month="{{ $sheet->starts_on->format('F Y') }}"
+                            >{{ __('Edit deduction') }}</button>
+                        @endif
+                        @if(!empty($item['reason']))
+                            <p class="sg-adv-reason">{{ __('Reason') }}: {{ $item['reason'] }}</p>
+                        @endif
+                    </article>
+                @endforeach
+            </div>
+        @endif
+
+        @if((float) $line->net < 0 || !empty($line->breakdown['advance_review']))
+            <p class="sg-warn sg-adv-warn">
+                {{ __('Gross / earned') }} {{ $rs($line->earned) }}
+                · {{ __('Advance deduction') }} {{ $rs($line->advance) }}
+                · {{ __('Other deductions') }} {{ $rs($line->deductions) }}
+                · {{ __('Net payable') }} {{ $rs($line->net) }}.
+                {{ __('Advance deduction exceeds the payable salary by :amount. Review the recovery amount before approving payroll.', ['amount' => $rs(abs(min(0, (float) $line->net)))]) }}
+            </p>
         @endif
 
         {{-- Cutoff and overtime tables are now rows in the day grid below (sessions, cutoff, OT, rupees).

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\AuditsChanges;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Advance extends Model
 {
@@ -53,5 +54,15 @@ class Advance extends Model
     public function isPending(): bool
     {
         return $this->status === 'pending';
+    }
+
+    public function recoveries(): HasMany
+    {
+        return $this->hasMany(AdvanceRecovery::class);
+    }
+
+    public function events(): HasMany
+    {
+        return $this->hasMany(AdvanceRecoveryEvent::class);
     }
 }

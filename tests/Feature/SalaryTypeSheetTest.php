@@ -32,7 +32,7 @@ class SalaryTypeSheetTest extends TestCase
         ]);
 
         // Index uses a single range date picker (with hidden starts_on/ends_on) and direct Salary field (no Pieces/Rate inputs).
-        $this->actingAsScoped($hr)
+        $index = $this->actingAsScoped($hr)
             ->get(route('salary-sheets.index', ['department_id' => $org['department']->id]))
             ->assertOk()
             ->assertSee('id="sgDateRange"', false)
@@ -41,9 +41,15 @@ class SalaryTypeSheetTest extends TestCase
             ->assertSee('type="hidden" name="starts_on"', false)
             ->assertSee('type="hidden" name="ends_on"', false)
             ->assertSee('piece_amounts['.$piece->id.']', false)
+            ->assertSee(now()->startOfMonth()->toDateString(), false)
+            ->assertSee(now()->endOfMonth()->toDateString(), false)
+            ->assertSee(route('hours-pay.show', $noPay), false)
             ->assertDontSee('id="sgMonth"', false)
             ->assertDontSee('piece_counts[', false)
-            ->assertDontSee('piece_rates[', false);
+            ->assertDontSee('piece_rates[', false)
+            ->getContent();
+        $this->assertMatchesRegularExpression('/name="employee_ids\[\]"\s+value="'.$ready->id.'"[^>]*checked/', $index);
+        $this->assertDoesNotMatchRegularExpression('/name="employee_ids\[\]"\s+value="'.$piece->id.'"[^>]*checked/', $index);
 
         // Attendance list button route still works directly for piece-only employees without salary.
         $query = [
@@ -371,6 +377,7 @@ class SalaryTypeSheetTest extends TestCase
             'punch_in' => '09:05:00',
             'punch_out' => '18:00:00',
             'minutes_worked' => 535,
+            'status' => 'present',
         ]);
         \App\Models\AttendanceDay::query()->create([
             'employee_id' => $pieceTwo->id,
@@ -378,6 +385,7 @@ class SalaryTypeSheetTest extends TestCase
             'punch_in' => '09:00:00',
             'punch_out' => '18:00:00',
             'minutes_worked' => 540,
+            'status' => 'present',
         ]);
 
         $from = \Carbon\Carbon::parse('2026-11-02')->startOfDay();
@@ -394,5 +402,73 @@ class SalaryTypeSheetTest extends TestCase
         $this->assertSame((float) $singleOne['absence_days'], $batch[$pieceOne->id]['absent']);
         $this->assertSame((int) $singleOne['attended_minutes'], $batch[$pieceOne->id]['attended_minutes']);
         $this->assertSame(540, $batch[$pieceTwo->id]['attended_minutes']);
+    }
+
+    public function test_generate_warns_when_a_pending_sheet_already_covers_the_same_people(): void
+    {
+        $org = $this->makeCompany('OVL');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $ready = $this->makeEmployee($org, 'OVL1');
+        EmployeeSalary::query()->create([
+            'employee_id' => $ready->id,
+            'gross_monthly' => 20000,
+            'effective_from' => '2026-11-01',
+        ]);
+
+        $payload = [
+            'starts_on' => '2026-11-01',
+            'ends_on' => '2026-11-07',
+            'department_id' => $org['department']->id,
+            'employee_ids' => [$ready->id],
+        ];
+
+        $this->actingAsScoped($hr)->post(route('salary-sheets.store'), $payload)->assertRedirect();
+        $this->actingAsScoped($hr)
+            ->from(route('salary-sheets.index'))
+            ->post(route('salary-sheets.store'), $payload)
+            ->assertRedirect(route('salary-sheets.index'))
+            ->assertSessionHasErrors('overlap');
+
+        $this->actingAsScoped($hr)
+            ->post(route('salary-sheets.store'), $payload + ['overlap_ok' => 1])
+            ->assertRedirect();
+        $this->assertSame(2, \App\Models\SalarySheet::query()->count());
+    }
+
+    public function test_approved_sheet_stays_frozen_and_asks_to_regenerate_after_salary_changes(): void
+    {
+        $org = $this->makeCompany('FRZ');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $accounts = $this->makeUser('accounts', $org['company']);
+        $ready = $this->makeEmployee($org, 'FRZ1');
+        EmployeeSalary::query()->create([
+            'employee_id' => $ready->id,
+            'gross_monthly' => 20000,
+            'effective_from' => '2026-11-01',
+        ]);
+
+        $this->actingAsScoped($hr)->post(route('salary-sheets.store'), [
+            'starts_on' => '2026-11-01',
+            'ends_on' => '2026-11-07',
+            'department_id' => $org['department']->id,
+            'employee_ids' => [$ready->id],
+        ])->assertRedirect();
+
+        $sheet = \App\Models\SalarySheet::query()->latest('id')->firstOrFail();
+        $frozen = (float) $sheet->lines()->value('net');
+        $this->actingAsScoped($accounts)->postJson(route('salary-sheets.approve', $sheet))->assertOk();
+
+        EmployeeSalary::query()->create([
+            'employee_id' => $ready->id,
+            'gross_monthly' => 30000,
+            'effective_from' => '2026-11-01',
+        ]);
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.show', $sheet))
+            ->assertOk()
+            ->assertSee('Needs regenerate')
+            ->assertSee('Prepare bank file');
+        $this->assertSame($frozen, (float) $sheet->fresh()->lines()->value('net'));
     }
 }

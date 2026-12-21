@@ -163,6 +163,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('salary-sheets/{salarySheet}/lines/{line}/pdf', [SalarySheetController::class, 'linePdf'])->name('salary-sheets.line.pdf');
     Route::post('salary-sheets/{salarySheet}/lines/{line}/net', [SalarySheetController::class, 'adjustNet'])->name('salary-sheets.line.net');
     Route::post('salary-sheets/{salarySheet}/lines/{line}/punch', [SalarySheetController::class, 'editPunch'])->name('salary-sheets.line.punch');
+    Route::post('salary-sheets/{salarySheet}/lines/{line}/advance', [SalarySheetController::class, 'adjustAdvance'])->name('salary-sheets.line.advance');
 
     Route::get('advances', [AdvanceController::class, 'index'])->name('advances.index');
     Route::post('advances', [AdvanceController::class, 'store'])->name('advances.store');

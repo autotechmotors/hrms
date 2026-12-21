@@ -6,7 +6,7 @@ Super Admin and HR Admin can edit, update, and delete a profile. Anyone else can
 
 Deleting a person removes their related rows across the system: attendance, punches, credentials, documents and files, bank accounts, exits, employment events, leave, gate passes, advances, salaries, hours, shift spans, holidays, salary-sheet lines, payroll items, payment lines, device links, photograph, and their staff login (roles, scopes, notifications). People who reported to them keep their rows with an empty parent. The last active Super Admin cannot be deleted. Device faces are dropped after the database commit (`EmployeeRemover`).
 
-Do not add a second employee screen. Fill the holes on the existing Identity, Contact, and Placement cards.
+Do not add a second employee screen. Fill the holes on the existing Identity, Contact, and Placement cards. The profile also shows Advance history when the login can view advances or salary. That history stays after a recovery is completed. See `docs/advances/RECOVERY.md`.
 
 ## Fields on the form
 

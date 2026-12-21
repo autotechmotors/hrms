@@ -27,9 +27,11 @@ class HoursPayController extends Controller
     public function index(Request $request): View
     {
         $this->authorizeAny('salary.view');
+        $pay = (string) $request->input('pay', '');
         $filters = [
             'q' => trim((string) $request->input('q', '')),
             'department_id' => (string) $request->input('department_id', ''),
+            'pay' => in_array($pay, ['no_salary'], true) ? $pay : '',
         ];
 
         $people = $this->people($request, $filters);
@@ -229,13 +231,20 @@ class HoursPayController extends Controller
     }
 
     /**
-     * @param  array{q: string, department_id: string}  $filters
+     * @param  array{q: string, department_id: string, pay: string}  $filters
      */
     private function people(Request $request, array $filters)
     {
         return $this->peopleQuery()
             ->with(['department.workHour', 'workHour', 'currentSalary'])
             ->when($filters['department_id'] !== '', fn (Builder $query) => $query->where('department_id', (int) $filters['department_id']))
+            ->when($filters['pay'] === 'no_salary', function (Builder $query): void {
+                $query->where('salary_type', '!=', Employee::SALARY_PIECE)
+                    ->whereDoesntHave('salaries', function (Builder $salary): void {
+                        $salary->where('effective_from', '<=', now()->toDateString())
+                            ->where('gross_monthly', '>', 0);
+                    });
+            })
             ->when($filters['q'] !== '', function (Builder $query) use ($filters): void {
                 $like = '%'.$filters['q'].'%';
                 $query->where(function (Builder $inner) use ($like): void {

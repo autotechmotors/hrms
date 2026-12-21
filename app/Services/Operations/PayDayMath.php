@@ -14,6 +14,7 @@ use App\Models\Shift;
 use App\Models\ShiftRoster;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
 class PayDayMath
@@ -40,7 +41,7 @@ class PayDayMath
         $employeeIds = $employees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         $companyIds = $employees->pluck('company_id')->unique()->filter()->map(fn ($id) => (int) $id)->values()->all();
 
-        $employees->loadMissing(['workHour', 'department.workHour', 'shiftSpans']);
+        EloquentCollection::make($employees->all())->loadMissing(['workHour', 'department.workHour', 'shiftSpans']);
 
         $attendanceByEmployee = AttendanceDay::query()
             ->whereIn('employee_id', $employeeIds)

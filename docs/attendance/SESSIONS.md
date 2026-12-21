@@ -51,7 +51,7 @@ Days with no session rows use one session built from the saved `punch_in` and `p
 
 ## Rebuild old dates (Settings)
 
-Settings has a card "Rebuild from saved punches". Pick From and To, press Rebuild sessions. The page calls `settings.rebuild-sessions` once per date, oldest first, and shows progress. Each call rebuilds the sessions of that date for every employee who has a punch on it, then recalculates the day.
+Opening Attendance rebuilds leftover rows on any date: an IN with no session. On the open date it also rebuilds punches with no session, and punched days with no day row. Settings still has a card "Rebuild from saved punches" for a From and To range. Pick From and To, press Rebuild sessions. The page calls `settings.rebuild-sessions` once per date, oldest first, and shows progress. Each call rebuilds the sessions of that date for every employee who has a punch on it, then recalculates the day.
 
 - No punch is deleted. Hand-edited days keep their times. Running it twice gives the same rows.
 - Punches at the same second keep the order they were saved in (lower id first). An OUT saved before an IN closes, then the IN reopens.

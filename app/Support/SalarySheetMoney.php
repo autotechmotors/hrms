@@ -13,7 +13,9 @@ class SalarySheetMoney
 {
     public static function up(float|int|string|null $value): int
     {
-        return (int) ceil(round((float) $value, 2));
+        $amount = round((float) $value, 2);
+
+        return $amount < 0 ? (int) floor($amount) : (int) ceil($amount);
     }
 
     public static function rupees(float|int|string|null $value): string

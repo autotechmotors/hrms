@@ -31,14 +31,33 @@
                 }
             }
         }
+        if (res.bank_url) {
+            var bankOps = document.getElementById('sgShowOps');
+            if (bankOps && !bankOps.querySelector('.sg-bank-btn')) {
+                var bankLink = document.createElement('a');
+                bankLink.className = 'btn sg-bank-btn';
+                bankLink.href = res.bank_url;
+                bankLink.textContent = 'Prepare bank file';
+                var payoutBtn = bankOps.querySelector('.sg-payout-btn');
+                if (payoutBtn && payoutBtn.nextSibling) {
+                    bankOps.insertBefore(bankLink, payoutBtn.nextSibling);
+                } else {
+                    bankOps.appendChild(bankLink);
+                }
+            }
+        }
         if (window.sgReloadHistory) window.sgReloadHistory();
     }
 
     $(document).on('click', '.sg-approve', function () {
         var url = $(this).data('url');
-        window.askConfirm(@json(__('Approve this salary request?')), { label: @json(__('Approve')) }).then(function (ok) {
+        var review = document.querySelector('.sg-adv-warn');
+        var ask = review
+            ? @json(__('Some people have a negative net because the advance deduction is higher than payable salary. Approve only after you have reviewed those recoveries?'))
+            : @json(__('Approve this salary request?'));
+        window.askConfirm(ask, { label: @json(__('Approve')) }).then(function (ok) {
             if (!ok) return;
-            $.ajax({ url: url, method: 'POST', dataType: 'json', data: { _token: token } }).done(done).fail(fail);
+            $.ajax({ url: url, method: 'POST', dataType: 'json', data: { _token: token, review_ok: review ? 1 : 0 } }).done(done).fail(fail);
         });
     });
 

@@ -15,6 +15,7 @@
             </div>
         </div>
         <div class="oc-zoom" role="group" aria-label="{{ __('Zoom') }}">
+            <button type="button" class="oc-zbtn" data-oc-zoom="fit" aria-label="{{ __('Fit chart') }}">Fit</button>
             <button type="button" class="oc-zbtn" data-oc-zoom="in" aria-label="{{ __('Zoom in') }}"><x-i name="plus" :size="16" /></button>
             <button type="button" class="oc-zbtn" data-oc-zoom="out" aria-label="{{ __('Zoom out') }}"><x-i name="minus" :size="16" /></button>
             <button type="button" class="oc-zbtn" data-oc-zoom="reset" aria-label="{{ __('Reset zoom') }}"><x-i name="reset" :size="16" /></button>

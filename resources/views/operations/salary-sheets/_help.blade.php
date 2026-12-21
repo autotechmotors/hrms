@@ -20,7 +20,7 @@
                 <li>A public holiday and a person’s own paid day pay the full day.</li>
                 <li>Unpaid leave pays nothing.</li>
                 <li>Overtime before the shift start, and after the shift end, is a separate line.</li>
-                <li>An advance is taken in full when its date falls inside this range.</li>
+                <li>An approved advance stays outstanding. This sheet plans a recovery, defaulting to what this month can pay. You can edit it before approval. The rest carries forward.</li>
                 <li>Excel and PDF next to a name download that person’s full sheet.</li>
             </ul>
         </div>

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
+use App\Models\AttendanceSession;
 use App\Services\Devices\DeviceSync;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -120,5 +121,61 @@ class AttendancePageLoadTest extends TestCase
             ->assertSee('data-next="2026-12-10"', false)
             ->assertSee('Jitendra Chaturvedi')
             ->assertDontSee('Ramesh Patel');
+    }
+
+    public function test_missing_out_filter_and_leftover_day_rebuilds_on_open(): void
+    {
+        $org = $this->makeCompany('MOU');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $open = $this->makeEmployee($org, 'OUT1');
+        $open->update(['first_name' => 'OpenOut']);
+        $closed = $this->makeEmployee($org, 'OUT2');
+        $closed->update(['first_name' => 'ClosedOut']);
+        $date = '2026-12-08';
+
+        AttendancePunch::query()->create([
+            'employee_id' => $open->id,
+            'punched_at' => $date.' 09:05:00',
+            'direction' => 'in',
+            'external_key' => 'test|'.$open->id.'|in',
+        ]);
+        AttendanceDay::query()->create([
+            'employee_id' => $open->id,
+            'work_date' => $date,
+            'punch_in' => '09:05:00',
+            'status' => 'present',
+            'source' => 'device',
+        ]);
+        AttendanceDay::query()->create([
+            'employee_id' => $closed->id,
+            'work_date' => $date,
+            'punch_in' => '09:00:00',
+            'punch_out' => '18:00:00',
+            'status' => 'present',
+            'source' => 'device',
+        ]);
+        AttendanceSession::query()->create([
+            'employee_id' => $closed->id,
+            'work_date' => $date,
+            'in_at' => $date.' 09:00:00',
+            'out_at' => $date.' 18:00:00',
+            'minutes' => 540,
+            'source' => 'device',
+        ]);
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', ['date' => $date]))
+            ->assertOk()
+            ->assertSee('Missing OUT');
+
+        $this->assertTrue(
+            AttendanceSession::query()->where('employee_id', $open->id)->whereDate('work_date', $date)->exists()
+        );
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', ['date' => $date, 'status' => 'missing_out', 'partial' => 1]))
+            ->assertOk()
+            ->assertSee('OpenOut')
+            ->assertDontSee('ClosedOut');
     }
 };

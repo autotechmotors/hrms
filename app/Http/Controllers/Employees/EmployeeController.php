@@ -215,6 +215,9 @@ class EmployeeController extends Controller
             'canManageBank' => $user->hasPermission('bank_accounts.manage') || $user->hasPermission('employees.edit'),
             'activeBank' => $employee->activeBankAccount,
             'attendanceRows' => $attendanceRows,
+            'advanceHistory' => $user->hasAnyPermission(['advances.view', 'advances.decide', 'salary.view', 'salary.manage'])
+                ? app(\App\Services\Operations\AdvanceRecoveryService::class)->historyFor($employee)
+                : null,
             'times' => $this->hours->editor($employee),
             'deviceParity' => $credentials->deviceParity([$employee], [$employee->id => $this->countsFor($employee)])[$employee->id] ?? null,
         ]);

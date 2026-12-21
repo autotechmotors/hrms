@@ -86,6 +86,9 @@ class SalarySheetExporter
 
         $row = 2;
         foreach ($sheet->lines as $line) {
+            if ((float) $line->net <= 0) {
+                continue;
+            }
             $person = $line->employee;
             $bank = $person?->activeBankAccount;
 

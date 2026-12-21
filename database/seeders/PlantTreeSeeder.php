@@ -489,14 +489,14 @@ class PlantTreeSeeder extends Seeder
         $builder = app(SalarySheetBuilder::class);
         $ids = collect($people)->map(fn (Employee $employee) => $employee->id)->all();
         $actor = User::query()->whereHas('roles', fn ($query) => $query->where('slug', 'super-admin'))->value('id');
-        $builder->make($company->id, $plant->id, $ids, '2026-10-01', '2026-10-31', $actor, 'October 2026');
-        $builder->make($company->id, $plant->id, $ids, '2026-11-01', '2026-11-20', $actor, 'November 2026');
         $september = $builder->make($company->id, $plant->id, $ids, '2026-09-01', '2026-09-30', $actor, 'September 2026');
         $september->update([
             'status' => 'approved',
             'decided_by' => $actor,
             'decided_at' => now(),
         ]);
-        $builder->settleAdvances($september);
+        $builder->settleAdvances($september, $actor);
+        $builder->make($company->id, $plant->id, $ids, '2026-10-01', '2026-10-31', $actor, 'October 2026');
+        $builder->make($company->id, $plant->id, $ids, '2026-11-01', '2026-11-20', $actor, 'November 2026');
     }
 }

@@ -38,6 +38,7 @@
                 <div class="ad-card-title">{{ $advance->title }}</div>
                 <div class="ad-facts">
                     <div><span>Amount</span><b>{{ $money($advance->amount) }}</b></div>
+                    <div><span>Outstanding</span><b>{{ $money($advance->balance) }}</b></div>
                     <div><span>Salary month</span><b>{{ $advance->starts_on->format('M Y') }}</b></div>
                 </div>
                 @if($advance->status === 'rejected' && $advance->decision_note)

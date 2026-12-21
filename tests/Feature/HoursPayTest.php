@@ -82,6 +82,31 @@ class HoursPayTest extends TestCase
         );
     }
 
+    public function test_no_salary_filter_lists_hours_people_without_a_monthly_amount(): void
+    {
+        $org = $this->makeCompany('NSP');
+        $user = $this->makeUser('hr-admin', $org['company']);
+        $missing = $this->makeEmployee($org, 'NOSAL');
+        $missing->update(['first_name' => 'NoSalary']);
+        $paid = $this->makeEmployee($org, 'HASSAL');
+        $paid->update(['first_name' => 'HasSalary']);
+        $piece = $this->makeEmployee($org, 'PIECE');
+        $piece->update(['first_name' => 'PieceOnly', 'salary_type' => 'piece']);
+        EmployeeSalary::query()->create([
+            'employee_id' => $paid->id,
+            'gross_monthly' => 18000,
+            'effective_from' => '2026-04-01',
+        ]);
+
+        $this->actingAsScoped($user)
+            ->get(route('hours-pay.index', ['pay' => 'no_salary']))
+            ->assertOk()
+            ->assertSee('No salary')
+            ->assertSee('NoSalary')
+            ->assertDontSee('HasSalary')
+            ->assertDontSee('PieceOnly');
+    }
+
     public function test_manager_cannot_open_hours_and_pay(): void
     {
         $org = $this->makeCompany('MGR');

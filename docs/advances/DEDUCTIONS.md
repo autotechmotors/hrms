@@ -1,23 +1,26 @@
 # Advances and deductions
 
-Create sends a **pending** request to the accountant. The accountant **approves** it, or **rejects** it with a required reason. Only an **approved** (`active`) advance is deducted from salary. Create, edit, close, delete, approve, and reject stay on the page.
+Create sends a **pending** request to the accountant. The accountant **approves** it, or **rejects** it with a required reason. Only an **approved** (`active`) advance is recovered from salary. Create, edit, close, delete, approve, and reject stay on the page.
 
-The form has a title and an amount of at least 1. There is no EMI field and no date field. The given date is today, stored as `starts_on`. A salary sheet deducts the full remaining amount once, as a line named `Advance · {title}`, when that given date falls inside the sheet and the advance is approved. Approving the sheet sets status `completed` and balance 0. Close sets status `closed` on an approved advance and does not deduct. Edit changes title and amount on a pending advance only. Delete removes a pending, rejected, or closed advance. A deducted advance cannot be edited or deleted.
+The form has a title and an amount of at least 1. There is no EMI field and no date field. The given date is today, stored as `starts_on`. The list shows the outstanding balance. Month-wise recovery, edit, carry-forward, and history: `docs/advances/RECOVERY.md`.
+
+Close sets status `closed` on an approved advance and does not deduct. Close is refused while a pending salary sheet still plans a recovery. Edit changes title and amount on a pending advance only. Delete removes a pending, rejected, or closed advance. A recovered advance cannot be edited or deleted. Open, close, approve, and reject check that the person is already `visibleTo` the signed-in user.
 
 ## Status
 
 | Status | Meaning |
 |---|---|
 | `pending` | Waiting for the accountant |
-| `active` | Approved; will deduct on the salary sheet |
+| `active` | Approved; outstanding until recovered |
 | `rejected` | Rejected; `decision_note` holds the reason |
 | `closed` | Closed after approval; not deducted |
-| `completed` | Taken when the salary sheet was approved |
+| `completed` | Balance reached zero after an approved recovery |
 
 ## Permissions
 
 - View: `advances.view`, `advances.decide`, or `payroll.process`
 - Create, edit (pending), close (approved), delete: `advances.manage` or `payroll.process`
+- Edit a pending sheet deduction: `salary.manage` or `advances.manage`
 - Approve / reject: `advances.decide` (Accounts; Super Admin and HR Admin have it too)
 
 ## Code
@@ -25,7 +28,7 @@ The form has a title and an amount of at least 1. There is no EMI field and no d
 - `app/Http/Controllers/Operations/AdvanceController.php`
 - `app/Notifications/AdvanceNotice.php`
 - Routes: `advances.index`, `advances.store`, `advances.update`, `advances.destroy`, `advances.close`, `advances.approve`, `advances.reject`
-- Salary deduction still uses `status = active` in `SalarySheetBuilder`
+- Salary recovery uses `status = active` and `AdvanceRecoveryService`
 
 ## Menu
 

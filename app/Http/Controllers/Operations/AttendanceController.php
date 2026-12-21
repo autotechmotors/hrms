@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
+use App\Models\AttendanceSession;
 use App\Models\AttendancePunchSkip;
 use App\Models\AttendanceRule;
 use App\Models\Department;
@@ -47,14 +48,20 @@ class AttendanceController extends Controller
         $this->applyEmployeeFilters($filtered, $request);
         $scopedIds = (clone $filtered)->pluck('id');
         $workDate = $date->toDateString();
+        if (! $request->boolean('partial')) {
+            $this->healDate($date, $this->activeEmployees()->pluck('id'));
+        }
 
         $statusRows = AttendanceDay::query()
             ->whereIn('employee_id', $scopedIds)
             ->where('work_date', $workDate)
-            ->get(['employee_id', 'status']);
+            ->get(['employee_id', 'status', 'punch_in', 'punch_out']);
 
         if ($status === 'pending') {
             $filtered->whereNotIn('id', $statusRows->pluck('employee_id')->all());
+        } elseif ($status === 'missing_out') {
+            $matched = $this->missingOutIds($scopedIds, $workDate, $statusRows);
+            $filtered->whereIn('id', $matched ?: [0]);
         } elseif ($status !== '') {
             $matched = $statusRows->where('status', $status)->pluck('employee_id')->all();
             $filtered->whereIn('id', $matched ?: [0]);
@@ -213,6 +220,7 @@ class AttendanceController extends Controller
         $this->guardEmployee($employee);
         $this->pull();
         $selected = Carbon::parse($request->input('date', now()->toDateString()))->startOfDay();
+        $this->healDate($selected, collect([$employee->id]));
         $employee->load(['department', 'employeeType', 'credentials']);
 
         return view('operations.attendance.show', [
@@ -435,6 +443,129 @@ class AttendanceController extends Controller
         } catch (\Throwable) {
             // The page still shows punches already stored.
         }
+    }
+
+    /**
+     * After punches land, rebuild leftover days that have an IN but no session row, and calculate days that still have punches and no day row.
+     *
+     * @param  Collection<int, int|string>  $employeeIds
+     */
+    protected function healDate(Carbon $date, Collection $employeeIds): void
+    {
+        if ($employeeIds->isEmpty()) {
+            return;
+        }
+
+        $workDate = $date->toDateString();
+        $ids = $employeeIds->map(fn ($id) => (int) $id)->unique()->values();
+        $sessionIds = AttendanceSession::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', $workDate)
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique();
+        $dayIns = AttendanceDay::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', $workDate)
+            ->whereNotNull('punch_in')
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+        $punched = AttendancePunch::query()
+            ->whereIn('employee_id', $ids)
+            ->whereBetween('punched_at', [$date->copy()->startOfDay(), $date->copy()->endOfDay()])
+            ->distinct()
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+        $hasDay = AttendanceDay::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', $workDate)
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+
+        $todo = $dayIns->merge($punched)->unique()->diff($sessionIds)
+            ->merge($punched->diff($hasDay))
+            ->unique()
+            ->values();
+
+        $sync = app(DeviceSync::class);
+        if ($todo->isNotEmpty()) {
+            Employee::query()->whereIn('id', $todo->all())->get()->each(function (Employee $employee) use ($sync, $date): void {
+                try {
+                    $sync->rebuildDay($employee, $date);
+                } catch (\Throwable) {
+                    // The register still shows the punches already stored.
+                }
+            });
+        }
+
+        $this->healLeftoverSessions($ids);
+    }
+
+    /**
+     * Days that already have an IN and no session row, on any date.
+     *
+     * @param  Collection<int, int>  $employeeIds
+     */
+    protected function healLeftoverSessions(Collection $employeeIds): void
+    {
+        $leftovers = AttendanceDay::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereNotNull('punch_in')
+            ->whereNotExists(function ($query): void {
+                $query->selectRaw('1')
+                    ->from('attendance_sessions')
+                    ->whereColumn('attendance_sessions.employee_id', 'attendance_days.employee_id')
+                    ->whereColumn('attendance_sessions.work_date', 'attendance_days.work_date');
+            })
+            ->get(['employee_id', 'work_date', 'punch_in', 'punch_out', 'source']);
+
+        if ($leftovers->isEmpty()) {
+            return;
+        }
+
+        $people = Employee::query()->whereIn('id', $leftovers->pluck('employee_id')->unique())->get()->keyBy('id');
+        $sync = app(DeviceSync::class);
+        $sessions = app(AttendanceSessions::class);
+        $calculator = app(AttendanceCalculator::class);
+
+        foreach ($leftovers as $day) {
+            $employee = $people->get($day->employee_id);
+            if (! $employee) {
+                continue;
+            }
+            $workDate = Carbon::parse($day->work_date)->timezone('Asia/Kolkata')->startOfDay();
+            try {
+                if ($day->source === 'manual') {
+                    $sessions->replaceManual($employee, $workDate, $day->punch_in ? substr((string) $day->punch_in, 0, 8) : null, $day->punch_out ? substr((string) $day->punch_out, 0, 8) : null);
+                    $calculator->recalculate($employee, $workDate);
+                    continue;
+                }
+                $sync->rebuildDay($employee, $workDate);
+            } catch (\Throwable) {
+                // The register still shows the punches already stored.
+            }
+        }
+    }
+
+    /**
+     * @param  Collection<int, int|string>  $scopedIds
+     * @param  Collection<int, AttendanceDay>  $statusRows
+     * @return list<int>
+     */
+    protected function missingOutIds(Collection $scopedIds, string $workDate, Collection $statusRows): array
+    {
+        $fromDays = $statusRows
+            ->filter(fn (AttendanceDay $day) => $day->punch_in && ! $day->punch_out)
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+        $fromSessions = AttendanceSession::query()
+            ->whereIn('employee_id', $scopedIds)
+            ->whereDate('work_date', $workDate)
+            ->whereNull('out_at')
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+
+        return $fromDays->merge($fromSessions)->unique()->values()->all();
     }
 
     protected function guardEmployee(?Employee $employee): void

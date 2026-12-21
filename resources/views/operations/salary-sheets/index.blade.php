@@ -69,6 +69,10 @@
                     </div>
                 </div>
                 <div class="sg-alert-inline" id="sgClientError" role="alert" hidden></div>
+                @if($errors->has('overlap'))
+                    <div class="sg-alert-inline" id="sgOverlap" data-message="{{ $errors->first('overlap') }}" role="alert">{{ $errors->first('overlap') }}</div>
+                    <input type="hidden" name="overlap_ok" id="sgOverlapOk" value="{{ old('overlap_ok') }}">
+                @endif
                 <div class="sg-people-wrap" id="sgPeople">
                     @include('operations.salary-sheets._people')
                 </div>
@@ -281,7 +285,20 @@
     }
 
     $(document).on('change', '#sgAll', function () {
-        $('#sgPeople .sg-pick').prop('checked', this.checked);
+        var on = this.checked;
+        $('#sgPeople .sg-pick').each(function () {
+            var box = $(this);
+            if (!on) {
+                box.prop('checked', false);
+                return;
+            }
+            if (box.data('kind') === 'piece') {
+                var amount = parseFloat(box.closest('.sg-pick-row').find('.sg-piece-amount').val());
+                box.prop('checked', !isNaN(amount) && amount > 0);
+                return;
+            }
+            box.prop('checked', true);
+        });
         paintCount();
         paintPieceTotal();
         hideClientError();
@@ -298,9 +315,13 @@
 
     $(document).on('input', '.sg-piece-amount', function () {
         var val = parseFloat(this.value);
+        var row = $(this).closest('.sg-pick-row');
         if (!isNaN(val) && val > 0) {
-            $(this).removeClass('is-invalid').closest('.sg-pick-row').removeClass('is-missing-pay');
+            $(this).removeClass('is-invalid');
+            row.removeClass('is-missing-pay');
+            row.find('.sg-pick').prop('checked', true);
         }
+        paintCount();
         paintPieceTotal();
     });
 
@@ -353,6 +374,17 @@
                 firstInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 firstInput.focus();
             }
+            return;
+        }
+        var overlap = document.getElementById('sgOverlap');
+        var overlapOk = document.getElementById('sgOverlapOk');
+        if (overlap && overlapOk && overlapOk.value !== '1') {
+            event.preventDefault();
+            window.askConfirm(overlap.getAttribute('data-message') || overlap.textContent, { label: 'Generate anyway' }).then(function (ok) {
+                if (!ok) return;
+                overlapOk.value = '1';
+                document.getElementById('sgGenerateForm').submit();
+            });
         }
     });
 
