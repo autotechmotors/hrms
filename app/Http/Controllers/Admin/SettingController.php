@@ -9,6 +9,7 @@ use App\Models\AttendanceSession;
 use App\Models\CompanySetting;
 use App\Models\Employee;
 use App\Services\Devices\DeviceSync;
+use App\Services\Devices\HikvisionAttendance;
 use Carbon\Carbon;
 use App\Services\Devices\FaceAccess;
 use App\Services\Employees\EmployeeLoginService;
@@ -184,6 +185,41 @@ class SettingController extends Controller
             'date' => $date->toDateString(),
             'employees' => $done,
             'sessions' => $sessions,
+        ]);
+    }
+
+    /**
+     * Pull one date from IN and OUT machines and store scans that are missing in HRMS.
+     * Existing punches stay. The minute-pull cursor is not moved.
+     */
+    public function syncMissingPunches(Request $request, HikvisionAttendance $attendance): JsonResponse
+    {
+        abort_unless($request->user()->hasPermission('settings.manage'), 403);
+
+        $data = $request->validate(['date' => ['required', 'date']]);
+        $date = Carbon::parse($data['date'], 'Asia/Kolkata')->startOfDay();
+        abort_if($date->isFuture(), 422, 'Pick a date that is not in the future.');
+
+        try {
+            $result = $attendance->pullDay($date);
+        } catch (\RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        if ($result['scanned'] === 0 && $result['failed'] !== []) {
+            return response()->json([
+                'message' => 'Could not read the terminals: '.implode(', ', $result['failed']).'. Check the device login.',
+            ], 422);
+        }
+
+        return response()->json([
+            'date' => $date->toDateString(),
+            'scanned' => $result['scanned'],
+            'stored' => $result['stored'],
+            'held' => $result['held'],
+            'rebuilt' => $result['rebuilt'],
+            'truncated' => $result['truncated'],
+            'failed' => $result['failed'],
         ]);
     }
 

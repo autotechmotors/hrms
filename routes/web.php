@@ -260,6 +260,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
     Route::post('settings/generate-passwords', [SettingController::class, 'generateMissingPasswords'])->name('settings.generate-passwords');
     Route::post('settings/rebuild-sessions', [SettingController::class, 'rebuildSessions'])->name('settings.rebuild-sessions');
+    Route::post('settings/sync-missing-punches', [SettingController::class, 'syncMissingPunches'])->name('settings.sync-missing-punches');
 
     Route::redirect('users', '/employees', 301);
     Route::redirect('users/{any}', '/employees', 301)->where('any', '.*');

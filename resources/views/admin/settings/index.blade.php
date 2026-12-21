@@ -115,6 +115,19 @@
                         <small id="stSessionsNote" class="text-muted" aria-live="polite"></small>
                     </div>
                 </section>
+                <section class="card st-stat" id="stMissingPunchCard">
+                    <small>{{ __('Machine punches') }}</small>
+                    <b>{{ __('Sync missing from machines') }}</b>
+                    <span>{{ __('Reads IN and OUT terminals for each date. Saves Thank you scans that the machine has and HRMS does not. Existing punches stay. Then rebuilds that day for every person who punched.') }}</span>
+                    <div class="st-act" style="margin-top:12px;display:grid;gap:8px">
+                        <label for="stMissFrom" style="margin:0">{{ __('From') }}</label>
+                        <input id="stMissFrom" class="form-control" type="date" value="{{ now()->subDays(7)->toDateString() }}" max="{{ now()->toDateString() }}">
+                        <label for="stMissTo" style="margin:0">{{ __('To') }}</label>
+                        <input id="stMissTo" class="form-control" type="date" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}">
+                        <button class="btn pr" type="button" id="stMissingPunchBtn" data-url="{{ route('settings.sync-missing-punches') }}">{{ __('Sync missing punches') }}</button>
+                        <small id="stMissingPunchNote" class="text-muted" aria-live="polite"></small>
+                    </div>
+                </section>
             </aside>
         </div>
 
@@ -289,6 +302,73 @@
                         }
                     });
                 };
+                const missBtn = document.getElementById('stMissingPunchBtn');
+                if (missBtn) {
+                    const missNote = document.getElementById('stMissingPunchNote');
+                    const missOriginal = missBtn.textContent;
+                    const runMiss = (days, index, totals) => {
+                        if (index >= days.length) {
+                            missBtn.disabled = false;
+                            missBtn.textContent = missOriginal;
+                            missNote.textContent = '';
+                            window.toast(
+                                @json(__('Missing punches synced:')) + ' ' + totals.stored
+                                + ' ' + @json(__('new of')) + ' ' + totals.scanned
+                                + ' ' + @json(__('machine scans.')),
+                                'ok'
+                            );
+                            return;
+                        }
+                        missNote.textContent = days[index] + ' (' + (index + 1) + '/' + days.length + ')';
+                        window.jQuery.ajax({
+                            url: missBtn.dataset.url,
+                            type: 'POST',
+                            dataType: 'json',
+                            data: {date: days[index]},
+                            headers: {'X-CSRF-TOKEN': csrf, 'Accept': 'application/json'},
+                            success(res) {
+                                totals.stored += Number(res.stored || 0);
+                                totals.scanned += Number(res.scanned || 0);
+                                if (res.truncated) {
+                                    window.toast(@json(__('Some machine pages were left. Run the same date again.')) + ' ' + days[index], 'wn');
+                                }
+                                runMiss(days, index + 1, totals);
+                            },
+                            error(xhr) {
+                                missBtn.disabled = false;
+                                missBtn.textContent = missOriginal;
+                                missNote.textContent = '';
+                                window.toast((xhr.responseJSON && xhr.responseJSON.message) || @json(__('Could not sync missing punches.')) + ' ' + days[index], 'er');
+                            }
+                        });
+                    };
+                    missBtn.addEventListener('click', () => {
+                        const from = document.getElementById('stMissFrom').value;
+                        const to = document.getElementById('stMissTo').value;
+                        if (!from || !to || from > to) {
+                            window.toast(@json(__('Pick a valid date range.')), 'er');
+                            return;
+                        }
+                        const days = [];
+                        for (let d = new Date(from + 'T00:00:00'); d <= new Date(to + 'T00:00:00'); d.setDate(d.getDate() + 1)) {
+                            days.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
+                        }
+                        if (days.length > 62) {
+                            window.toast(@json(__('Pick at most 62 days at a time.')), 'er');
+                            return;
+                        }
+                        window.askConfirm(
+                            @json(__('Read IN and OUT machines for the chosen dates and save scans that HRMS is missing? Existing punches stay.')),
+                            {label: @json(__('Sync missing'))}
+                        ).then((ok) => {
+                            if (!ok) return;
+                            missBtn.disabled = true;
+                            missBtn.textContent = @json(__('Syncing...'));
+                            runMiss(days, 0, {stored: 0, scanned: 0});
+                        });
+                    });
+                }
+
                 sessBtn.addEventListener('click', () => {
                     const from = document.getElementById('stSessFrom').value;
                     const to = document.getElementById('stSessTo').value;

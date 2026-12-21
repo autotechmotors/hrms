@@ -1,0 +1,126 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AttendanceDay;
+use App\Models\AttendancePunch;
+use App\Models\AttendanceRule;
+use App\Models\Device;
+use App\Services\Devices\HikvisionClient;
+use App\Services\Devices\HikvisionEvents;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\BuildsOrganization;
+use Tests\TestCase;
+
+class MissingPunchSyncTest extends TestCase
+{
+    use BuildsOrganization, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedAccess();
+    }
+
+    public function test_settings_sync_saves_an_out_scan_that_the_machine_has_and_hrms_does_not(): void
+    {
+        $org = $this->makeCompany('MPS');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'ATS018');
+        AttendanceRule::query()->create([
+            'company_id' => $org['company']->id,
+            'grace_minutes' => 0,
+            'mark_absent_without_punch' => true,
+        ]);
+
+        $in = Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'IN',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681156',
+            'ip_address' => '192.168.1.156',
+            'lan_ip' => '192.168.1.156',
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'in',
+            'status' => 'online',
+        ]);
+        Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'OUT',
+            'model' => 'Hikvision',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'lan_ip' => '192.168.1.160',
+            'username' => 'admin',
+            'password' => 'secret',
+            'punch_role' => 'out',
+            'status' => 'online',
+        ]);
+
+        AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $in->id,
+            'punched_at' => '2026-12-15 08:22:54',
+            'direction' => 'in',
+            'external_key' => 'in|ats018|dec15',
+        ]);
+
+        $this->app->instance(HikvisionEvents::class, new HikvisionEvents(new HikvisionClient(
+            function (string $method, string $url) {
+                $out = str_contains($url, '192.168.1.160');
+
+                return [
+                    'status' => 200,
+                    'body' => json_encode([
+                        'AcsEvent' => [
+                            'numOfMatches' => $out ? 1 : 0,
+                            'responseStatusStrg' => 'OK',
+                            'InfoList' => $out ? [[
+                                'major' => 5,
+                                'minor' => 75,
+                                'time' => '2026-12-15T19:23:41+05:30',
+                                'name' => 'GANESHKUMAR',
+                                'employeeNoString' => 'ATS018',
+                                'serialNo' => 991,
+                                'currentVerifyMode' => 'face',
+                                'attendanceStatus' => 'checkOut',
+                            ]] : [],
+                        ],
+                    ]),
+                ];
+            }
+        )));
+
+        $this->actingAsScoped($admin)
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-15'])
+            ->assertOk()
+            ->assertJsonPath('date', '2026-12-15')
+            ->assertJsonPath('stored', 1);
+
+        $this->assertTrue(
+            AttendancePunch::query()
+                ->where('employee_id', $employee->id)
+                ->where('direction', 'out')
+                ->where('punched_at', '2026-12-15 19:23:41')
+                ->exists()
+        );
+
+        $day = AttendanceDay::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', '2026-12-15')
+            ->first();
+        $this->assertNotNull($day);
+        $this->assertSame('19:23:41', $day->punch_out);
+
+        $again = $this->actingAsScoped($admin)
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-15'])
+            ->assertOk();
+        $this->assertSame(0, (int) $again->json('stored'));
+        $this->assertSame(1, AttendancePunch::query()->where('employee_id', $employee->id)->where('direction', 'out')->count());
+
+        $this->actingAsScoped($this->makeUser('manager', $org['company']))
+            ->postJson(route('settings.sync-missing-punches'), ['date' => '2026-12-15'])
+            ->assertForbidden();
+    }
+}

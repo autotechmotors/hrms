@@ -22,6 +22,99 @@ class HikvisionAttendance
     ) {}
 
     /**
+     * Pull every Thank you on IN and OUT for one calendar day and store scans that
+     * the machine has and HRMS does not. Does not move the minute-pull cursor.
+     *
+     * @return array{stored: int, held: int, scanned: int, truncated: bool, rebuilt: int, failed: list<string>}
+     */
+    public function pullDay(Carbon $day): array
+    {
+        app(HikvisionTerminals::class)->ensure();
+        $password = $this->secret();
+        if ($password === '') {
+            throw new RuntimeException('Set the face terminal password in Devices, then sync missing punches again.');
+        }
+
+        $from = $day->copy()->timezone('Asia/Kolkata')->startOfDay();
+        $to = $from->copy()->endOfDay();
+        if ($to->greaterThan(now('Asia/Kolkata'))) {
+            $to = now('Asia/Kolkata');
+        }
+
+        $stored = 0;
+        $held = 0;
+        $scanned = 0;
+        $truncated = false;
+        $failed = [];
+
+        foreach ($this->targets() as $registerId => $host) {
+            $device = Device::query()->get()->first(fn (Device $row) => strcasecmp((string) $row->register_id, (string) $registerId) === 0);
+            $username = $device && trim((string) $device->username) !== '' ? $device->terminalUsername() : (string) config('hikvision.username');
+            $secret = $device && trim((string) $device->password) !== '' ? $device->terminalPassword() : $password;
+            $pageTruncated = false;
+            try {
+                $scans = $this->events->faceScans($host, $username, $secret, $from, $to, 200, $pageTruncated, false);
+            } catch (HikvisionAuthException) {
+                $this->mark((string) $registerId, 'offline');
+                $failed[] = (string) $registerId;
+
+                continue;
+            } catch (RuntimeException) {
+                $this->mark((string) $registerId, 'offline');
+                $failed[] = (string) $registerId;
+
+                continue;
+            }
+            $truncated = $truncated || $pageTruncated;
+            $device = $this->deviceFor((string) $registerId, $host);
+            foreach ($scans as $scan) {
+                $scanned++;
+                $result = $this->publish($device, $scan);
+                if ($result['held']) {
+                    $held++;
+                }
+                if ($result['stored']) {
+                    $stored++;
+                }
+            }
+        }
+
+        $rebuilt = $this->rebuildDayPunches($from);
+
+        return [
+            'stored' => $stored,
+            'held' => $held,
+            'scanned' => $scanned,
+            'truncated' => $truncated,
+            'rebuilt' => $rebuilt,
+            'failed' => $failed,
+        ];
+    }
+
+    /**
+     * Rebuild sessions for everyone who has a punch on this date.
+     */
+    private function rebuildDayPunches(Carbon $day): int
+    {
+        $ids = \App\Models\AttendancePunch::query()
+            ->where('punched_at', '>=', $day->copy()->startOfDay())
+            ->where('punched_at', '<', $day->copy()->addDay()->startOfDay())
+            ->distinct()
+            ->pluck('employee_id');
+
+        $done = 0;
+        Employee::query()
+            ->whereIn('id', $ids)
+            ->orderBy('id')
+            ->each(function (Employee $employee) use ($day, &$done): void {
+                $this->sync->rebuildDay($employee, $day->copy()->startOfDay());
+                $done++;
+            });
+
+        return $done;
+    }
+
+    /**
      * @return array{stored: int, held: int, added: int, paused: bool}
      */
     public function pull(bool $full = true): array
@@ -154,8 +247,9 @@ class HikvisionAttendance
 
         $from = $this->cursor($registerId);
         $to = now();
+        $truncated = false;
         try {
-            $scans = $this->events->faceScans($host, $username, $password, $from, $to);
+            $scans = $this->events->faceScans($host, $username, $password, $from, $to, 40, $truncated);
         } catch (HikvisionAuthException $exception) {
             Cache::put($block, 1, now()->addMinutes(20));
             $this->mark($registerId, 'offline');
@@ -169,7 +263,7 @@ class HikvisionAttendance
         $stored = 0;
         $held = 0;
         $added = 0;
-        $finished = true;
+        $finished = ! $truncated;
         foreach ($scans as $scan) {
             $result = $this->publish($device, $scan);
             if ($result['added']) {
@@ -188,6 +282,7 @@ class HikvisionAttendance
             }
             Cache::put($this->cursorKey($registerId), Carbon::createFromTimestampUTC($scan['utc'])->addSecond()->toIso8601String(), now()->addDays(40));
         }
+        // A truncated page must not jump the cursor to now, or later scans in that window are lost.
         if ($finished) {
             $next = $to->copy()->subSeconds(20);
             $current = Cache::get($this->cursorKey($registerId));

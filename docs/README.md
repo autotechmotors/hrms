@@ -63,6 +63,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `advances` | `RECOVERY.md` | Month-wise advance recovery, edit, and history |
 | `devices` | `TERMINALS.md` | Device hub (Hikvision) |
 | `devices` | `IN-OUT-MACHINES.md` | IN and OUT door wiring, which scans count, and what must not change |
+| `devices` | `MISSING-PUNCH-SYNC.md` | Settings sync: machine scans missing in HRMS, date range |
 | `reports` | `ANALYTICS.md` | Reports |
 | `bank` | `TRANSFERS.md` | Bank accounts and transfer batches |
 | `users` | `ACCOUNTS.md` | Logins are created from the employee |

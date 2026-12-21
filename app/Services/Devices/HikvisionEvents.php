@@ -106,15 +106,16 @@ class HikvisionEvents
     /**
      * @return list<array{serial: string, user_id: string, name: string, utc: int, type: string, image: ?string}>
      */
-    public function faceScans(string $host, string $username, string $password, Carbon $from, Carbon $to): array
+    public function faceScans(string $host, string $username, string $password, Carbon $from, Carbon $to, int $maxPages = 20, ?bool &$truncated = null, bool $withImages = true): array
     {
+        $truncated = false;
         $base = $this->baseUrl($host);
         $position = 0;
         $withOffset = true;
         $pages = 0;
         $scans = [];
 
-        while ($pages < 20) {
+        while ($pages < max(1, $maxPages)) {
             $pages++;
             $response = $this->client->call(
                 'POST',
@@ -141,17 +142,21 @@ class HikvisionEvents
             }
 
             foreach ($this->rows($event) as $row) {
-                $scan = $this->mapRow($row, $base, $username, $password, $from, $to);
+                $scan = $this->mapRow($row, $base, $username, $password, $from, $to, $withImages);
                 if ($scan) {
                     $scans[] = $scan;
                 }
             }
 
             $count = (int) ($event['numOfMatches'] ?? 0);
-            if (($event['responseStatusStrg'] ?? '') !== 'MORE' || $count < 1) {
+            $more = ($event['responseStatusStrg'] ?? '') === 'MORE' && $count >= 1;
+            if (! $more) {
                 break;
             }
             $position += $count;
+            if ($pages >= max(1, $maxPages)) {
+                $truncated = true;
+            }
         }
 
         usort($scans, fn (array $left, array $right) => $left['utc'] <=> $right['utc']);
@@ -269,7 +274,7 @@ class HikvisionEvents
      * @param  array<string, mixed>  $row
      * @return array{serial: string, user_id: string, name: string, utc: int, type: string, image: ?string}|null
      */
-    private function mapRow(array $row, string $base, string $username, string $password, Carbon $from, Carbon $to): ?array
+    private function mapRow(array $row, string $base, string $username, string $password, Carbon $from, Carbon $to, bool $withImages = true): ?array
     {
         if (! $this->passed($row)) {
             return null;
@@ -303,7 +308,7 @@ class HikvisionEvents
             'name' => $name !== '' ? $name : $userId,
             'utc' => $utc,
             'type' => $this->type($row),
-            'image' => $this->image($row, $base, $username, $password),
+            'image' => $withImages ? $this->image($row, $base, $username, $password) : null,
         ];
     }
 
