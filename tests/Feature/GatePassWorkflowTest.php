@@ -16,6 +16,14 @@ class GatePassWorkflowTest extends TestCase
     {
         parent::setUp();
         $this->seedAccess();
+        // The payload books 15:00 to 16:00, so the day is read before that window ends.
+        \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-11-06 14:00:00', 'Asia/Kolkata'));
+    }
+
+    protected function tearDown(): void
+    {
+        \Carbon\Carbon::setTestNow();
+        parent::tearDown();
     }
 
     public function test_hr_creating_for_employee_auto_approves(): void

@@ -9,6 +9,9 @@ use Illuminate\Database\Eloquent\Builder;
 
 class AccessScope
 {
+    /** Blocked people are shown down to Head. Nobody under a Head sees them. */
+    public const SEES_BLOCKED = ['super-admin', 'hr-admin', 'director', 'head'];
+
     /** @var array<int, list<int>> */
     private array $companyIds = [];
 
@@ -129,6 +132,10 @@ class AccessScope
         $user->loadMissing('scopes', 'employee', 'roles');
         $table = $query->getModel()->getTable();
 
+        if (! $this->seesBlocked($user)) {
+            $query->where($table.'.is_blocked', false);
+        }
+
         if ($user->hasRole('hr-admin')) {
             return $this->applyToCompanyRecords($query, $user, $table.'.company_id');
         }
@@ -167,6 +174,17 @@ class AccessScope
                 $outer->whereRaw('1 = 0');
             }
         });
+    }
+
+    /** The login role and the role saved on the linked person both count. */
+    public function seesBlocked(User $user): bool
+    {
+        $user->loadMissing('roles', 'employee.role');
+
+        return $user->roles->pluck('slug')
+            ->push($user->employee?->role?->slug)
+            ->intersect(self::SEES_BLOCKED)
+            ->isNotEmpty();
     }
 
     public function canAccessEmployee(User $user, Employee $employee): bool

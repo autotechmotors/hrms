@@ -16,6 +16,7 @@
             data-title-on="{{ $titleOn ?? '' }}"
             data-title-off="{{ $titleOff ?? '' }}"
             @checked($checked)
+            @disabled($blocked ?? false)
         >
         <span class="el-switch-ui" aria-hidden="true"></span>
         <span class="el-block-label">{{ $checked ? $on : $off }}</span>

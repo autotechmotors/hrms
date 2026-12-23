@@ -22,6 +22,7 @@ use App\Services\Devices\EmployeePush;
 use App\Services\Devices\FaceAccess;
 use App\Services\Devices\HikvisionCredentials;
 use App\Services\Employees\DepartmentAssignmentService;
+use App\Services\Employees\EmployeeBlocker;
 use App\Services\Employees\EmployeeExporter;
 use App\Services\Employees\EmployeeImporter;
 use App\Services\Employees\EmployeeRemover;
@@ -508,22 +509,48 @@ class EmployeeController extends Controller
         );
     }
 
-    public function toggleBlocked(Request $request, Employee $employee): JsonResponse|RedirectResponse
+    public function toggleBlocked(Request $request, Employee $employee, EmployeeBlocker $blocker): JsonResponse|RedirectResponse
     {
         $this->authorize('update', $employee);
 
-        $employee->update([
-            'is_blocked' => $request->boolean('is_blocked', ! $employee->is_blocked),
-        ]);
+        $block = $request->boolean('is_blocked', ! $employee->is_blocked);
+        $refusal = match (true) {
+            ! $block => null,
+            (int) $employee->user_id === (int) $request->user()->id => 'You cannot block your own login.',
+            (bool) $employee->user?->isSuperAdmin() && ! $request->user()->isSuperAdmin() => 'Only a Super Admin can block a Super Admin.',
+            default => null,
+        };
+        if ($refusal !== null) {
+            return $request->ajax()
+                ? response()->json(['message' => $refusal], 422)
+                : back()->with('error', $refusal);
+        }
+
+        $missed = 0;
+        if ($block) {
+            $missed = $blocker->block($employee);
+        } elseif ($employee->is_blocked) {
+            $missed = $blocker->unblock($employee);
+        }
+        $employee->refresh();
+
+        $message = $block
+            ? 'Employee blocked. IN, OUT and login are suspended.'
+            : 'Employee unblocked. IN and OUT are open again.';
+        if ($missed > 0) {
+            $message .= ' '.$missed.' terminal(s) did not answer yet.';
+        }
 
         if ($request->ajax()) {
             return response()->json([
-                'message' => $employee->is_blocked ? 'Employee blocked.' : 'Employee unblocked.',
-                'is_blocked' => $employee->is_blocked,
+                'message' => $message,
+                'is_blocked' => (bool) $employee->is_blocked,
+                'in_suspended' => (bool) $employee->in_suspended,
+                'out_door_closed' => (bool) $employee->out_door_closed,
             ]);
         }
 
-        return back()->with('success', $employee->is_blocked ? 'Employee blocked.' : 'Employee unblocked.');
+        return back()->with('success', $message);
     }
 
     public function bulkBiometrics(Request $request, HikvisionCredentials $credentials): JsonResponse
@@ -620,7 +647,8 @@ class EmployeeController extends Controller
         $rows = [];
         $changing = [];
         foreach ($employees as $employee) {
-            if (! $request->user()->can('update', $employee)) {
+            // A blocked person is only opened again by unblocking.
+            if (! $request->user()->can('update', $employee) || ($employee->is_blocked && ! $next)) {
                 $failed++;
 
                 continue;
@@ -739,6 +767,14 @@ class EmployeeController extends Controller
     private function toggleDoor(Request $request, Employee $employee, FaceAccess $faces, string $field, bool $inDoor): JsonResponse|RedirectResponse
     {
         $this->authorize('update', $employee);
+
+        if ($employee->is_blocked) {
+            $message = 'This person is blocked. Unblock them first.';
+
+            return $request->ajax() || $request->expectsJson()
+                ? response()->json(['message' => $message], 422)
+                : back()->with('error', $message);
+        }
 
         $previous = (bool) $employee->{$field};
         $previousForced = (bool) $employee->out_door_forced;
@@ -1315,7 +1351,7 @@ class EmployeeController extends Controller
             'employmentStatus',
             'workHour',
             'shiftSpans',
-            'manager:id,first_name,middle_name,last_name,employee_code',
+            'manager:id,first_name,middle_name,last_name,employee_code,is_blocked',
             'role:id,name,has_parent,has_child,is_active',
             'user:id',
             'user.roles:id,name,has_parent,has_child,is_active',
@@ -1357,6 +1393,16 @@ class EmployeeController extends Controller
             ->visibleTo($actor)
             ->whereNotNull('reporting_manager_id')
             ->get(['id', 'reporting_manager_id']);
+        // A hidden blocked person still links the people under them to the line; they are not counted.
+        $hidden = [];
+        if (! app(AccessScope::class)->seesBlocked($actor)) {
+            $blocked = Employee::query()
+                ->where('is_blocked', true)
+                ->whereNotNull('reporting_manager_id')
+                ->get(['id', 'reporting_manager_id']);
+            $edges = $edges->concat($blocked);
+            $hidden = $blocked->pluck('id')->mapWithKeys(fn ($id) => [(int) $id => true])->all();
+        }
 
         $children = [];
         foreach ($edges as $edge) {
@@ -1385,9 +1431,10 @@ class EmployeeController extends Controller
                     }
                 }
             }
+            $shown = fn (int $id): bool => ! isset($hidden[$id]);
             $counts[$rootId] = [
-                'direct' => count($directIds),
-                'total' => count($queue),
+                'direct' => count(array_filter($directIds, $shown)),
+                'total' => count(array_filter($queue, $shown)),
             ];
         }
 

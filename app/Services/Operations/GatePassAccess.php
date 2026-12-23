@@ -25,7 +25,7 @@ class GatePassAccess
     {
         $pass->loadMissing('employee');
         $employee = $pass->employee;
-        if (! $employee || ! $pass->isApproved()) {
+        if (! $employee || $employee->is_blocked || ! $pass->isApproved()) {
             return $pass;
         }
 
@@ -57,11 +57,25 @@ class GatePassAccess
                     : 'Approved. OUT is authorized until '.$pass->expires_at?->format('h:i A').'. Terminal queue was busy.'),
         ]);
 
-        if ($employee) {
-            app(FaceAccess::class)->sync($employee);
+        if ($employee && ! $this->syncDoor($employee)) {
+            $pass->update(['machine_note' => 'Approved. The OUT terminal did not answer. HRMS tries again every minute until '.$pass->expires_at?->format('h:i A').'.']);
         }
 
         return $pass->fresh();
+    }
+
+    /** A terminal that does not answer must not undo an approval or stop the other passes from expiring. */
+    private function syncDoor(Employee $employee): bool
+    {
+        try {
+            app(FaceAccess::class)->sync($employee);
+
+            return true;
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return false;
+        }
     }
 
     public function revoke(GatePass $pass, string $why = 'Access removed'): GatePass
@@ -97,7 +111,7 @@ class GatePassAccess
         ]);
 
         if ($employee) {
-            app(FaceAccess::class)->sync($employee);
+            $this->syncDoor($employee);
         }
 
         return $pass->fresh();
@@ -190,6 +204,12 @@ class GatePassAccess
         $device ??= $punch->device;
         $at = $punch->punched_at->copy()->timezone('Asia/Kolkata');
         $open = $this->openOuting($employee);
+        // An early leave or a missed return stays open. The next day's IN is a new day, not the return.
+        if ($open
+            && ! $this->hours->workDateFor($employee, $open->out_at)->isSameDay($this->hours->workDateFor($employee, $at))
+            && $open->out_at->diffInHours($at, true) >= 4) {
+            $open = null;
+        }
         $comingBack = $open && $device?->punch_role !== Device::ROLE_OUT && ($device?->readsIn() || $device?->punch_role === null);
 
         if ($comingBack) {

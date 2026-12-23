@@ -43,7 +43,8 @@ class EmployeePush
     {
         $this->errors = [];
         $devices = $this->allHikvisionTerminals($employee);
-        if ($devices->isEmpty()) {
+        // Writing the person again would put them back as a normal terminal user.
+        if ($devices->isEmpty() || $employee->is_blocked) {
             return 0;
         }
 
@@ -86,6 +87,10 @@ class EmployeePush
      */
     public function collect(Employee $employee, string $kind, ?string $password = null, ?Device $only = null): array
     {
+        if ($employee->is_blocked) {
+            return ['devices' => 0, 'message' => 'This person is blocked. Unblock them first.'];
+        }
+
         if ($only) {
             $devices = collect([$only]);
         } else {
@@ -208,7 +213,7 @@ class EmployeePush
             return;
         }
 
-        if (! $device->isHikvision()) {
+        if ($employee->is_blocked || ! $device->isHikvision()) {
             return;
         }
 
@@ -238,6 +243,7 @@ class EmployeePush
             'kind' => 'face-access',
             'employee_id' => $employee->id,
             'register_id' => $device->register_id,
+            'host' => $device->terminalHost(),
             'code' => $userId,
             'name' => $name,
             'enabled' => $enabled,
@@ -326,7 +332,8 @@ class EmployeePush
                 if ($this->hikvision->reachable($device)) {
                     $this->hikvision->remove($device, $userId);
                 } else {
-                    $this->jobs->push(['kind' => 'remove', 'code' => $userId, 'name' => $userId]);
+                    // Name the terminal, or the office link removes the person from the first one it finds.
+                    $this->jobs->push(['kind' => 'remove', 'register_id' => $device->register_id, 'host' => $device->terminalHost(), 'code' => $userId, 'name' => $userId]);
                 }
             } catch (\Throwable) {
                 continue;

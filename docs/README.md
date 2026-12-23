@@ -39,11 +39,13 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `employees` | `ASSIGNABLE.md` | View scope vs create select: self plus people under you |
 | `employees` | `ORG-CHART.md` | Reporting tree under People, with photo, role, and department |
 | `employees` | `AUTO-BLOCK.md` | IN / OUT switches (On = Open, Off = Suspended or Closed) and auto-suspend after idle days |
+| `employees` | `BLOCKED.md` | What the Blocked switch closes, and who can still see blocked people |
 | `employees` | `DEV-SALARY-ANALYTICS.md` | Dev-mode salary column, sort/range filters, and filtered analytics cards |
 | `attendance` | `REGISTER.md` | Past and current day, phone, worked hours |
 | `attendance` | `TEST-PUNCH.md` | Super Admin Punch IN and Punch OUT from one employee's attendance |
 | `attendance` | `GATE-PASS.md` | Gate pass request, approval, and office-work hours |
 | `attendance` | `GATE-PASS-CUTOFF.md` | Approve box: cut or keep working hours for a personal pass, break note |
+| `attendance` | `GATE-PASS-GO-LIVE.md` | Gate pass start-up: on/off values, device roles, server and first checks |
 | `attendance` | `SESSIONS.md` | IN-date sessions: pairing rules, cross-midnight, overtime, gap cut, manual fix, day and salary views |
 | `attendance` | `AUTO-CALCULATE.md` | Open date and punches auto-fill the day; Calculate is force recount only |
 | `attendance` | `KEEP-OUT.md` | Out on the punch log must stay on the day and salary sheet |

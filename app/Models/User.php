@@ -114,6 +114,10 @@ class User extends Authenticatable
     {
         $this->loadMissing(['roles', 'employee']);
 
+        if ($this->employee?->is_blocked) {
+            return false;
+        }
+
         if ($this->roles->contains(fn (Role $role) => $role->is_active)) {
             return true;
         }

@@ -54,7 +54,8 @@
                 <li>Personal work: actual minutes out are cut from that day’s working hours. Coming back 1 minute early keeps that leftover minute as work.</li>
                 <li>Office work: authorized outing minutes count as working hours.</li>
                 <li>If a 1-hour pass expires and they are still out, clock-in starts from the next punch. No return that day is half-day early leave.</li>
-                <li>Mark a terminal as <b>Gate OUT (pass only)</b> on Devices. People are pushed there only after approval and removed on reject or expire.</li>
+                <li>On Devices, set the everyday exit door to <b>OUT machine</b>. After IN it stays closed until an approved pass, or the minutes before shift end saved in Settings.</li>
+                <li>Use <b>Gate OUT (pass only)</b> only for an extra gate. People are added there after approval and removed on reject or expire.</li>
             </ul>
         </div>
     </section>

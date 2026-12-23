@@ -447,6 +447,17 @@
         row.find('.el-block-switch').attr('title', blocked ? 'Blocked — click to unblock' : 'Active — click to block');
     }
 
+    // Both door switches read "checked" as open, the reverse of the saved flag.
+    function applyDoorState(rows, field, shut, locked) {
+        rows.find('.el-door-toggle[data-field="' + field + '"]').each(function () {
+            const toggle = $(this);
+            const sw = toggle.closest('.el-block-switch');
+            toggle.prop('checked', !shut).prop('disabled', locked);
+            sw.find('.el-block-label').text(shut ? toggle.data('off') : toggle.data('on'));
+            sw.attr('title', shut ? toggle.data('titleOff') : toggle.data('titleOn'));
+        });
+    }
+
     function bindRowActions() {
         results.find('form[data-confirm]').off('submit.el').on('submit.el', function (event) {
             const formEl = this;
@@ -477,11 +488,21 @@
             bootstrap.Modal.getOrCreateInstance(document.getElementById('confirmModal')).show();
         });
 
-        results.find('.el-block-toggle').off('change.elBlock').on('change.elBlock', function () {
+        results.find('.el-block-toggle').off('change.elBlock').on('change.elBlock', async function () {
             const input = $(this);
             const blocked = input.is(':checked');
-            const row = input.closest('[data-employee-row]');
-            input.prop('disabled', true);
+            const rowId = input.closest('[data-employee-row]').attr('data-employee-row');
+            const rows = results.find('[data-employee-row="' + rowId + '"]');
+            const toggles = rows.find('.el-block-toggle');
+
+            if (blocked && window.askConfirm) {
+                const ok = await window.askConfirm('Block this person? Their doors and login will be suspended.', { label: 'Block', danger: true });
+                if (!ok) {
+                    input.prop('checked', false);
+                    return;
+                }
+            }
+            toggles.prop('disabled', true);
 
             $.ajax({
                 url: input.data('url'),
@@ -493,13 +514,19 @@
                 },
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
             }).done(function (res) {
-                applyBlockedState(row, !!(res && res.is_blocked));
-                input.prop('checked', !!(res && res.is_blocked));
+                const nowBlocked = !!(res && res.is_blocked);
+                rows.each(function () {
+                    applyBlockedState($(this), nowBlocked);
+                });
+                toggles.prop('checked', nowBlocked);
+                applyDoorState(rows, 'in_suspended', !!res.in_suspended, nowBlocked);
+                applyDoorState(rows, 'out_door_closed', !!res.out_door_closed, nowBlocked);
+                if (window.toast && res.message) toast(res.message, 'ok');
             }).fail(function (xhr) {
-                input.prop('checked', !blocked);
+                toggles.prop('checked', !blocked);
                 if (window.toast) toast((xhr.responseJSON && xhr.responseJSON.message) || 'Could not update block status.', 'er');
             }).always(function () {
-                input.prop('disabled', false);
+                toggles.prop('disabled', false);
             });
         });
 

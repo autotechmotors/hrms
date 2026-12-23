@@ -654,7 +654,8 @@ class AttendanceController extends Controller
                 'sessions' => $this->sessionRows($sessions, $extra),
                 'timeline' => $this->timelineRows($sessions, $dayPasses, $extra),
                 'session_count' => $sessions->count(),
-                'worked' => ($day?->punch_in && $day?->punch_out) ? $this->workedLabel($day?->minutes_worked) : null,
+                // No worked total while the stored out is only the moment they left on a pass they came back from.
+                'worked' => ($day?->punch_in && $this->shiftClockOut($day?->punch_out, $dayPasses->whereNotNull('in_at')) !== null) ? $this->workedLabel($day?->minutes_worked) : null,
                 'status' => $status['label'],
                 'status_class' => $status['class'],
                 'mark' => $this->entryMark($day),

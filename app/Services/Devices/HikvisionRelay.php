@@ -99,7 +99,11 @@ class HikvisionRelay
     private function device(array $job = []): Device
     {
         $registerId = trim((string) ($job['register_id'] ?? ''));
-        $found = Device::query()->get()->first(function (Device $device) use ($registerId): bool {
+        $host = trim((string) ($job['host'] ?? ''));
+        $found = $host === '' ? null : Device::query()->get()->first(
+            fn (Device $device) => $device->isHikvision() && trim((string) $device->terminalHost()) === $host
+        );
+        $found = $found ?: Device::query()->get()->first(function (Device $device) use ($registerId): bool {
             if (! $device->isHikvision()) {
                 return false;
             }

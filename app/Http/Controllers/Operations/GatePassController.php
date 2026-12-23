@@ -130,6 +130,9 @@ class GatePassController extends Controller
         $this->assertVisible($gatePass);
         $pass = $this->gatePasses->approve($gatePass, $request->user(), $request->boolean('no_cutoff'));
         $cutoff = $pass->isOfficeWork() ? '' : ($pass->no_cutoff ? ' Working hours are not cut.' : ' Time outside break is cut from working hours.');
+        if ($pass->expires_at?->lt(now())) {
+            return back()->with('error', 'Approved late: the requested time ended at '.$pass->expires_at->format('h:i A').', so OUT stays closed. Make a new pass if they still need to go.');
+        }
 
         return back()->with('success', 'Gate Pass approved. OUT machine access is available until '.$pass->expires_at?->format('h:i A').'.'.$cutoff.' '.$pass->employee?->full_name.' has been notified.');
     }

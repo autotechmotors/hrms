@@ -176,8 +176,28 @@ class GatePassService
         $pass->delete();
     }
 
+    /**
+     * A request can only be made for today. One nobody decided is closed after its day,
+     * otherwise it keeps blocking every new request from that person.
+     */
+    protected function closeUndecided(): void
+    {
+        GatePass::query()
+            ->pending()
+            ->whereDate('date', '<', now()->toDateString())
+            ->where('expires_at', '<=', now())
+            ->update([
+                'status' => GatePass::STATUS_REJECTED,
+                'decision_note' => 'Not decided on the day. Closed automatically.',
+                'machine_status' => 'revoked',
+                'machine_note' => 'Not decided on the day. OUT machine was not opened.',
+            ]);
+    }
+
     public function expireDue(): int
     {
+        $this->closeUndecided();
+
         $due = GatePass::query()
             ->with(['employee.department', 'employee.manager', 'decider'])
             ->where('status', GatePass::STATUS_APPROVED)

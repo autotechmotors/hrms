@@ -129,6 +129,9 @@ class HikvisionCredentials
      */
     public function syncEmployee(Employee $employee): array
     {
+        if ($employee->is_blocked) {
+            throw new RuntimeException('This person is blocked. Unblock them first.');
+        }
         $code = trim((string) $employee->employee_code);
         $name = trim((string) $employee->full_name);
         if ($code === '') {

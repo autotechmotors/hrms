@@ -7,6 +7,7 @@
     $salaryAnalytics = $salaryAnalytics ?? null;
     $credentialSlots = $credentialSlots ?? [];
     $assignedCounts = $assignedCounts ?? [];
+    $seesBlocked = app(\App\Services\AccessScope::class)->seesBlocked(auth()->user());
     $colSpan = ($canBlock ? 13 : 12) + ($devSalary ? 1 : 0);
     $salTotal = (float) ($salaryAnalytics['total_salary'] ?? 0);
     $salCount = (int) ($salaryAnalytics['salary_employees'] ?? 0);
@@ -60,15 +61,15 @@
                     $hasBank = (int) ($employee->active_bank_accounts_count ?? 0) > 0;
                     $pending = ! $hasDocs || ! $hasBank;
                     $blocked = (bool) $employee->is_blocked;
-                    $inOpen = ! (bool) $employee->in_suspended;
-                    $outOpen = ! (bool) $employee->out_door_closed;
+                    $inOpen = ! $blocked && ! (bool) $employee->in_suspended;
+                    $outOpen = ! $blocked && ! (bool) $employee->out_door_closed;
                     $today = now()->toDateString();
                     $spanKind = $employee->shiftSpans->first(function ($span) use ($today) {
                         return $span->starts_on->toDateString() <= $today
                             && ($span->ends_on === null || $span->ends_on->toDateString() >= $today);
                     })?->kind;
                     $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
-                    $parentEmp = $employee->manager;
+                    $parentEmp = $employee->manager?->is_blocked && ! $seesBlocked ? null : $employee->manager;
                     $assignInfo = $assignedCounts[$employee->id] ?? ['direct' => 0, 'total' => 0];
                     $rowHasChild = (bool) (($employee->role ?? $employee->user?->roles?->first())?->appearsInManagerList());
                 @endphp
@@ -220,15 +221,15 @@
                 $hasBank = (int) ($employee->active_bank_accounts_count ?? 0) > 0;
                 $pending = ! $hasDocs || ! $hasBank;
                 $blocked = (bool) $employee->is_blocked;
-                $inOpen = ! (bool) $employee->in_suspended;
-                $outOpen = ! (bool) $employee->out_door_closed;
+                $inOpen = ! $blocked && ! (bool) $employee->in_suspended;
+                $outOpen = ! $blocked && ! (bool) $employee->out_door_closed;
                 $today = now()->toDateString();
                 $spanKind = $employee->shiftSpans->first(function ($span) use ($today) {
                     return $span->starts_on->toDateString() <= $today
                         && ($span->ends_on === null || $span->ends_on->toDateString() >= $today);
                 })?->kind;
                 $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
-                $parentEmp = $employee->manager;
+                $parentEmp = $employee->manager?->is_blocked && ! $seesBlocked ? null : $employee->manager;
                 $assignInfo = $assignedCounts[$employee->id] ?? ['direct' => 0, 'total' => 0];
                 $rowHasChild = (bool) (($employee->role ?? $employee->user?->roles?->first())?->appearsInManagerList());
             @endphp

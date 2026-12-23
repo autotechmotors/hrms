@@ -99,9 +99,10 @@
                     <small>Salary type</small>
                     <b>{{ $employee->salaryTypeLabel() }}</b>
                 </div>
+                @php $shownManager = $employee->manager?->is_blocked && ! app(\App\Services\AccessScope::class)->seesBlocked(auth()->user()) ? null : $employee->manager; @endphp
                 <div>
                     <small>Parent</small>
-                    <b>{{ $employee->manager?->full_name ?? '—' }}</b>
+                    <b>{{ $shownManager?->full_name ?? '—' }}</b>
                 </div>
             </div>
         </section>
@@ -173,7 +174,7 @@
                             <div><span>Category</span><b>{{ $category ?: '—' }}</b></div>
                             <div><span>Status</span><b>{{ $status }}</b></div>
                             <div><span>Role</span><b>{{ $employee->role?->name ?? '—' }}</b></div>
-                            <div><span>Parent</span><b>{{ $employee->manager?->full_name ?? 'No parent' }}@if($employee->manager) <small class="ed-muted">· {{ $employee->manager->employee_code }}@if($employee->manager->role) · {{ $employee->manager->role->name }}@elseif($employee->manager->department) · {{ $employee->manager->department->name }}@endif</small>@endif</b></div>
+                            <div><span>Parent</span><b>{{ $shownManager?->full_name ?? 'No parent' }}@if($shownManager) <small class="ed-muted">· {{ $shownManager->employee_code }}@if($shownManager->role) · {{ $shownManager->role->name }}@elseif($shownManager->department) · {{ $shownManager->department->name }}@endif</small>@endif</b></div>
                         </div>
                     </div>
                 </section>

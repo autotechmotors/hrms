@@ -28,7 +28,7 @@ class FaceAccess
      */
     public function allowsFace(Employee $employee, Carbon $at, bool $ignorePause = false): bool
     {
-        if ($employee->out_door_forced) {
+        if ($employee->is_blocked || $employee->out_door_forced) {
             return false;
         }
         if (! $ignorePause && $this->outLockPaused($employee)) {
@@ -92,7 +92,7 @@ class FaceAccess
             return;
         }
 
-        $allow = ! $employee->in_suspended;
+        $allow = ! $employee->in_suspended && ! $employee->is_blocked;
         foreach ($this->inTerminals((int) $employee->company_id) as $device) {
             $key = 'face-in.'.$device->id.'.'.$employee->id;
             $next = $allow ? '1' : '0';
@@ -145,22 +145,129 @@ class FaceAccess
         $devices = $inDoor
             ? $this->inTerminals((int) $employee->company_id)
             : $this->gateTerminals((int) $employee->company_id);
-        $jobs = app(HikvisionJobs::class);
         foreach ($devices as $device) {
-            $jobs->push([
-                'kind' => 'face-access',
-                'employee_id' => $employee->id,
-                'register_id' => $device->register_id,
-                'code' => $code,
-                'name' => $name,
-                'enabled' => ! $blocked,
-            ]);
+            $this->queueAccess($employee, $device, ! $blocked);
         }
+    }
+
+    /**
+     * A blocked person stays IN suspended, OUT closed, and on the block list of
+     * every terminal, including gate and in/out terminals.
+     *
+     * @return int terminals that did not answer
+     */
+    public function holdBlocked(Employee $employee): int
+    {
+        $employee->fill(['in_suspended' => true, 'in_opened_at' => null, 'out_door_closed' => true, 'out_door_forced' => true]);
+        if ($employee->isDirty()) {
+            $employee->save();
+        }
+
+        $failed = 0;
+        foreach ($this->allTerminals((int) $employee->company_id) as $device) {
+            $key = 'face-block.'.$device->id.'.'.$employee->id;
+            // A door that was read back as open again is closed again at once.
+            $reopened = Cache::get('face-in.'.$device->id.'.'.$employee->id) === '1'
+                || Cache::get('face-pic.'.$device->id.'.'.$employee->id) === '1';
+            if (Cache::has($key) && ! $reopened) {
+                continue;
+            }
+            try {
+                $this->setOnTerminal($employee, $device, false);
+                Cache::put($key, '0', now()->addHours(6));
+                Cache::forget('face-in.'.$device->id.'.'.$employee->id);
+                Cache::forget('face-pic.'.$device->id.'.'.$employee->id);
+            } catch (\Throwable) {
+                $failed++;
+            }
+        }
+
+        return $failed;
+    }
+
+    /**
+     * Put an unblocked person back. OUT and gate terminals follow the shift rule.
+     *
+     * @return int terminals that did not answer
+     */
+    public function release(Employee $employee): int
+    {
+        $shift = $this->allowsFace($employee, now()->timezone('Asia/Kolkata'));
+        $gates = $this->gateTerminals((int) $employee->company_id)->pluck('id')->all();
+        $failed = 0;
+        foreach ($this->allTerminals((int) $employee->company_id) as $device) {
+            try {
+                $this->setOnTerminal($employee, $device, in_array($device->id, $gates, true) ? $shift : true);
+            } catch (\Throwable) {
+                $failed++;
+            }
+        }
+        if (! $shift) {
+            $employee->update(['out_door_closed' => true]);
+        }
+
+        return $failed;
+    }
+
+    public function forgetDoorState(Employee $employee): void
+    {
+        foreach ($this->allTerminals((int) $employee->company_id) as $device) {
+            foreach (['face-block.', 'face-in.', 'face-pic.'] as $prefix) {
+                Cache::forget($prefix.$device->id.'.'.$employee->id);
+            }
+        }
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, Device>
+     */
+    private function allTerminals(int $companyId): \Illuminate\Support\Collection
+    {
+        return Device::query()
+            ->where('company_id', $companyId)
+            ->get()
+            ->filter(fn (Device $device) => $device->isHikvision())
+            ->values();
+    }
+
+    /** Direct when this server reaches the terminal, else left for the office link without waiting. */
+    private function setOnTerminal(Employee $employee, Device $device, bool $enabled): void
+    {
+        if (app(HikvisionEnroll::class)->reachable($device)) {
+            $this->push->faceAccess($employee, $device, $enabled);
+
+            return;
+        }
+        $this->queueAccess($employee, $device, $enabled);
+    }
+
+    private function queueAccess(Employee $employee, Device $device, bool $enabled): void
+    {
+        $code = trim((string) $employee->employee_code);
+        $name = trim((string) $employee->full_name);
+        if ($code === '' || $name === '') {
+            return;
+        }
+
+        app(HikvisionJobs::class)->push([
+            'kind' => 'face-access',
+            'employee_id' => $employee->id,
+            'register_id' => $device->register_id,
+            // Two terminals can share a register id; the address tells them apart.
+            'host' => $device->terminalHost(),
+            'code' => $code,
+            'name' => $name,
+            'enabled' => $enabled,
+        ]);
     }
 
     public function syncOpen(): int
     {
         $this->reflectDevices();
+        // Also closes anyone who was blocked before block and doors were joined.
+        Employee::query()->where('is_blocked', true)->orderBy('id')->each(function (Employee $employee): void {
+            $this->holdBlocked($employee);
+        });
         $ids = AttendanceDay::query()
             ->whereDate('work_date', '>=', now()->timezone('Asia/Kolkata')->subDay()->toDateString())
             ->whereNotNull('punch_in')
@@ -169,19 +276,29 @@ class FaceAccess
             ->unique()
             ->filter();
         $count = 0;
-        Employee::query()->whereIn('id', $ids)->orderBy('id')->each(function (Employee $employee) use (&$count): void {
-            $this->sync($employee);
-            $count++;
-        });
+        $failed = 0;
+        // One person the terminal refuses must not leave everyone after them locked.
+        // Several in a row means the terminal is not answering, so wait for the next run.
+        $syncOne = function (Employee $employee) use (&$count, &$failed): bool {
+            try {
+                $this->sync($employee);
+                $count++;
+                $failed = 0;
+            } catch (\Throwable $exception) {
+                report($exception);
+                $failed++;
+            }
+
+            return $failed < 5;
+        };
+        Employee::query()->whereIn('id', $ids)->where('is_blocked', false)->orderBy('id')->each($syncOne);
 
         Employee::query()
+            ->where('is_blocked', false)
             ->where('out_door_closed', true)
             ->when($ids->isNotEmpty(), fn ($query) => $query->whereNotIn('id', $ids))
             ->orderBy('id')
-            ->each(function (Employee $employee) use (&$count): void {
-                $this->sync($employee);
-                $count++;
-            });
+            ->each($syncOne);
 
         $heldIds = app(InactivePunchBlocker::class)->heldOpenIds(
             Employee::query()->whereNotNull('in_opened_at')->get()
@@ -196,6 +313,7 @@ class FaceAccess
         }
 
         Employee::query()
+            ->where('is_blocked', false)
             ->where('in_suspended', true)
             ->when($heldIds !== [], fn ($query) => $query->whereNotIn('id', $heldIds))
             ->orderBy('id')
@@ -256,6 +374,7 @@ class FaceAccess
             : [];
         Employee::query()
             ->where('company_id', $companyId)
+            ->where('is_blocked', false)
             ->orderBy('id')
             ->each(function (Employee $employee) use ($types, $door, $held, &$changed): void {
                 $code = trim((string) $employee->employee_code);
@@ -278,6 +397,12 @@ class FaceAccess
                     $employee->update(['in_suspended' => $blocked]);
                     $changed++;
 
+                    return;
+                }
+
+                // A block HRMS already holds is its own shift lock (or a saved hand close), not a new hand block.
+                // Reading it back must not force it, or the out window and a gate pass could never open it.
+                if ($blocked && $employee->out_door_closed) {
                     return;
                 }
 
