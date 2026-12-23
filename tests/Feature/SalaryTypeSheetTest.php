@@ -134,6 +134,68 @@ class SalaryTypeSheetTest extends TestCase
             ->assertOk();
     }
 
+    public function test_the_first_page_of_the_full_download_lists_bank_details_and_net_only(): void
+    {
+        $org = $this->makeCompany('SUM');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $banked = $this->makeEmployee($org, 'SM1');
+        $unbanked = $this->makeEmployee($org, 'SM2');
+        foreach ([$banked, $unbanked] as $person) {
+            $person->update(['salary_type' => 'piece']);
+        }
+        \App\Models\EmployeeBankAccount::query()->create([
+            'employee_id' => $banked->id,
+            'beneficiary_name' => 'Alpha Account Holder',
+            'bank_name' => 'State Bank',
+            'account_number' => '0012345678901234',
+            'account_last4' => '1234',
+            'ifsc' => 'SBIN0001234',
+            'effective_from' => '2026-11-01',
+            'is_active' => true,
+        ]);
+
+        $this->actingAsScoped($hr)
+            ->post(route('salary-sheets.store'), [
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-07',
+                'department_id' => $org['department']->id,
+                'employee_ids' => [$banked->id, $unbanked->id],
+                'piece_amounts' => [$banked->id => 6000, $unbanked->id => 4000],
+            ])
+            ->assertRedirect();
+        $sheet = \App\Models\SalarySheet::query()->latest('id')->firstOrFail();
+
+        $binary = $this->actingAsScoped($hr)->get(route('salary-sheets.excel', $sheet))->assertOk()->streamedContent();
+        $path = tempnam(sys_get_temp_dir(), 'sum');
+        file_put_contents($path, $binary);
+        $tab = \PhpOffice\PhpSpreadsheet\IOFactory::load($path)->getSheetByName('Summary');
+        unlink($path);
+
+        $this->assertSame(
+            ['Code', 'Name', 'Bank', 'IFSC Code', 'Account No.', 'Acc. Holder Name', 'Net Salary'],
+            $tab->rangeToArray('A4:G4')[0]
+        );
+        $this->assertSame('G', $tab->getHighestColumn());
+        $rows = collect($tab->rangeToArray('A5:G6', null, false, false))->keyBy(0);
+        $this->assertSame(
+            ['State Bank', 'SBIN0001234', '0012345678901234', 'Alpha Account Holder'],
+            array_slice($rows['SM1'], 2, 4)
+        );
+        $this->assertEquals(6000, $rows['SM1'][6]);
+        $this->assertSame('', (string) $rows['SM2'][4]);
+        $this->assertEquals(10000, $tab->getCell('G7')->getCalculatedValue());
+
+        $sheet->load(['lines.employee.activeBankAccount', 'company']);
+        $html = view('operations.salary-sheets.print', ['sheet' => $sheet])->render();
+        $first = strstr(strstr($html, '<table class="roster">'), '</table>', true);
+        $this->assertStringContainsString('Acc. Holder Name', $first);
+        $this->assertStringContainsString('0012345678901234', $first);
+        $this->assertStringContainsString('10,000', $first);
+        $this->assertStringNotContainsString('Attended', $first);
+
+        $this->actingAsScoped($hr)->get(route('salary-sheets.pdf', $sheet))->assertOk();
+    }
+
     public function test_approved_sheet_unlocks_clean_payout_excel_for_bank_transfer(): void
     {
         $org = $this->makeCompany('PAY');

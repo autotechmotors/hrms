@@ -22,7 +22,7 @@ class SalarySheetExporter
 {
     public function excel(SalarySheet $sheet): StreamedResponse
     {
-        $sheet->loadMissing(['lines.employee.department', 'lines.employee.employeeType', 'company', 'department']);
+        $sheet->loadMissing(['lines.employee.department', 'lines.employee.employeeType', 'lines.employee.activeBankAccount', 'company', 'department']);
         $book = new Spreadsheet;
         $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
 
@@ -43,7 +43,7 @@ class SalarySheetExporter
 
     public function pdf(SalarySheet $sheet): StreamedResponse|Response
     {
-        $sheet->loadMissing(['lines.employee.department', 'lines.employee.employeeType', 'company', 'department']);
+        $sheet->loadMissing(['lines.employee.department', 'lines.employee.employeeType', 'lines.employee.activeBankAccount', 'company', 'department']);
 
         return $this->pdfDownload($sheet, $this->filename($sheet, 'pdf'));
     }
@@ -178,65 +178,49 @@ class SalarySheetExporter
     {
         $tab->setCellValue('A1', $sheet->company?->name ?: 'Salary sheet');
         $tab->setCellValue('A2', $sheet->title.' · '.$sheet->starts_on->format('d M Y').' to '.$sheet->ends_on->format('d M Y'));
+        // Merged so the long company and period lines do not stretch the Code column.
+        $tab->mergeCells('A1:G1');
+        $tab->mergeCells('A2:G2');
         $headers = [
             'Code',
             'Name',
-            'Department',
-            'Category',
-            'Pay type',
-            'Monthly',
-            'Hours / day',
-            'Day pay',
-            'Attended hours',
-            'OT hours',
-            'Paid leave',
-            'Unpaid leave',
-            'Absence',
-            'Earned',
-            'Advance',
-            'Other deductions',
-            'Net',
+            'Bank',
+            'IFSC Code',
+            'Account No.',
+            'Acc. Holder Name',
+            'Net Salary',
         ];
         foreach ($headers as $index => $header) {
             $tab->setCellValue([$index + 1, 4], $header);
         }
-        $tab->getStyle('A4:Q4')->applyFromArray($this->headStyle());
+        $tab->getStyle('A4:G4')->applyFromArray($this->headStyle());
 
         $row = 5;
         foreach ($sheet->lines as $line) {
             $person = $line->employee;
-            $isPiece = $this->isPieceLine($line);
-            $tab->fromArray([
-                $person?->employee_code,
-                $person?->full_name,
-                $person?->department?->name,
-                $person?->employeeType?->name,
-                $isPiece ? 'Piece based' : 'Hours based',
-                $isPiece ? '' : SalarySheetMoney::up($line->monthly_salary),
-                $isPiece ? '' : (float) $line->hours_per_day,
-                $isPiece ? '' : SalarySheetMoney::up($line->hourly_rate),
-                round($line->attended_minutes / 60, 2),
-                round($line->ot_minutes / 60, 2),
-                (float) $line->paid_leave_days,
-                (float) $line->unpaid_leave_days,
-                (float) $line->absence_days,
-                SalarySheetMoney::up($line->earned),
-                SalarySheetMoney::up($line->advance),
-                SalarySheetMoney::up($line->deductions),
-                SalarySheetMoney::up($line->net),
-            ], null, 'A'.$row);
+            $bank = $person?->activeBankAccount;
+            $tab->setCellValueExplicit('A'.$row, (string) ($person?->employee_code ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('B'.$row, (string) ($person?->full_name ?? ''));
+            $tab->setCellValue('C'.$row, (string) ($bank?->bank_name ?? ''));
+            $tab->setCellValueExplicit('D'.$row, (string) ($bank?->ifsc ?? ''), DataType::TYPE_STRING);
+            // Text, so Excel keeps leading zeros and does not show 1.23E+15.
+            $tab->setCellValueExplicit('E'.$row, (string) ($bank?->account_number ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('F'.$row, (string) ($bank?->beneficiary_name ?? ''));
+            $tab->setCellValue('G'.$row, SalarySheetMoney::up($line->net));
             $row++;
         }
 
         if ($sheet->lines->isNotEmpty()) {
-            $tab->setCellValue('M'.$row, 'Total');
-            foreach (['N', 'O', 'P', 'Q'] as $column) {
-                $tab->setCellValue($column.$row, '=SUM('.$column.'5:'.$column.($row - 1).')');
-            }
-            $tab->getStyle('A'.$row.':Q'.$row)->getFont()->setBold(true);
+            $tab->setCellValue('F'.$row, 'Total');
+            $tab->setCellValue('G'.$row, '=SUM(G5:G'.($row - 1).')');
+            $tab->getStyle('A'.$row.':G'.$row)->getFont()->setBold(true);
+            $tab->getStyle('A4:G'.$row)->applyFromArray([
+                'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'E4E4EE']]],
+            ]);
+            $tab->getStyle('G5:G'.$row)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_NUMBER_COMMA_SEPARATED1);
         }
 
-        foreach (range('A', 'Q') as $column) {
+        foreach (range('A', 'G') as $column) {
             $tab->getColumnDimension($column)->setAutoSize(true);
         }
     }

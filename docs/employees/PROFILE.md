@@ -1,4 +1,5 @@
-# Employee profile
+ 
+  # Employee profile
 
 Keep the current employee record working: identity, email, phone, department, employment category, status, manager, joining, probation, notice, photograph, custom fields, movement history, documents, bank accounts, device credentials, block, exit, import, and export. Access Credentials asks which face terminal to use, then sends the face, finger, card, or password only to that machine. Sync face & finger is on the employee detail and on each row of the employee list. The list bulk bar can run it for the selected people, or for everyone in the current filter, one person at a time, without leaving the page. It copies whatever face and fingerprints exist onto both the IN and OUT terminals (and this record), same on both doors, including overwrite. The payout account on this profile is the person’s account for salary. Company bank accounts stay on `/bank`: `docs/bank/TRANSFERS.md`.
 

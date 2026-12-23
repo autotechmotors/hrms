@@ -185,12 +185,14 @@
         }
         .roster th, .roster td {
             border: 1px solid #ece8ea;
-            padding: 3px 4px;
-            font-size: 7px;
+            padding: 3px 5px;
+            font-size: 8px;
             text-align: center;
         }
         .roster th { background: #E10613; color: #fff; }
         .roster .left { text-align: left; }
+        .roster .right { text-align: right; }
+        .roster + .person { page-break-before: always; }
     </style>
 </head>
 <body>
@@ -221,34 +223,32 @@
         <tr>
             <th class="left">Code</th>
             <th class="left">Name</th>
-            <th>Type</th>
-            <th>Attended</th>
-            <th>Leave</th>
-            <th>Absence</th>
-            <th>Cutoff</th>
-            <th>Earned</th>
-            <th>Advance</th>
-            <th>Net</th>
+            <th class="left">Bank</th>
+            <th class="left">IFSC Code</th>
+            <th class="left">Account No.</th>
+            <th class="left">Acc. Holder Name</th>
+            <th class="right">Net Salary</th>
         </tr>
         </thead>
         <tbody>
         @foreach($sheet->lines as $line)
             @php
-                $isPiece = ($line->breakdown['salary_type'] ?? null) === 'piece' || (bool) $line->employee?->isPieceSalary();
+                $bank = $line->employee?->activeBankAccount;
             @endphp
             <tr>
                 <td class="left">{{ $line->employee?->employee_code }}</td>
                 <td class="left">{{ $line->employee?->full_name }}</td>
-                <td>{{ $isPiece ? 'Piece' : 'Hours' }}</td>
-                <td>{{ $hours((int) $line->attended_minutes) }} h</td>
-                <td>{{ number_format((float) $line->paid_leave_days + (float) $line->unpaid_leave_days, 1) }}</td>
-                <td>{{ number_format((float) $line->absence_days, 1) }}</td>
-                <td>{{ $isPiece ? '—' : $money($line->breakdown['cutoff'] ?? 0) }}</td>
-                <td>{{ $money($line->earned) }}</td>
-                <td>{{ $money($line->advance) }}</td>
-                <td>{{ $money($line->net) }}</td>
+                <td class="left">{{ $bank?->bank_name ?: '—' }}</td>
+                <td class="left">{{ $bank?->ifsc ?: '—' }}</td>
+                <td class="left">{{ $bank?->account_number ?: '—' }}</td>
+                <td class="left">{{ $bank?->beneficiary_name ?: '—' }}</td>
+                <td class="right">{{ $money($line->net) }}</td>
             </tr>
         @endforeach
+        <tr>
+            <th class="right" colspan="6">Total</th>
+            <th class="right">{{ $money($sheet->lines->sum(fn ($line) => \App\Support\SalarySheetMoney::up($line->net))) }}</th>
+        </tr>
         </tbody>
     </table>
 @endif
