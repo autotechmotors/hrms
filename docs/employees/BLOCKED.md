@@ -20,4 +20,6 @@ IN opens and its idle-day count starts again (`docs/employees/AUTO-BLOCK.md`). O
 
 Super Admin, HR Admin, Director, and Head (`AccessScope::SEES_BLOCKED`). The login role or the role saved on the person counts. Every other login, including Manager, Employee, Payroll Admin, Accounts, and Device Administrator, does not see them in the employee list, profile, team counts, sidebar tree, or dashboard. People under a blocked person stay visible to the parents above.
 
+On the dashboard, a blocked person is left out of Total employees, Present today, and Absent today for every login. The Blocked card, with that count, is shown only to the roles above.
+
 Salary sheets already generated keep their lines.

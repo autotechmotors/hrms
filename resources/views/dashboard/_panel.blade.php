@@ -46,6 +46,9 @@
     $totalWorkedMins = (int) ($selfTimeline['total_minutes'] ?? 0);
     $totalWorkedLabel = $totalWorkedMins > 0 ? sprintf('%dh %02dm', intdiv($totalWorkedMins, 60), $totalWorkedMins % 60) : '0m';
 
+    // Blocked people stay visible to some logins, but they are not in the working count.
+    $countedEmployees = max(0, (int) $totalEmployees - (int) ($blockedEmployees ?? 0));
+
     $urlParams = array_filter([
         'scope' => $canToggleScope ? $activeScope : null,
         'department_id' => $selectedDepartmentId,
@@ -59,9 +62,9 @@
                     @if($isSelfView)
                         {{ __('Self View') }} · {{ $selfEmployee->employee_code }}
                     @elseif(!($scopeMeta['is_admin'] ?? false))
-                        {{ __('Assign Employees') }} ({{ $totalEmployees }})
+                        {{ __('Assign Employees') }} ({{ $countedEmployees }})
                     @else
-                        {{ __('Organization Overview') }} ({{ $totalEmployees }})
+                        {{ __('Organization Overview') }} ({{ $countedEmployees }})
                     @endif
                 </span>
                 @if($isSelfView && ($selfEmployee->role || $selfEmployee->department))
@@ -135,7 +138,7 @@
     {{-- Executive KPI Hero Strip with Cool Accent Borders --}}
     <section class="dash-block">
         <h2>{{ $isSelfView ? __('Personal Overview') : __('Executive Analytics') }} <span>{{ $rangeLabel }}</span></h2>
-        <div class="dash-metrics cols-6 dp-kpi-grid">
+        <div class="dash-metrics {{ ! $isSelfView && ($canSeeBlocked ?? false) ? 'cols-7' : 'cols-6' }} dp-kpi-grid">
             @if($isSelfView)
                 <div class="card kp dash-kpi dp-card dp-accent-teal">
                     <small><span class="ki"><x-i name="check" :size="14" /></span>{{ __('Present') }}</small>
@@ -173,6 +176,13 @@
                     <b>{{ $activeEmployees }}</b>
                     <span>{{ __('Active') }} · {{ $departments }} {{ __('depts') }}</span>
                 </a>
+                @if($canSeeBlocked ?? false)
+                    <a class="card kp dash-kpi dp-card dp-accent-slate" href="{{ route('employees.index') }}">
+                        <small><span class="ki"><x-i name="lock" :size="14" /></span>{{ __('Blocked') }}</small>
+                        <b>{{ (int) ($blockedEmployees ?? 0) }}</b>
+                        <span>{{ __('Not counted') }}</span>
+                    </a>
+                @endif
                 <a class="card kp dash-kpi dp-card dp-accent-teal" href="{{ route('attendance.index', ['date' => $rangeTo->toDateString()]) }}">
                     <small><span class="ki"><x-i name="check" :size="14" /></span>{{ $presentLabel }}</small>
                     <b>{{ $presentToday }}</b>
@@ -593,7 +603,7 @@
             <header>
                 <div>
                     <h3>{{ __('Employees by department') }}</h3>
-                    <span class="mu">{{ $totalEmployees }} {{ __('in scope') }} · {{ __('Click any department tile to filter') }}</span>
+                    <span class="mu">{{ $countedEmployees }} {{ __('in scope') }} · {{ __('Click any department tile to filter') }}</span>
                 </div>
                 @if($selectedDepartmentId)
                     <button type="button" class="btn sm" data-dash-dept="">{{ __('Show all') }}</button>
@@ -602,7 +612,7 @@
             <div class="cb dp-dept-grid">
                 @forelse($departmentRows as $row)
                     @php
-                        $deptShare = $totalEmployees > 0 ? (int) round(($row->total / $totalEmployees) * 100) : 0;
+                        $deptShare = $countedEmployees > 0 ? (int) round(($row->total / $countedEmployees) * 100) : 0;
                         $ringCirc = round(2 * M_PI * 19, 2);
                         $rateDash = round(($row->attendance_rate / 100) * $ringCirc, 2);
                     @endphp
@@ -676,7 +686,7 @@
                     @php $maxRoleTotal = max(1, collect($roleRows)->max('total') ?? 1); @endphp
                     @forelse($roleRows as $roleRow)
                         @php
-                            $roleShare = $totalEmployees > 0 ? (int) round(($roleRow['total'] / $totalEmployees) * 100) : 0;
+                            $roleShare = $countedEmployees > 0 ? (int) round(($roleRow['total'] / $countedEmployees) * 100) : 0;
                             $totalPct = round(($roleRow['total'] / $maxRoleTotal) * 100);
                             $presPct = round(($roleRow['present'] / $maxRoleTotal) * 100);
                         @endphp

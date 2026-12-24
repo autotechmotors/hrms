@@ -192,9 +192,17 @@ class DashboardPulseTest extends TestCase
         ]);
         $gone = $this->makeEmployee($org, 'GONE1');
         $gone->forceFill(['employment_status_id' => $exited->id])->save();
+        $blocked = $this->makeEmployee($org, 'BLK1');
+        $blocked->forceFill(['is_blocked' => true])->save();
 
         AttendanceDay::query()->create([
             'employee_id' => $present->id,
+            'work_date' => today()->toDateString(),
+            'status' => 'present',
+            'source' => 'device',
+        ]);
+        AttendanceDay::query()->create([
+            'employee_id' => $blocked->id,
             'work_date' => today()->toDateString(),
             'status' => 'present',
             'source' => 'device',
@@ -204,7 +212,10 @@ class DashboardPulseTest extends TestCase
             ->get(route('dashboard'))
             ->assertOk()
             ->assertViewHas('activeEmployees', 2)
-            ->assertViewHas('totalEmployees', 3)
+            ->assertViewHas('totalEmployees', 4)
+            ->assertViewHas('blockedEmployees', 1)
+            ->assertViewHas('canSeeBlocked', true)
+            ->assertSee('Blocked')
             ->assertSee('<b>2</b>', false);
 
         $today = collect($page->viewData('pulse')['today'])->keyBy('key');
@@ -214,5 +225,46 @@ class DashboardPulseTest extends TestCase
             ->where('employee_id', $absent->id)
             ->whereDate('work_date', today())
             ->value('status'));
+    }
+
+    public function test_manager_dashboard_leaves_a_blocked_person_out_of_the_counts(): void
+    {
+        $this->seedAccess();
+        $org = $this->makeCompany('HIDE');
+        $managerRoleId = Role::query()->where('slug', 'manager')->value('id');
+        $manager = $this->makeEmployee($org, 'MGRB');
+        $open = $this->makeEmployee($org, 'OPEN1', $manager->id);
+        $shut = $this->makeEmployee($org, 'SHUT1', $manager->id);
+        $shut->forceFill(['is_blocked' => true])->save();
+        $manager->forceFill(['role_id' => $managerRoleId])->save();
+        $managerUser = $this->makeUser('manager', $org['company']);
+        $manager->forceFill(['user_id' => $managerUser->id])->save();
+
+        AttendanceDay::query()->create([
+            'employee_id' => $open->id,
+            'work_date' => today()->toDateString(),
+            'status' => 'present',
+            'source' => 'device',
+        ]);
+        AttendanceDay::query()->create([
+            'employee_id' => $shut->id,
+            'work_date' => today()->toDateString(),
+            'status' => 'absent',
+            'source' => 'device',
+        ]);
+
+        $page = $this->actingAsScoped($managerUser->fresh())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertViewHas('activeEmployees', 1)
+            ->assertViewHas('canSeeBlocked', false)
+            ->assertDontSee('SHUT1')
+            ->assertSee('OPEN1');
+
+        $this->assertStringNotContainsString('>Blocked<', $page->getContent());
+
+        $today = collect($page->viewData('pulse')['today'])->keyBy('key');
+        $this->assertSame(1, (int) $today['present']['total']);
+        $this->assertSame(0, (int) $today['absent']['total']);
     }
 }

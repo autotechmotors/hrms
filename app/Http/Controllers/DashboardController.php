@@ -11,6 +11,7 @@ use App\Models\EmployeeWorkHour;
 use App\Models\GatePass;
 use App\Models\LeaveRequest;
 use App\Models\User;
+use App\Services\AccessScope;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Response;
@@ -37,13 +38,19 @@ class DashboardController extends Controller
         }
 
         // Counted without a join, so a status row can never drop or double a person.
+        // Blocked people stay out of the working count, including for a login that can still see them.
         $headcount = (object) [
             'total' => (clone $filteredEmployees)->count(),
-            'active_total' => (clone $filteredEmployees)->where(fn (Builder $query) => $this->stillEmployed($query))->count(),
+            'active_total' => (clone $filteredEmployees)
+                ->where('is_blocked', false)
+                ->where(fn (Builder $query) => $this->stillEmployed($query))
+                ->count(),
             'exited_total' => (clone $filteredEmployees)->whereHas('employmentStatus', fn (Builder $status) => $status->where('is_exit', true))->count(),
         ];
 
-        $activeQuery = (clone $filteredEmployees)->where(fn (Builder $query) => $this->stillEmployed($query));
+        $activeQuery = (clone $filteredEmployees)
+            ->where('is_blocked', false)
+            ->where(fn (Builder $query) => $this->stillEmployed($query));
 
         $departmentRows = $this->departmentAnalytics($filteredEmployees, $activeQuery, $from, $to);
         $roleRows = $this->roleAnalytics($filteredEmployees, $to);
@@ -98,6 +105,7 @@ class DashboardController extends Controller
                 ->where('is_blocked', true)
                 ->where(fn (Builder $query) => $this->stillEmployed($query))
                 ->count(),
+            'canSeeBlocked' => app(AccessScope::class)->seesBlocked($user),
             'pulse' => $pulse,
             'rangeFrom' => $from,
             'rangeTo' => $to,
@@ -140,13 +148,24 @@ class DashboardController extends Controller
             ? $self->managedEmployeeIds()->map(fn ($id) => (int) $id)->values()->all()
             : [];
 
+        // A blocked person stays out of a login that may not see them. People under that person stay.
+        if ($managedIds !== [] && ! app(AccessScope::class)->seesBlocked($user)) {
+            $blockedIds = Employee::query()
+                ->whereIn('id', $managedIds)
+                ->where('is_blocked', true)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $managedIds = array_values(array_diff($managedIds, $blockedIds));
+        }
+
         $hasCompanyTeam = $isAdmin && $self
             && Employee::query()->visibleTo($user)->where('id', '!=', $self->id)->exists();
 
         $hasAssigned = $self !== null && (count($managedIds) > 0 || $hasCompanyTeam);
         $assignedCount = $isAdmin && count($managedIds) === 0
-            ? (int) Employee::query()->visibleTo($user)->count()
-            : count($managedIds);
+            ? (int) Employee::query()->visibleTo($user)->where('is_blocked', false)->count()
+            : Employee::query()->whereIn('id', $managedIds === [] ? [0] : $managedIds)->where('is_blocked', false)->count();
 
         $requested = in_array((string) $requestedScope, ['self', 'assigned'], true)
             ? (string) $requestedScope
@@ -289,6 +308,7 @@ class DashboardController extends Controller
     private function departmentAnalytics(Builder $filteredEmployees, Builder $activeEmployees, Carbon $from, Carbon $to)
     {
         $byDepartment = (clone $filteredEmployees)
+            ->where('is_blocked', false)
             ->selectRaw('employees.department_id as department_id, count(*) as total')
             ->groupBy('employees.department_id')
             ->pluck('total', 'department_id');
@@ -359,6 +379,7 @@ class DashboardController extends Controller
     private function roleAnalytics(Builder $filteredEmployees, Carbon $focusDate): array
     {
         $employees = (clone $filteredEmployees)
+            ->where('is_blocked', false)
             ->with('role:id,name,has_parent,has_child')
             ->get(['employees.id', 'employees.role_id']);
 

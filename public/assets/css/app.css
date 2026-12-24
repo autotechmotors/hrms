@@ -13882,6 +13882,10 @@ html[data-theme="dark"] .da-tip {
   grid-template-columns: repeat(6, minmax(0, 1fr))
 }
 
+.dash-metrics.cols-7 {
+  grid-template-columns: repeat(7, minmax(0, 1fr))
+}
+
 .dash-metrics.cols-4 {
   grid-template-columns: repeat(4, minmax(0, 1fr))
 }
@@ -13959,7 +13963,8 @@ html[data-theme="dark"] .da-tip {
 }
 
 @media(max-width:1200px) {
-  .dash-metrics.cols-6 {
+  .dash-metrics.cols-6,
+  .dash-metrics.cols-7 {
     grid-template-columns: repeat(3, minmax(0, 1fr))
   }
 
@@ -13995,6 +14000,7 @@ html[data-theme="dark"] .da-tip {
     gap: 4px
   }
 
+  .dash-metrics.cols-7,
   .dash-metrics.cols-6,
   .dash-metrics.cols-4,
   .dash-metrics.cols-2 {
