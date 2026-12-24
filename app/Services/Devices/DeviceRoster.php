@@ -301,11 +301,20 @@ class DeviceRoster
             ];
         }
 
+        $dismissed = DeviceTerminalUser::query()
+            ->whereNotNull('dismissed_at')
+            ->whereHas('device', fn ($query) => $query->where('company_id', $source->company_id))
+            ->pluck('user_id')
+            ->map(fn ($id) => trim((string) $id))
+            ->filter()
+            ->unique()
+            ->flip();
+
         $queue = [];
         $alreadyMatched = 0;
         foreach ($sourcePeople as $person) {
             $code = trim((string) ($person['code'] ?? ''));
-            if ($code === '') {
+            if ($code === '' || $dismissed->has($code)) {
                 continue;
             }
             $name = trim((string) ($person['name'] ?? '')) ?: $code;
@@ -424,15 +433,17 @@ class DeviceRoster
                     if ($jpeg === null && $employee instanceof Employee) {
                         $jpeg = $this->employeeFaceFallback($employee, $enroll);
                     }
-                    if ($jpeg !== null) {
-                        if ($employee instanceof Employee) {
-                            $people->storeItem($employee, ['PhotoData' => [base64_encode($jpeg)]]);
-                        }
-                        $enroll->syncFace($target, $code, $jpeg);
+                    if ($jpeg === null) {
+                        throw new RuntimeException('Face was not on the source device.');
                     }
+                    if ($employee instanceof Employee) {
+                        $people->storeItem($employee, ['PhotoData' => [base64_encode($jpeg)]]);
+                    }
+                    $enroll->syncFace($target, $code, $jpeg);
                 }
 
                 if ($scope !== 'face' && $srcFingers > 0) {
+                    $copiedFingers = 0;
                     foreach ($events->fingerprints($sourceHost, $sourceUser, $sourcePass, $code, $srcFingers) as $print) {
                         $id = (int) $print['id'];
                         $data = trim((string) $print['data']);
@@ -453,6 +464,12 @@ class DeviceRoster
                             }
                         }
                         $enroll->putFinger($target, $code, $id, $data);
+                        $copiedFingers++;
+                    }
+                    if ($copiedFingers < $srcFingers) {
+                        throw new RuntimeException($copiedFingers < 1
+                            ? 'Fingerprint was not on the source device.'
+                            : 'Only '.$copiedFingers.' of '.$srcFingers.' fingerprints were on the source device.');
                     }
                 }
 
@@ -463,6 +480,7 @@ class DeviceRoster
                             ['name' => $name, 'employee_id' => $employee->id, 'dismissed_at' => null, 'synced_at' => now()],
                         );
                     }
+                    $this->restoreDoorType($target, $employee, $enroll, $code, $name);
                     $this->credentials->forgetParityCache($employee);
                 }
 
@@ -495,6 +513,33 @@ class DeviceRoster
             'errors' => $errors,
             'current' => array_column($slice, 'code'),
         ];
+    }
+
+    /**
+     * A new terminal user is created as normal. Put the door type back with SetUp
+     * so a copy does not open IN or OUT for someone the door rule already closed.
+     */
+    private function restoreDoorType(Device $target, Employee $employee, HikvisionEnroll $enroll, string $code, string $name): void
+    {
+        $name = trim($name) !== '' ? trim($name) : $code;
+        $access = app(FaceAccess::class);
+        if ($employee->is_blocked) {
+            $enroll->setUserType($target, $code, $name, 'blackList');
+            $access->forgetDoorState($employee);
+
+            return;
+        }
+
+        if ($target->punch_role === Device::ROLE_IN) {
+            $allow = ! $employee->in_suspended;
+        } elseif ($target->isGate() || $target->punch_role === Device::ROLE_OUT) {
+            $allow = $access->allowsFace($employee, now()->timezone('Asia/Kolkata'));
+        } else {
+            return;
+        }
+
+        $enroll->setUserType($target, $code, $name, $allow ? 'normal' : 'blackList');
+        $access->forgetDoorState($employee);
     }
 
     private function employeeFaceFallback(Employee $employee, HikvisionEnroll $enroll): ?string

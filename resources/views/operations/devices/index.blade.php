@@ -132,50 +132,54 @@
                     </div>
                 </header>
                 <div class="dv-transfer-form">
-                    <label>
-                        <span>{{ __('From device (Source)') }}</span>
-                        <select class="in" id="dvTransferSource">
-                            @foreach ($hikvisionDevices as $terminal)
-                                <option value="{{ $terminal->id }}" @selected($defaultSource && $terminal->id === $defaultSource->id)>
-                                    {{ $terminal->name }} ({{ $terminal->roleLabel() }})
-                                </option>
-                            @endforeach
-                        </select>
-                    </label>
-                    <div class="dv-transfer-swap">
-                        <button class="btn" type="button" id="dvTransferSwap" title="{{ __('Swap source and target') }}">⇄</button>
+                    <div class="dv-transfer-route">
+                        <label>
+                            <span>{{ __('From device (Source)') }}</span>
+                            <select class="in" id="dvTransferSource">
+                                @foreach ($hikvisionDevices as $terminal)
+                                    <option value="{{ $terminal->id }}" @selected($defaultSource && $terminal->id === $defaultSource->id)>
+                                        {{ $terminal->name }} ({{ __($terminal->roleLabel()) }})
+                                    </option>
+                                @endforeach
+                            </select>
+                        </label>
+                        <div class="dv-transfer-swap">
+                            <button class="btn" type="button" id="dvTransferSwap" title="{{ __('Swap source and target') }}" aria-label="{{ __('Swap source and target') }}">⇄</button>
+                        </div>
+                        <label>
+                            <span>{{ __('To device (Target)') }}</span>
+                            <select class="in" id="dvTransferTarget">
+                                @foreach ($hikvisionDevices as $terminal)
+                                    <option value="{{ $terminal->id }}" @selected($defaultTarget && $terminal->id === $defaultTarget->id)>
+                                        {{ $terminal->name }} ({{ __($terminal->roleLabel()) }})
+                                    </option>
+                                @endforeach
+                            </select>
+                        </label>
                     </div>
-                    <label>
-                        <span>{{ __('To device (Target)') }}</span>
-                        <select class="in" id="dvTransferTarget">
-                            @foreach ($hikvisionDevices as $terminal)
-                                <option value="{{ $terminal->id }}" @selected($defaultTarget && $terminal->id === $defaultTarget->id)>
-                                    {{ $terminal->name }} ({{ $terminal->roleLabel() }})
-                                </option>
-                            @endforeach
-                        </select>
-                    </label>
-                    <label>
-                        <span>{{ __('Data to sync') }}</span>
-                        <select class="in" id="dvTransferScope">
-                            <option value="both" selected>{{ __('Face & Finger') }}</option>
-                            <option value="face">{{ __('Face only') }}</option>
-                            <option value="finger">{{ __('Finger only') }}</option>
-                        </select>
-                    </label>
-                    <label>
-                        <span>{{ __('Sync mode') }}</span>
-                        <select class="in" id="dvTransferMode">
-                            <option value="missing" selected>{{ __('Only missing on target (Fast)') }}</option>
-                            <option value="all">{{ __('Overwrite all from source') }}</option>
-                        </select>
-                    </label>
-                    <div class="dv-transfer-actions">
-                        <button class="btn pr" type="button" id="dvTransferStart">
-                            <x-i name="play" :size="14" />{{ __('Start sync') }}
-                        </button>
-                        <button class="btn" type="button" id="dvTransferPause" hidden>{{ __('Pause') }}</button>
-                        <button class="btn dv-danger" type="button" id="dvTransferStop" hidden>{{ __('Stop') }}</button>
+                    <div class="dv-transfer-options">
+                        <label>
+                            <span>{{ __('Data to sync') }}</span>
+                            <select class="in" id="dvTransferScope">
+                                <option value="both" selected>{{ __('Face & Finger') }}</option>
+                                <option value="face">{{ __('Face only') }}</option>
+                                <option value="finger">{{ __('Finger only') }}</option>
+                            </select>
+                        </label>
+                        <label>
+                            <span>{{ __('Sync mode') }}</span>
+                            <select class="in" id="dvTransferMode">
+                                <option value="missing" selected>{{ __('Only missing on target (Fast)') }}</option>
+                                <option value="all">{{ __('Overwrite all from source') }}</option>
+                            </select>
+                        </label>
+                        <div class="dv-transfer-actions">
+                            <button class="btn pr" type="button" id="dvTransferStart">
+                                <x-i name="play" :size="14" />{{ __('Start sync') }}
+                            </button>
+                            <button class="btn" type="button" id="dvTransferPause" hidden>{{ __('Pause') }}</button>
+                            <button class="btn dv-danger" type="button" id="dvTransferStop" hidden>{{ __('Stop') }}</button>
+                        </div>
                     </div>
                 </div>
 
@@ -184,15 +188,36 @@
                         <span id="dvTransferSummaryText"></span>
                         <strong id="dvTransferPercent">0%</strong>
                     </div>
-                    <div class="dv-bar"><div class="dv-bar-fill" id="dvTransferBar" style="width:0%"></div></div>
+                    <div class="dv-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="dvTransferMeter"><div class="dv-bar-fill" id="dvTransferBar" style="width:0%"></div></div>
                     <div class="dv-transfer-stats">
                         <span>{{ __('Processed') }}: <b id="dvStatProcessed">0 / 0</b></span>
                         <span>{{ __('Synced') }}: <b id="dvStatSynced">0</b></span>
                         <span>{{ __('Failed') }}: <b id="dvStatFailed">0</b></span>
                         <span id="dvStatCurrentWrap">{{ __('Current') }}: <b id="dvStatCurrent">—</b></span>
                     </div>
+                    <p class="dv-transfer-result" id="dvTransferResult" hidden></p>
                     <div class="dv-transfer-errors" id="dvTransferErrors" hidden></div>
                 </div>
+                <script type="application/json" id="dvTransferCopy">{!! json_encode([
+                    'choose' => __('Choose two different devices to sync.'),
+                    'reading' => __('Reading device lists…'),
+                    'scanning' => __('Scanning source and target terminals…'),
+                    'source' => __('Source'),
+                    'target' => __('Target'),
+                    'matched' => __('Already matched'),
+                    'queued' => __('To sync'),
+                    'matchedDone' => __('Target device already matches the source.'),
+                    'complete' => __('Sync complete. :count copied to the target device.'),
+                    'partial' => __('Sync finished. :synced copied, :failed failed.'),
+                    'stopped' => __('Sync stopped at :done of :total.'),
+                    'interrupted' => __('Sync interrupted. Click Start sync to resume.'),
+                    'unread' => __('Could not read devices.'),
+                    'paused' => __('Paused'),
+                    'resume' => __('Resume'),
+                    'pause' => __('Pause'),
+                    'done' => __('Done'),
+                    'failed' => __('Sync failed.'),
+                ], JSON_UNESCAPED_UNICODE) !!}</script>
             </section>
         @endif
 

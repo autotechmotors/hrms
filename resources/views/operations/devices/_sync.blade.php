@@ -105,6 +105,21 @@
 
                 const transferCard = document.getElementById('dvTransferCard');
                 if (transferCard) {
+                    const copyNode = document.getElementById('dvTransferCopy');
+                    let copy = {};
+                    try {
+                        copy = copyNode ? JSON.parse(copyNode.textContent || '{}') : {};
+                    } catch (e) {
+                        copy = {};
+                    }
+                    const say = function (key, fallback) {
+                        return copy[key] || fallback;
+                    };
+                    const fill = function (template, values) {
+                        return String(template || '').replace(/:([a-z]+)/g, function (_, name) {
+                            return values[name] != null ? String(values[name]) : '';
+                        });
+                    };
                     const $source = $('#dvTransferSource');
                     const $target = $('#dvTransferTarget');
                     const $scope = $('#dvTransferScope');
@@ -117,16 +132,24 @@
                     const $summary = $('#dvTransferSummaryText');
                     const $percent = $('#dvTransferPercent');
                     const $bar = $('#dvTransferBar');
+                    const $meter = $('#dvTransferMeter');
                     const $processed = $('#dvStatProcessed');
                     const $synced = $('#dvStatSynced');
                     const $failed = $('#dvStatFailed');
                     const $current = $('#dvStatCurrent');
                     const $errors = $('#dvTransferErrors');
+                    const $result = $('#dvTransferResult');
 
                     let running = false;
                     let paused = false;
                     let stopped = false;
                     let activeSession = null;
+
+                    const setPercent = function (pct) {
+                        $percent.text(pct + '%');
+                        $bar.css('width', pct + '%');
+                        $meter.attr('aria-valuenow', String(pct));
+                    };
 
                     const setControlsLocked = function (locked) {
                         $source.prop('disabled', locked);
@@ -145,20 +168,29 @@
                         list.forEach(function (item) {
                             const row = $('<div class="dv-err-row"></div>');
                             const title = $('<b></b>').text((item.code || '') + (item.name ? ' · ' + item.name : ''));
-                            const msg = $('<span></span>').text(item.error || 'Sync failed.');
+                            const msg = $('<span></span>').text(item.error || say('failed', 'Sync failed.'));
                             row.append(title, msg);
                             $errors.append(row);
                         });
+                    };
+
+                    const showResult = function (message, kind) {
+                        $result
+                            .prop('hidden', false)
+                            .removeClass('is-ok is-er is-wn')
+                            .addClass(kind === 'er' ? 'is-er' : (kind === 'wn' ? 'is-wn' : 'is-ok'))
+                            .text(message);
                     };
 
                     const finishTransfer = function (message, kind) {
                         running = false;
                         paused = false;
                         activeSession = null;
-                        $pause.text('Pause');
+                        $pause.text(say('pause', 'Pause'));
                         setControlsLocked(false);
-                        $current.text('Done');
-                        if (window.toast) window.toast(message, kind || 'ok', kind === 'er' ? 8000 : 5000);
+                        $current.text(say('done', 'Done'));
+                        showResult(message, kind || 'ok');
+                        if (window.toast) window.toast(message, kind || 'ok', kind === 'er' ? 8000 : 6000);
                         loadAllDeviceStats();
                     };
 
@@ -167,7 +199,7 @@
                         $.ajax({
                             url: transferCard.getAttribute('data-step'),
                             method: 'POST',
-                            timeout: 90000,
+                            timeout: 120000,
                             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
                             data: {
                                 _token: csrf,
@@ -179,14 +211,15 @@
                             },
                         }).done(function (res) {
                             if (!running || stopped) return;
-                            activeSession.offset = res.offset || activeSession.offset;
+                            if (typeof res.offset === 'number') {
+                                activeSession.offset = res.offset;
+                            }
                             activeSession.synced += res.synced || 0;
                             activeSession.failed += res.failed || 0;
 
-                            const total = res.total || activeSession.total || 0;
+                            const total = typeof res.total === 'number' ? res.total : (activeSession.total || 0);
                             const pct = total > 0 ? Math.min(100, Math.round((activeSession.offset / total) * 100)) : 100;
-                            $percent.text(pct + '%');
-                            $bar.css('width', pct + '%');
+                            setPercent(pct);
                             $processed.text(activeSession.offset.toLocaleString() + ' / ' + total.toLocaleString());
                             $synced.text(activeSession.synced.toLocaleString());
                             $failed.text(activeSession.failed.toLocaleString());
@@ -194,9 +227,16 @@
                             appendErrors(res.errors);
 
                             if (res.done) {
-                                const msg = 'Sync complete: ' + activeSession.synced + ' synced'
-                                    + (activeSession.failed ? (', ' + activeSession.failed + ' failed') : '') + '.';
-                                finishTransfer(msg, activeSession.failed ? 'er' : 'ok');
+                                const failed = activeSession.failed;
+                                const msg = failed
+                                    ? fill(say('partial', 'Sync finished. :synced copied, :failed failed.'), {
+                                        synced: activeSession.synced,
+                                        failed: failed,
+                                    })
+                                    : fill(say('complete', 'Sync complete. :count copied to the target device.'), {
+                                        count: activeSession.synced,
+                                    });
+                                finishTransfer(msg, failed ? 'er' : 'ok');
                                 return;
                             }
 
@@ -204,7 +244,9 @@
                                 setTimeout(runStep, 120);
                             }
                         }).fail(function (xhr) {
-                            const msg = (xhr.responseJSON && xhr.responseJSON.message) || 'Sync interrupted. Click Start sync to resume.';
+                            if (stopped) return;
+                            const msg = (xhr.responseJSON && xhr.responseJSON.message) || say('interrupted', 'Sync interrupted. Click Start sync to resume.');
+                            $summary.text(msg);
                             finishTransfer(msg, 'er');
                         });
                     };
@@ -218,9 +260,9 @@
                     $pause.on('click', function () {
                         if (!running) return;
                         paused = !paused;
-                        $pause.text(paused ? 'Resume' : 'Pause');
+                        $pause.text(paused ? say('resume', 'Resume') : say('pause', 'Pause'));
                         if (paused) {
-                            $current.text('Paused');
+                            $current.text(say('paused', 'Paused'));
                         } else {
                             runStep();
                         }
@@ -229,7 +271,10 @@
                     $stop.on('click', function () {
                         if (!running) return;
                         stopped = true;
-                        finishTransfer('Sync stopped at ' + (activeSession ? activeSession.offset : 0) + ' of ' + (activeSession ? activeSession.total : 0) + '.', 'wn');
+                        finishTransfer(fill(say('stopped', 'Sync stopped at :done of :total.'), {
+                            done: activeSession ? activeSession.offset : 0,
+                            total: activeSession ? activeSession.total : 0,
+                        }), 'wn');
                     });
 
                     $start.on('click', function () {
@@ -237,7 +282,10 @@
                         const sourceId = $source.val();
                         const targetId = $target.val();
                         if (!sourceId || !targetId || sourceId === targetId) {
-                            if (window.toast) window.toast('Choose two different devices to sync.', 'er');
+                            const same = say('choose', 'Choose two different devices to sync.');
+                            showResult(same, 'er');
+                            $progress.prop('hidden', false);
+                            if (window.toast) window.toast(same, 'er');
                             return;
                         }
 
@@ -247,18 +295,18 @@
                         setControlsLocked(true);
                         $progress.prop('hidden', false);
                         $errors.prop('hidden', true).empty();
-                        $percent.text('0%');
-                        $bar.css('width', '0%');
+                        $result.prop('hidden', true).text('');
+                        setPercent(0);
                         $processed.text('0 / …');
                         $synced.text('0');
                         $failed.text('0');
-                        $current.text('Reading device lists…');
-                        $summary.text('Scanning source and target terminals…');
+                        $current.text(say('reading', 'Reading device lists…'));
+                        $summary.text(say('scanning', 'Scanning source and target terminals…'));
 
                         $.ajax({
                             url: transferCard.getAttribute('data-prepare'),
                             method: 'POST',
-                            timeout: 90000,
+                            timeout: 180000,
                             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
                             data: {
                                 _token: csrf,
@@ -271,16 +319,15 @@
                             if (stopped) return;
                             const total = prep.queued || 0;
                             $summary.text(
-                                'Source: ' + (prep.source_total || 0).toLocaleString()
-                                + ' · Target: ' + (prep.target_total || 0).toLocaleString()
-                                + ' · Already matched: ' + (prep.already_matched || 0).toLocaleString()
-                                + ' · To sync: ' + total.toLocaleString()
+                                say('source', 'Source') + ': ' + (prep.source_total || 0).toLocaleString()
+                                + ' · ' + say('target', 'Target') + ': ' + (prep.target_total || 0).toLocaleString()
+                                + ' · ' + say('matched', 'Already matched') + ': ' + (prep.already_matched || 0).toLocaleString()
+                                + ' · ' + say('queued', 'To sync') + ': ' + total.toLocaleString()
                             );
                             if (total === 0) {
-                                $percent.text('100%');
-                                $bar.css('width', '100%');
+                                setPercent(100);
                                 $processed.text('0 / 0');
-                                finishTransfer('Target device already matches source.', 'ok');
+                                finishTransfer(say('matchedDone', 'Target device already matches the source.'), 'ok');
                                 return;
                             }
                             activeSession = {
@@ -293,9 +340,15 @@
                                 synced: 0,
                                 failed: 0,
                             };
+                            if (paused) {
+                                $current.text(say('paused', 'Paused'));
+                                return;
+                            }
                             runStep();
                         }).fail(function (xhr) {
-                            const msg = (xhr.responseJSON && xhr.responseJSON.message) || 'Could not read devices.';
+                            if (stopped) return;
+                            const msg = (xhr.responseJSON && xhr.responseJSON.message) || say('unread', 'Could not read devices.');
+                            $summary.text(msg);
                             finishTransfer(msg, 'er');
                         });
                     });

@@ -7261,9 +7261,22 @@ html[data-theme="dark"] .lv-row-pending {
 
 .dv-transfer-form {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1.2fr) minmax(0, .9fr) minmax(0, 1.1fr) auto;
+  gap: 10px
+}
+
+.dv-transfer-route,
+.dv-transfer-options {
+  display: grid;
   gap: 10px;
   align-items: end
+}
+
+.dv-transfer-route {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr)
+}
+
+.dv-transfer-options {
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr) auto
 }
 
 .dv-transfer-form label {
@@ -7338,6 +7351,29 @@ html[data-theme="dark"] .lv-row-pending {
 
 .dv-transfer-stats b {
   color: var(--tx)
+}
+
+.dv-transfer-result {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 650
+}
+
+.dv-transfer-result.is-ok {
+  background: var(--oks);
+  color: var(--ok)
+}
+
+.dv-transfer-result.is-er {
+  background: var(--ers);
+  color: var(--er)
+}
+
+.dv-transfer-result.is-wn {
+  background: #fff6e5;
+  color: #9a6700
 }
 
 .dv-transfer-errors {
@@ -7585,12 +7621,8 @@ html[data-theme="dark"] .lv-row-pending {
     grid-template-columns: repeat(2, minmax(0, 1fr))
   }
 
-  .dv-transfer-form {
+  .dv-transfer-options {
     grid-template-columns: 1fr 1fr
-  }
-
-  .dv-transfer-swap {
-    display: none
   }
 
   .dv-transfer-actions {
@@ -7602,8 +7634,13 @@ html[data-theme="dark"] .lv-row-pending {
 
   .dv-fields,
   .dv-fact-grid,
-  .dv-transfer-form {
+  .dv-transfer-route,
+  .dv-transfer-options {
     grid-template-columns: 1fr
+  }
+
+  .dv-transfer-swap {
+    justify-content: center
   }
 
   .dv-kpis,

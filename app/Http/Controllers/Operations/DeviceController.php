@@ -97,7 +97,7 @@ class DeviceController extends Controller
         $companyId = $this->companyId();
         $source = Device::query()->where('company_id', $companyId)->findOrFail($data['source_id']);
         $target = Device::query()->where('company_id', $companyId)->findOrFail($data['target_id']);
-        set_time_limit(90);
+        set_time_limit(180);
 
         try {
             $result = $roster->prepareTransfer(
