@@ -18,7 +18,7 @@ Approving a sheet posts planned recoveries, writes the audit event, and complete
 
 ## History
 
-The employee profile shows totals and each advance: received, recovered, remaining, who created and approved it, and every recovery edit with old amount, new amount, reason, and time.
+The employee profile shows totals and each advance in one horizontal table: received, recovered, remaining, status, who created and approved it, and each posted recovery under that advance. A recovery edit still lists the old amount, new amount, reason, and time.
 
 ## Code
 

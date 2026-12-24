@@ -234,6 +234,7 @@ class AttendanceController extends Controller
         $this->pull();
         $selected = Carbon::parse($request->input('date', now()->toDateString()))->startOfDay();
         $this->ensureOpenDate($selected, collect([$employee->id]), true);
+        $this->ensureMonth($employee, $selected->copy()->startOfMonth());
         $employee->load(['department', 'employeeType', 'credentials']);
 
         return view('operations.attendance.show', [
@@ -345,6 +346,7 @@ class AttendanceController extends Controller
         $month = $request->filled('month')
             ? Carbon::parse($request->string('month')->toString().'-01')->startOfMonth()
             : Carbon::parse($request->input('date', now()->toDateString()))->startOfMonth();
+        $this->ensureMonth($employee, $month);
         $stamp = $this->monthStamp($employee, $month);
         if ((string) $request->input('since') === $stamp) {
             return response()->json([
@@ -556,6 +558,37 @@ class AttendanceController extends Controller
     }
 
     /**
+     * Fill every date of the month for one person, so an absent day is listed and not skipped.
+     * A date that already has its row is left alone, so a full month costs one query.
+     */
+    public function ensureMonth(Employee $employee, Carbon $month): void
+    {
+        $today = now('Asia/Kolkata')->startOfDay();
+        $end = $month->copy()->endOfMonth()->startOfDay()->min($today);
+        $start = $month->copy()->startOfMonth();
+        if ($employee->joining_date && $employee->joining_date->copy()->startOfDay()->gt($start)) {
+            $start = $employee->joining_date->copy()->startOfDay();
+        }
+        if ($start->gt($end)) {
+            return;
+        }
+
+        $have = AttendanceDay::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', '>=', $start->toDateString())
+            ->whereDate('work_date', '<=', $end->toDateString())
+            ->pluck('work_date')
+            ->map(fn ($date) => Carbon::parse($date)->toDateString())
+            ->flip();
+        $ids = collect([$employee->id]);
+        for ($cursor = $start->copy(); $cursor->lte($end); $cursor->addDay()) {
+            if (! $have->has($cursor->toDateString())) {
+                $this->ensureOpenDate($cursor->copy(), $ids, false);
+            }
+        }
+    }
+
+    /**
      * @param  Collection<int, int|string>  $scopedIds
      * @param  Collection<int, AttendanceDay>  $statusRows
      * @return list<int>
@@ -605,7 +638,8 @@ class AttendanceController extends Controller
             ->groupBy(fn (AttendancePunch $punch) => $punch->punched_at->timezone('Asia/Kolkata')->toDateString());
         $storedDays = AttendanceDay::query()
             ->where('employee_id', $employee->id)
-            ->whereBetween('work_date', [$start->toDateString(), $end->toDateString()])
+            ->whereDate('work_date', '>=', $start->toDateString())
+            ->whereDate('work_date', '<=', $end->toDateString())
             ->get()
             ->keyBy(fn (AttendanceDay $day) => $day->work_date->toDateString());
         $passes = GatePass::query()
@@ -627,7 +661,15 @@ class AttendanceController extends Controller
                 ->get()
                 ->groupBy('gate_pass_id');
 
-        $days = $punches->keys()->merge($storedDays->keys())->merge($passes->keys())->unique()->sortDesc()->values()->map(function (string $date) use ($employee, $punches, $storedDays, $passes, $shots, $faceUrl, $sessionsByDay) {
+        // Every date of the month is listed, from the joining date up to today, even when the person was absent.
+        $today = now('Asia/Kolkata')->toDateString();
+        $calendar = collect();
+        for ($cursor = $start->copy(); $cursor->lte($end) && $cursor->toDateString() <= $today; $cursor->addDay()) {
+            if (! $employee->joining_date || $cursor->toDateString() >= $employee->joining_date->toDateString()) {
+                $calendar->push($cursor->toDateString());
+            }
+        }
+        $days = $punches->keys()->merge($storedDays->keys())->merge($passes->keys())->merge($calendar)->unique()->sortDesc()->values()->map(function (string $date) use ($employee, $punches, $storedDays, $passes, $shots, $faceUrl, $sessionsByDay) {
             $list = app(DeviceSync::class)->collapse($punches->get($date, collect())->values());
             $dayPasses = $passes->get($date, collect());
             $day = $storedDays->get($date);
@@ -947,7 +989,8 @@ class AttendanceController extends Controller
         $end = $month->copy()->endOfMonth();
         $day = AttendanceDay::query()
             ->where('employee_id', $employee->id)
-            ->whereBetween('work_date', [$start->toDateString(), $end->toDateString()])
+            ->whereDate('work_date', '>=', $start->toDateString())
+            ->whereDate('work_date', '<=', $end->toDateString())
             ->max('updated_at');
         $punch = AttendancePunch::query()
             ->where('employee_id', $employee->id)

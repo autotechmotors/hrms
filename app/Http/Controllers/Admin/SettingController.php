@@ -68,6 +68,7 @@ class SettingController extends Controller
 
         $data = [
             'setting' => $setting,
+            'company' => \App\Models\Company::query()->find($this->companyId()),
             'idle' => $idle,
             'blocker' => $blocker,
             'overdueTotal' => $people->count(),
@@ -83,6 +84,36 @@ class SettingController extends Controller
         }
 
         return view('admin.settings.index', $data);
+    }
+
+    /** Company name and logo. The header, the browser tab, the sign-in card, and the installed app follow them. */
+    private function saveBrand(Request $request): void
+    {
+        $data = $request->validate([
+            'company_name' => ['sometimes', 'required', 'string', 'max:120'],
+            'company_logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,webp', 'max:2048'],
+            'remove_logo' => ['sometimes', 'boolean'],
+        ]);
+        $company = \App\Models\Company::query()->find($this->companyId());
+        if (! $company) {
+            return;
+        }
+
+        if (isset($data['company_name'])) {
+            $company->name = trim($data['company_name']);
+        }
+        if ($request->hasFile('company_logo')) {
+            $old = (string) $company->logo_path;
+            $company->logo_path = $request->file('company_logo')->store('company-logos', 'local');
+            if ($old !== '') {
+                \Illuminate\Support\Facades\Storage::disk('local')->delete($old);
+            }
+        } elseif ($request->boolean('remove_logo') && $company->logo_path) {
+            \Illuminate\Support\Facades\Storage::disk('local')->delete($company->logo_path);
+            $company->logo_path = null;
+        }
+        $company->save();
+        \App\Support\Brand::forget();
     }
 
     public function update(Request $request, InactivePunchBlocker $blocker): RedirectResponse
@@ -104,6 +135,8 @@ class SettingController extends Controller
                 ? (array) ($data['hikvision_public_ips'] ?? [])
                 : $setting->publicIps()
         );
+
+        $this->saveBrand($request);
 
         $wasPaused = (bool) $setting->out_lock_paused;
         $paused = $request->boolean('out_lock_paused');

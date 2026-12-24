@@ -41,6 +41,8 @@ use App\Http\Controllers\Organization\WorkCalendarController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('locale/{locale}', LocaleController::class)->whereIn('locale', ['en', 'hi', 'gu'])->name('locale.update');
+Route::get('brand/logo', [\App\Http\Controllers\BrandController::class, 'logo'])->name('brand.logo');
+Route::get('brand/manifest.webmanifest', [\App\Http\Controllers\BrandController::class, 'manifest'])->name('brand.manifest');
 
 Route::middleware('guest')->group(function (): void {
     Route::get('login', [LoginController::class, 'create'])->name('login');

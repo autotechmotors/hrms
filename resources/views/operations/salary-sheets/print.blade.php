@@ -238,7 +238,7 @@
             <tr>
                 <td class="left">{{ $line->employee?->employee_code }}</td>
                 <td class="left">{{ $line->employee?->full_name }}</td>
-                <td class="left">{{ $bank?->bank_name ?: '—' }}</td>
+                <td class="left">{{ ($bank ? \App\Support\BankName::orFromIfsc($bank->bank_name, $bank->ifsc) : '') ?: '—' }}</td>
                 <td class="left">{{ $bank?->ifsc ?: '—' }}</td>
                 <td class="left">{{ $bank?->account_number ?: '—' }}</td>
                 <td class="left">{{ $bank?->beneficiary_name ?: '—' }}</td>

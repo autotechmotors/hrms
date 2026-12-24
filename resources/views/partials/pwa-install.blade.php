@@ -2,7 +2,7 @@
     <div class="pwa-sheet-card" role="dialog" aria-modal="true" aria-labelledby="pwaSheetTitle">
         <img src="{{ asset('icons/apple-touch-icon.png') }}" alt="" width="64" height="64">
         <div>
-            <h2 id="pwaSheetTitle">Add {{ config('app.name') }} to your Home Screen</h2>
+            <h2 id="pwaSheetTitle">Add {{ \App\Support\Brand::name() }} to your Home Screen</h2>
             <p>The icon opens full screen, the same way an installed app does.</p>
         </div>
         <ol class="pwa-steps" id="pwaSteps">

@@ -176,4 +176,43 @@ class DashboardPulseTest extends TestCase
             ->assertSee('My Daily Attendance Log')
             ->assertDontSee('SUB1');
     }
+
+    public function test_dashboard_counts_active_people_and_fills_today_absent(): void
+    {
+        $this->seedAccess();
+        $org = $this->makeCompany('KPI');
+        $present = $this->makeEmployee($org, 'PRE1');
+        $absent = $this->makeEmployee($org, 'ABS1');
+        $exited = \App\Models\EmploymentStatus::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Left',
+            'code' => 'LEFT',
+            'is_exit' => true,
+            'is_active' => true,
+        ]);
+        $gone = $this->makeEmployee($org, 'GONE1');
+        $gone->forceFill(['employment_status_id' => $exited->id])->save();
+
+        AttendanceDay::query()->create([
+            'employee_id' => $present->id,
+            'work_date' => today()->toDateString(),
+            'status' => 'present',
+            'source' => 'device',
+        ]);
+
+        $page = $this->actingAsScoped($this->makeUser('hr-admin', $org['company']))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertViewHas('activeEmployees', 2)
+            ->assertViewHas('totalEmployees', 3)
+            ->assertSee('<b>2</b>', false);
+
+        $today = collect($page->viewData('pulse')['today'])->keyBy('key');
+        $this->assertSame(1, (int) $today['present']['total']);
+        $this->assertSame(1, (int) $today['absent']['total']);
+        $this->assertSame('absent', AttendanceDay::query()
+            ->where('employee_id', $absent->id)
+            ->whereDate('work_date', today())
+            ->value('status'));
+    }
 }

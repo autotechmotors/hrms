@@ -8,7 +8,8 @@
     $isSelfView = $activeScope === 'self' && $selfEmployee !== null;
 
     $todayMap = collect($pulse['today'] ?? [])->keyBy('key');
-    $presentToday = (int) ($todayMap['present']['total'] ?? 0);
+    // Anyone who came in today counts as present, including late and half day.
+    $presentToday = (int) ($todayMap['present']['total'] ?? 0) + (int) ($todayMap['late']['total'] ?? 0) + (int) ($todayMap['half_day']['total'] ?? 0);
     $absentToday = (int) ($todayMap['absent']['total'] ?? 0);
     $halfToday = (int) ($todayMap['half_day']['total'] ?? 0);
     $leaveToday = (int) ($todayMap['on_leave']['total'] ?? 0);
@@ -169,8 +170,8 @@
             @else
                 <a class="card kp dash-kpi dp-card dp-accent-indigo" href="{{ route('employees.index') }}">
                     <small><span class="ki"><x-i name="users" :size="14" /></span>{{ __('Total employees') }}</small>
-                    <b>{{ $totalEmployees }}</b>
-                    <span>{{ $activeEmployees }} {{ __('active') }} · {{ $departments }} {{ __('depts') }}</span>
+                    <b>{{ $activeEmployees }}</b>
+                    <span>{{ __('Active') }} · {{ $departments }} {{ __('depts') }}</span>
                 </a>
                 <a class="card kp dash-kpi dp-card dp-accent-teal" href="{{ route('attendance.index', ['date' => $rangeTo->toDateString()]) }}">
                     <small><span class="ki"><x-i name="check" :size="14" /></span>{{ $presentLabel }}</small>

@@ -12,6 +12,7 @@ use App\Models\EmploymentStatus;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\AccessScope;
+use App\Support\BankName;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
@@ -735,8 +736,12 @@ class EmployeeImporter
             // Bank details (optional; if partial bank details are provided, ensure required bank fields exist)
             $bankHolder = $read('bank_holder_name');
             $bankName = $read('bank');
-            $accountNumber = preg_replace('/\s+/', '', $read('account_number')) ?? '';
-            $ifsc = strtoupper($read('ifsc'));
+            $accountNumber = $this->accountDigits($row[$indexes['account_number'] ?? -1] ?? null);
+            $ifsc = strtoupper(preg_replace('/\s+/', '', $read('ifsc')) ?? '');
+            // A sheet with the account and IFSC but no bank name still gets its account. The IFSC names the bank.
+            if ($bankName === '' && $accountNumber !== '' && $ifsc !== '') {
+                $bankName = BankName::fromIfsc($ifsc) ?? '';
+            }
             $branch = $read('branch');
             $effectiveParsed = $this->parseOptionalDate($row[$indexes['effective_from'] ?? -1] ?? null, $read('effective_from'));
             if ($effectiveParsed['invalid']) {
@@ -1211,6 +1216,18 @@ class EmployeeImporter
         }
 
         return true;
+    }
+
+    /**
+     * Account number as digits. A long number Excel stored as a number comes back whole, not as 3.01235E+14.
+     */
+    private function accountDigits(mixed $cell): string
+    {
+        if (is_float($cell) || is_int($cell)) {
+            $cell = sprintf('%.0f', $cell);
+        }
+
+        return preg_replace('/\s+/', '', trim((string) ($cell ?? ''))) ?? '';
     }
 
     /**

@@ -9,7 +9,7 @@ The attendance day must fill itself. Do not leave the plant on **Not calculated*
 | Device punch lands | `DeviceSync` rebuilds that day (and the open day before when needed), then recalculates |
 | Open Attendance (full page) | Auto-calculates the open date for every visible person, then heals stuck sessions for the last 90 days |
 | Switch date (ajax `partial=1`) | Auto-calculates that date for every visible person |
-| Open one person’s attendance | Same ensure for that person |
+| Open one person’s attendance | Fills every date of that month for that person, from the joining date through today. An absent day with no punch is listed. A date that already has its row is left alone. |
 | Calculate button | Force recount for the open date, on the same page (ajax + toast). No layout reload |
 
 ## What “calculate” means for one date

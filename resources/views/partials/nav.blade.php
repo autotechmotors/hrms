@@ -1,5 +1,5 @@
 @php $navGroups = \App\Support\Navigation::visible(auth()->user()); @endphp
-<div class="logo"><img class="brand-icon" src="{{ asset('icons/icon-192.png') }}" alt="" width="28" height="28"><span class="lb">{{ config('app.name') }}</span></div>
+<div class="logo"><img class="brand-icon" src="{{ \App\Support\Brand::logoUrl() }}" alt="" width="28" height="28"><span class="lb">{{ \App\Support\Brand::name() }}</span></div>
 <nav class="nv" id="nv">
     @foreach($navGroups as $label => $links)
         <button class="gh" type="button"><span>{{ __($label) }}</span><x-i name="down" :size="12" /></button>

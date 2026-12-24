@@ -29,7 +29,7 @@
         <button class="btn pr w-100" type="submit">{{ __('Sign in') }}</button>
     </form>
     <button class="btn pwa-guest" type="button" data-pwa-install hidden>
-        <img src="{{ asset('icons/icon-192.png') }}" alt="" width="18" height="18">
+        <img src="{{ \App\Support\Brand::logoUrl() }}" alt="" width="18" height="18">
         <span>{{ __('Install app') }}</span>
     </button>
 @endsection

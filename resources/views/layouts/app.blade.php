@@ -6,14 +6,14 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     @include('partials.pwa-head')
     @php $pageTitle = trim($__env->yieldContent('title', 'Dashboard')); @endphp
-    <title>{{ __($pageTitle) }} — {{ config('app.name') }}</title>
+    <title>{{ __($pageTitle) }} — {{ \App\Support\Brand::name() }}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gujarati:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ asset('assets/vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/select2/select2.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/flatpickr/flatpickr.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=203">
+    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=205">
     @stack('styles')
     <script>
         (function () {
@@ -42,10 +42,10 @@
         <header class="tb">
             <button class="ib" type="button" id="mb" aria-label="{{ __('Menu') }}"><x-i name="menu" :size="18" /></button>
             <a class="tb-logo" href="{{ route('dashboard') }}">
-                <img class="brand-icon" src="{{ asset('icons/icon-192.png') }}" alt="" width="42" height="42">
-                <span>{{ config('app.name') }}</span>
+                <img class="brand-icon" src="{{ \App\Support\Brand::logoUrl() }}" alt="" width="42" height="42">
+                <span>{{ \App\Support\Brand::name() }}</span>
             </a>
-            <div class="crumb">{{ config('app.name') }} / <b>{{ __($pageTitle) }}</b></div>
+            <div class="crumb">{{ \App\Support\Brand::name() }} / <b>{{ __($pageTitle) }}</b></div>
             <div class="sp"></div>
             @include('partials.lang-switch')
             {{-- White / Dark stays available. Small screens hide this control in CSS; the buttons are not removed. --}}
@@ -84,7 +84,7 @@
         <main class="pg">
             @yield('content')
         </main>
-        <footer class="app-foot">{{ config('app.name') }}</footer>
+        <footer class="app-foot">{{ \App\Support\Brand::name() }}</footer>
     </div>
     @php $phoneNav = \App\Support\Navigation::phoneBar(auth()->user()); @endphp
     <nav class="tabbar" aria-label="Primary">

@@ -12858,6 +12858,47 @@ html[data-theme="dark"] .modal select {
   padding-left: 18px
 }
 
+.st-brand {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start
+}
+
+.st-brand .brand-icon {
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--bd)
+}
+
+.st-brand-fields {
+  flex: 1;
+  min-width: 0;
+  max-width: 460px
+}
+
+.ed-adv-scroll {
+  margin-bottom: 12px
+}
+
+.ed-adv-all th,
+.ed-adv-all td {
+  white-space: nowrap
+}
+
+.ed-adv-all td:nth-child(n+3):nth-child(-n+5),
+.ed-adv-all th:nth-child(n+3):nth-child(-n+5) {
+  text-align: right
+}
+
+.ed-adv-rec td {
+  color: var(--mu);
+  background: var(--bg)
+}
+
+.ed-adv-rec td:first-child {
+  padding-left: 22px
+}
+
 @media (max-width: 700px) {
   .sg-adv-card,
   .ed-adv-kpis {

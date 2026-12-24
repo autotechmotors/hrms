@@ -4,6 +4,7 @@ namespace App\Services\Employees;
 
 use App\Models\Employee;
 use App\Models\EmployeeCustomFieldValue;
+use App\Support\BankName;
 use Illuminate\Database\Eloquent\Builder;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -93,7 +94,7 @@ class EmployeeExporter
                         'salary' => $salary && (float) $salary->gross_monthly > 0 ? round((float) $salary->gross_monthly, 2) : '',
                         'starts_on' => $salary ? (optional($salary->effective_from)->toDateString() ?? '') : '',
                         'bank_holder_name' => (string) ($bank?->beneficiary_name ?? ''),
-                        'bank' => (string) ($bank?->bank_name ?? ''),
+                        'bank' => $bank ? BankName::orFromIfsc($bank->bank_name, $bank->ifsc) : '',
                         'account_number' => (string) ($bank?->account_number ?? ''),
                         'ifsc' => (string) ($bank?->ifsc ?? ''),
                         'branch' => (string) ($bank?->branch_name ?? ''),

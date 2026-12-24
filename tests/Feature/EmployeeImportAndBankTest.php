@@ -448,6 +448,32 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertSame('O-', $staff->customValues()->first()?->value);
     }
 
+    public function test_import_keeps_an_account_when_the_bank_name_is_blank(): void
+    {
+        $org = $this->makeCompany('BNK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $this->actingAsScoped($hr)->post(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'file' => $this->spreadsheet([
+                ['employee_id', 'first_name', 'last_name', 'joining_date', 'department_code', 'employee_type_code', 'employment_status_code', 'bank_holder_name', 'bank', 'account_number', 'ifsc'],
+                ['ATS347', 'Asha', 'Patel', '2026-04-01', 'DEP', 'PERM', 'CONF', 'Asha Patel', '', '123456789012', 'SBIN0001234'],
+            ]),
+        ])->assertRedirect(route('employees.index'));
+
+        $employee = Employee::query()->where('employee_code', 'ATS347')->firstOrFail();
+        $account = EmployeeBankAccount::query()->where('employee_id', $employee->id)->where('is_active', true)->first();
+        $this->assertNotNull($account);
+        $this->assertSame('State Bank of India', $account->bank_name);
+        $this->assertSame('123456789012', $account->account_number);
+
+        $account->forceFill(['bank_name' => ''])->save();
+        $this->actingAsScoped($hr)
+            ->get(route('employees.show', $employee))
+            ->assertOk()
+            ->assertSee('State Bank of India');
+    }
+
     public function test_import_allows_more_than_500_rows(): void
     {
         $org = $this->makeCompany('BIG');

@@ -22,4 +22,6 @@ Move the brand accent off purple onto the icon red. Keep `--ok`, `--wn`, and `--
 
 Inter stays. Radii stay in the current 8–16px range. No second font. No dark theme.
 
-The letter tile in `.logo` becomes this mark. Login and two-factor use the same mark and the same red accent. There is no separate Branding screen. Company name and logo stay on the Companies master if needed.
+The letter tile in `.logo` becomes this mark. Login and two-factor use the same mark and the same red accent.
+
+Settings has **Company name and logo**. The saved company name is the header name, the browser tab title, the sign-in card, and the installed-app name. The saved logo is the header mark, the sign-in mark, and the tab icon. A blank logo keeps the HRMS mark from `docs/brand/app-icon.png`. The name `Laravel` is never shown. If the company name is blank or `Laravel`, the screen uses `HRMS` when the app name is also `Laravel`.

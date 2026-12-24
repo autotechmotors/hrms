@@ -201,7 +201,7 @@ class SalarySheetExporter
             $bank = $person?->activeBankAccount;
             $tab->setCellValueExplicit('A'.$row, (string) ($person?->employee_code ?? ''), DataType::TYPE_STRING);
             $tab->setCellValue('B'.$row, (string) ($person?->full_name ?? ''));
-            $tab->setCellValue('C'.$row, (string) ($bank?->bank_name ?? ''));
+            $tab->setCellValue('C'.$row, $bank ? \App\Support\BankName::orFromIfsc($bank->bank_name, $bank->ifsc) : '');
             $tab->setCellValueExplicit('D'.$row, (string) ($bank?->ifsc ?? ''), DataType::TYPE_STRING);
             // Text, so Excel keeps leading zeros and does not show 1.23E+15.
             $tab->setCellValueExplicit('E'.$row, (string) ($bank?->account_number ?? ''), DataType::TYPE_STRING);

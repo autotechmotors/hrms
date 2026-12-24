@@ -36,12 +36,12 @@ class DashboardController extends Controller
             $filteredEmployees = (clone $baseEmployees);
         }
 
-        $headcount = (clone $filteredEmployees)
-            ->leftJoin('employment_statuses', 'employment_statuses.id', '=', 'employees.employment_status_id')
-            ->selectRaw('count(employees.id) as total')
-            ->selectRaw('sum(case when employment_statuses.is_exit = 0 or employment_statuses.id is null then 1 else 0 end) as active_total')
-            ->selectRaw('sum(case when employment_statuses.is_exit = 1 then 1 else 0 end) as exited_total')
-            ->first();
+        // Counted without a join, so a status row can never drop or double a person.
+        $headcount = (object) [
+            'total' => (clone $filteredEmployees)->count(),
+            'active_total' => (clone $filteredEmployees)->where(fn (Builder $query) => $this->stillEmployed($query))->count(),
+            'exited_total' => (clone $filteredEmployees)->whereHas('employmentStatus', fn (Builder $status) => $status->where('is_exit', true))->count(),
+        ];
 
         $activeQuery = (clone $filteredEmployees)->where(fn (Builder $query) => $this->stillEmployed($query));
 
@@ -50,6 +50,11 @@ class DashboardController extends Controller
 
         $gateStats = $this->gatePassAnalytics($user, $filteredEmployees, $from, $to);
         $leaveStats = $this->leaveAnalytics($user, $filteredEmployees, $from, $to);
+
+        // Today is counted only after every active person in scope has today's row, so nobody absent is left out.
+        if ($user->hasPermission('attendance.view') && $to->isToday()) {
+            $this->markToday((clone $activeQuery)->pluck('employees.id'));
+        }
 
         $pulse = $user->hasPermission('attendance.view')
             ? $this->pulse($activeQuery, $from, $to, $gateStats['by_date'], $leaveStats['by_date'])
@@ -241,6 +246,35 @@ class DashboardController extends Controller
                 $query->whereBetween('date', [$from->toDateString(), $to->toDateString()])
                     ->orWhereBetween('created_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()]);
             });
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, int|string>  $ids
+     */
+    private function markToday($ids): void
+    {
+        $today = now('Asia/Kolkata')->startOfDay();
+        $have = AttendanceDay::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', $today->toDateString())
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+        $missing = $ids->map(fn ($id) => (int) $id)->diff($have)->values();
+        if ($missing->isEmpty()) {
+            return;
+        }
+        if ($missing->count() > 50) {
+            set_time_limit(120);
+        }
+
+        $calculator = app(\App\Services\Operations\AttendanceCalculator::class);
+        Employee::query()->whereIn('id', $missing->all())->orderBy('id')->each(function (Employee $employee) use ($calculator, $today): void {
+            try {
+                $calculator->recalculate($employee, $today->copy());
+            } catch (\Throwable) {
+                // The card counts this person as not marked until the register fills the day.
+            }
+        });
     }
 
     private function stillEmployed(Builder $query): void

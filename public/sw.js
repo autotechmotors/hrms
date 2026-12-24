@@ -1,7 +1,7 @@
-const CACHE = 'hrms-shell-v1';
+const CACHE = 'hrms-shell-v2';
 const SHELL = [
     '/offline.html',
-    '/manifest.webmanifest',
+    '/brand/manifest.webmanifest',
     '/icons/icon-192.png',
     '/icons/icon-512.png',
     '/icons/apple-touch-icon.png',
@@ -30,6 +30,7 @@ self.addEventListener('fetch', (event) => {
     const shell = url.pathname.startsWith('/assets/')
         || url.pathname.startsWith('/icons/')
         || url.pathname === '/manifest.webmanifest'
+        || url.pathname === '/brand/manifest.webmanifest'
         || url.pathname === '/offline.html';
 
     if (event.request.mode === 'navigate') {

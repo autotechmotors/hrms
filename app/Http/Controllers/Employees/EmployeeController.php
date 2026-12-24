@@ -196,6 +196,10 @@ class EmployeeController extends Controller
             $employee->activeBankAccount?->makeVisible('account_number');
         }
         if ($user->hasPermission('attendance.view') && app(AccessScope::class)->canAccessEmployee($user, $employee)) {
+            $month = now('Asia/Kolkata')->startOfMonth();
+            $attendance = app(\App\Http\Controllers\Operations\AttendanceController::class);
+            $attendance->ensureMonth($employee, $month);
+            $attendance->ensureMonth($employee, $month->copy()->subMonth());
             $stored = AttendanceDay::query()
                 ->where('employee_id', $employee->id)
                 ->whereDate('work_date', '<=', now()->toDateString())

@@ -27,7 +27,7 @@
         </section>
 
         <button class="more-card more-install" type="button" data-pwa-install hidden>
-            <img src="{{ asset('icons/icon-192.png') }}" alt="" width="40" height="40">
+            <img src="{{ \App\Support\Brand::logoUrl() }}" alt="" width="40" height="40">
             <span class="more-label">
                 <b>{{ __('Install app') }}</b>
                 <small>{{ __('Add the HRMS icon to your home screen') }}</small>

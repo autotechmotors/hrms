@@ -4,9 +4,9 @@ The same Blade site installs on iPhone and Android. Icons come only from `docs/b
 
 ## Manifest
 
-`public/manifest.webmanifest`
+`/brand/manifest.webmanifest` (`App\Http\Controllers\BrandController`). `public/manifest.webmanifest` stays only as a static fallback.
 
-- `name` and `short_name` from `config('app.name')`
+- `name` and `short_name` from the company name on Settings (`App\Support\Brand`). The name `Laravel` is not used.
 - `display: standalone`
 - `start_url: /`
 - `scope: /`
@@ -25,7 +25,7 @@ Generate from the brand PNG only:
 
 ## Head
 
-Both layouts include `resources/views/partials/pwa-head.blade.php`: manifest link, `theme-color`, `apple-mobile-web-app-capable`, apple title, and the 180px touch icon.
+Both layouts include `resources/views/partials/pwa-head.blade.php`: manifest link, `theme-color`, `apple-mobile-web-app-capable`, apple title from the company name, and the company logo when one is saved. Otherwise the 180px touch icon from the brand PNG.
 
 ## Install
 
@@ -39,7 +39,7 @@ The button sits on More and on the sign-in card. Android install still needs a s
 
 ## Service worker
 
-Cache the app shell only: CSS, JS, icons, manifest. HTML and authenticated JSON stay network-first.
+Cache the app shell only: CSS, JS, icons, `/brand/manifest.webmanifest`. HTML and authenticated JSON stay network-first.
 
 Do not cache employee, payroll, bank, or attendance payloads. Do not intercept `device-events` or `hikvision-events`.
 

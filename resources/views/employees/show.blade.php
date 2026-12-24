@@ -284,6 +284,10 @@
                         </div>
                     </div>
                 </section>
+
+                @if(!empty($advanceHistory))
+                    @include('employees._advances', ['advanceHistory' => $advanceHistory])
+                @endif
             </div>
 
             <aside class="ed-side">
@@ -349,10 +353,6 @@
                 </section>
                 @endpermission
 
-                @if(!empty($advanceHistory))
-                    @include('employees._advances', ['advanceHistory' => $advanceHistory])
-                @endif
-
                 @if(($canViewAccount ?? false) || ($canManageBank ?? false) || auth()->user()->hasPermission('bank_accounts.view') || auth()->user()->hasPermission('employees.edit'))
                 <section class="card ef-sec" id="bank">
                     <header>
@@ -375,9 +375,10 @@
                                     $accountNumber = ($canViewAccount || ($canManageBank ?? false))
                                         ? (string) $account->account_number
                                         : $account->masked_account;
+                                    $bankName = \App\Support\BankName::orFromIfsc($account->bank_name, $account->ifsc);
                                     $copyText = implode("\n", array_filter([
                                         __('Beneficiary').': '.($account->beneficiary_name ?: '—'),
-                                        __('Bank').': '.$account->bank_name,
+                                        __('Bank').': '.$bankName,
                                         __('Account').': '.$accountNumber,
                                         __('IFSC').': '.$account->ifsc,
                                         $account->branch_name ? __('Branch').': '.$account->branch_name : null,
@@ -387,7 +388,7 @@
                                 @endphp
                                 <div class="ed-bank {{ $account->is_active ? 'on' : '' }}">
                                     <div class="ed-bank-top">
-                                        <b>{{ $account->bank_name }}</b>
+                                        <b>{{ $bankName !== '' ? $bankName : '—' }}</b>
                                         <span class="b {{ $account->is_active ? 'ok' : '' }}">{{ $account->is_active ? __('Active') : __('Historical') }}</span>
                                     </div>
                                     <span>{{ $account->masked_account }}</span>
@@ -408,7 +409,7 @@
                                             aria-label="{{ __('View') }}"
                                             data-bs-toggle="modal"
                                             data-bs-target="#bankViewModal"
-                                            data-bank="{{ $account->bank_name }}"
+                                            data-bank="{{ $bankName }}"
                                             data-beneficiary="{{ $account->beneficiary_name }}"
                                             data-account="{{ $accountNumber }}"
                                             data-masked="{{ $account->masked_account }}"
