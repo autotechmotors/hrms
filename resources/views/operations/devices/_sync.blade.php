@@ -99,8 +99,9 @@
                     });
                 };
 
+                window.dvReloadDeviceCounts = loadAllDeviceStats;
                 loadAllDeviceStats();
-                $('#dvRefreshCounts').on('click', loadAllDeviceStats);
+                $(document).on('click', '#dvRefreshCounts', loadAllDeviceStats);
 
                 const transferCard = document.getElementById('dvTransferCard');
                 if (transferCard) {
@@ -300,8 +301,9 @@
                     });
                 }
 
-                document.querySelectorAll('form[data-sync]').forEach(function (form) {
-                    form.addEventListener('submit', function (event) {
+                document.addEventListener('submit', function (event) {
+                    const form = event.target.closest('form[data-sync]');
+                    if (!form) return;
                         if (form.dataset.confirmed !== '1' || form.dataset.syncing === '1') {
                             return;
                         }
@@ -362,7 +364,6 @@
 
                         if (window.toast) window.toast('Reading the terminal. Stay on this page.');
                         step(0);
-                    });
                 });
             })(window.jQuery);
         </script>

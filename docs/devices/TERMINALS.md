@@ -25,3 +25,5 @@ The service worker must not intercept `device-events` or `hikvision-events`. See
 ## Visual
 
 The device list and device detail may use liquid-glass chrome. Credential enroll and the local PC start/stop actions stay on solid buttons with the same routes.
+
+Add, view, and edit use the same two sections: Terminal (name, place, machine role) and Connection (register ID, office IP, IP address, port, username, password). Model, serial, and a manual status are not on that form. Status comes from the live check. View, edit, and delete stay on the devices page. Save and delete do not reload the layout.

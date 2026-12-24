@@ -26,12 +26,20 @@ class DeviceController extends Controller
         $this->authorizeDevicesView();
 
         $devices = Device::query()->visibleTo($request->user())->where('company_id', $this->companyId())->withCount('users')->orderBy('name')->get();
+        $canEdit = $request->user()->hasPermission('devices.manage');
+
+        if ($request->ajax() && $request->boolean('partial')) {
+            return view('operations.devices._partial', [
+                'devices' => $devices,
+                'canEdit' => $canEdit,
+            ]);
+        }
 
         $pc = app(LocalPcServer::class);
 
         return view('operations.devices.index', [
             'devices' => $devices,
-            'canEdit' => $request->user()->hasPermission('devices.manage'),
+            'canEdit' => $canEdit,
             'enrolledCount' => (int) $devices->sum('users_count'),
             'localPc' => $pc->status(),
         ]);
@@ -163,7 +171,7 @@ class DeviceController extends Controller
         return back()->with('success', $message);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): RedirectResponse|JsonResponse
     {
         $this->authorizeDevices();
         Device::query()->create([
@@ -172,7 +180,7 @@ class DeviceController extends Controller
             'status' => 'unknown',
         ]);
 
-        return back()->with('success', 'Device added.');
+        return $this->deviceSaved($request, 'Device added.');
     }
 
     public function show(Request $request, Device $device): View
@@ -187,7 +195,7 @@ class DeviceController extends Controller
         ]);
     }
 
-    public function update(Request $request, Device $device): RedirectResponse
+    public function update(Request $request, Device $device): RedirectResponse|JsonResponse
     {
         $this->authorizeDevices();
         abort_unless((int) $device->company_id === $this->companyId(), 404);
@@ -196,10 +204,10 @@ class DeviceController extends Controller
             'last_checked_at' => now(),
         ]);
 
-        return back()->with('success', 'Device updated.');
+        return $this->deviceSaved($request, 'Device updated.');
     }
 
-    public function destroy(Device $device): RedirectResponse
+    public function destroy(Request $request, Device $device): RedirectResponse|JsonResponse
     {
         $this->authorizeDevices();
         abort_unless((int) $device->company_id === $this->companyId(), 404);
@@ -218,11 +226,20 @@ class DeviceController extends Controller
         }
         $device->delete();
 
+        $message = $queued
+            ? 'Device removed.'
+            : 'Device removed. A terminal delete could not be queued for every enrolled person.';
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'message' => $message,
+                'warning' => ! $queued,
+            ]);
+        }
+
         return redirect()
             ->route('devices.index')
-            ->with($queued ? 'success' : 'warning', $queued
-                ? 'Device removed.'
-                : 'Device removed. A terminal delete could not be queued for every enrolled person.');
+            ->with($queued ? 'success' : 'warning', $message);
     }
 
     public function enroll(Request $request, Device $device): RedirectResponse
@@ -333,21 +350,30 @@ class DeviceController extends Controller
         return back()->with('success', 'Person removed. The terminal will delete user '.$userId.' on its next poll.');
     }
 
+    private function deviceSaved(Request $request, string $message): RedirectResponse|JsonResponse
+    {
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['message' => $message]);
+        }
+
+        return back()->with('success', $message);
+    }
+
     private function devicePayload(Request $request, bool $creating): array
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'model' => ['nullable', 'string', 'max:120'],
             'serial' => ['nullable', 'string', 'max:120'],
-            'register_id' => [$creating ? 'nullable' : 'required', 'string', 'max:64'],
+            'register_id' => ['required', 'string', 'max:64'],
             'ip_address' => ['nullable', 'ip'],
-            'lan_ip' => ['nullable', 'ip'],
-            'username' => ['nullable', 'string', 'max:64'],
-            'password' => ['nullable', 'string', 'max:64'],
+            'lan_ip' => [$creating ? 'required' : 'nullable', 'ip'],
+            'username' => [$creating ? 'required' : 'nullable', 'string', 'max:64'],
+            'password' => [$creating ? 'required' : 'nullable', 'string', 'max:64'],
             'port' => ['nullable', 'integer', 'min:1', 'max:65535'],
             'place' => ['nullable', 'string', 'max:120'],
-            'gate_kind' => ['nullable', Rule::in(['attendance', 'in', 'out', 'enroll', 'gate'])],
-            'status' => [$creating ? 'nullable' : 'required', Rule::in(['unknown', 'online', 'offline'])],
+            'gate_kind' => [$creating ? 'required' : 'nullable', Rule::in(['attendance', 'in', 'out', 'enroll', 'gate'])],
+            'status' => ['nullable', Rule::in(['unknown', 'online', 'offline'])],
         ]);
         $choice = $data['gate_kind'] ?? Device::KIND_ATTENDANCE;
         if (in_array($choice, [Device::ROLE_IN, Device::ROLE_OUT, Device::ROLE_ENROLL], true)) {
@@ -360,15 +386,43 @@ class DeviceController extends Controller
             $data['gate_kind'] = Device::KIND_ATTENDANCE;
             $data['punch_role'] = Device::ROLE_BOTH;
         }
-        $data['register_id'] = trim((string) ($data['register_id'] ?? '')) ?: config('devices.register_id');
-        $data['lan_ip'] = trim((string) ($data['lan_ip'] ?? '')) ?: null;
-        $data['username'] = trim((string) ($data['username'] ?? '')) ?: null;
-        $data['port'] = ($data['port'] ?? null) ?: null;
+        $data['register_id'] = trim((string) ($data['register_id'] ?? ''));
+        if ($request->exists('lan_ip')) {
+            $data['lan_ip'] = trim((string) ($data['lan_ip'] ?? '')) ?: null;
+        } else {
+            unset($data['lan_ip']);
+        }
+        if ($request->exists('username')) {
+            $data['username'] = trim((string) ($data['username'] ?? '')) ?: null;
+        } else {
+            unset($data['username']);
+        }
+        if ($request->exists('ip_address')) {
+            $data['ip_address'] = trim((string) ($data['ip_address'] ?? '')) ?: null;
+        } else {
+            unset($data['ip_address']);
+        }
+        $data['port'] = ($data['port'] ?? null) ?: ($creating ? 80 : null);
+        if (! $creating && ! $request->exists('port')) {
+            unset($data['port']);
+        }
+        if (! $request->exists('place')) {
+            unset($data['place']);
+        }
+        if (! $request->exists('gate_kind')) {
+            unset($data['gate_kind'], $data['punch_role']);
+        }
+        if (! $request->exists('model')) {
+            unset($data['model']);
+        }
+        if (! $request->exists('serial')) {
+            unset($data['serial']);
+        }
         if (trim((string) ($data['password'] ?? '')) === '') {
             unset($data['password']);
         }
         unset($data['status']);
-        if (! $creating) {
+        if (! $creating && $request->filled('status')) {
             $data['status'] = $request->string('status')->toString();
         }
 

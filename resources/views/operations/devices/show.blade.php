@@ -10,7 +10,7 @@
         <div>
             <x-back :href="route('devices.index')" :label="__('Devices')" />
             <h1>{{ $device->name }}</h1>
-            <p>{{ $device->place ?: 'No place' }} · {{ $device->model ?: 'No model' }}</p>
+            <p>{{ $device->place ?: __('No place') }} · {{ __($device->roleLabel()) }}</p>
         </div>
         @if ($canEdit ?? false)
             <form method="post" action="{{ route('devices.sync', $device) }}" data-sync="1" data-confirm="{{ __('Read everyone on this terminal into HRMS and copy them onto the other terminals? This can take several minutes.') }}">
@@ -23,39 +23,19 @@
     @include('operations.errors')
 
     <div class="ed">
-    <section class="card ed-hero">
-        <div class="ed-hero-main">
+    <section class="card dv-show-card" id="dvShowFacts">
+        <div class="dv-show-head">
             <span class="dv-mark"><x-i name="cpu" :size="22" /></span>
-            <div class="ed-hero-copy">
-                <div class="ed-hero-top">
-                    <span class="b {{ $statusClass }}">{{ ucfirst($device->status) }}</span>
+            <div>
+                <div class="dv-tile-top">
+                    <h2>{{ $device->name }}</h2>
+                    <span class="b {{ $statusClass }}">{{ __(ucfirst($device->status ?: 'unknown')) }}</span>
+                    <span class="b">{{ __($device->roleLabel()) }}</span>
                 </div>
-                <h2>{{ $device->name }}</h2>
-                <p>{{ $device->brandLabel() }} · {{ $device->roleLabel() }} · Register ID {{ $registerId }}</p>
+                <p>{{ $device->place ?: __('No place') }} · {{ $device->brandLabel() }} · {{ __('Last check') }} {{ \App\Support\Clock::dateTime($device->last_checked_at) }}</p>
             </div>
         </div>
-        <div class="ed-hero-meta">
-            <div>
-                <small>Place</small>
-                <b>{{ $device->place ?: '—' }}</b>
-            </div>
-            <div>
-                <small>IP address</small>
-                <b>{{ $device->ip_address ? $device->ip_address.($device->port ? ':'.$device->port : '') : '—' }}</b>
-            </div>
-            <div>
-                <small>Office IP</small>
-                <b>{{ $device->lan_ip ?: '—' }}</b>
-            </div>
-            <div>
-                <small>Serial</small>
-                <b>{{ $device->serial ?: '—' }}</b>
-            </div>
-            <div>
-                <small>Last check</small>
-                <b>{{ \App\Support\Clock::dateTime($device->last_checked_at) }}</b>
-            </div>
-        </div>
+        @include('operations.devices._facts')
     </section>
 
     <div class="ed-grid">
@@ -131,32 +111,6 @@
         </div>
 
         <aside class="ed-side">
-            <section class="card ef-sec">
-                <header>
-                    <div>
-                        <h3>{{ __('Connection') }}</h3>
-                        <p>Hikvision ISAPI on this terminal</p>
-                    </div>
-                </header>
-                <div class="cb dv-conn">
-                    <div class="ed-kv ed-kv-1">
-                        <div>
-                            <span>Host</span>
-                            <b>{{ $device->terminalHost() !== '' ? $device->terminalHost() : 'No contact yet' }}</b>
-                        </div>
-                        <div>
-                            <span>Username</span>
-                            <b>{{ $device->terminalUsername() }}</b>
-                        </div>
-                        <div>
-                            <span>Last check</span>
-                            <b>{{ \App\Support\Clock::dateTime($device->last_checked_at) }}</b>
-                        </div>
-                    </div>
-                    <p>Register ID must start with <code>HIK</code>. Scans post to <code>/hikvision-events</code>. Face and finger enroll go over ISAPI, not a local push listener.</p>
-                </div>
-            </section>
-
             @if ($canEdit)
                 <section class="card ef-sec">
                     <header>
@@ -193,13 +147,11 @@
                     </header>
                     <div class="cb dv-act">
                         <button class="btn" type="button" data-bs-toggle="modal" data-bs-target="#editDeviceModal">
-                            <x-i name="pen" :size="14" />Edit device
+                            <x-i name="pen" :size="14" />{{ __('Edit device') }}
                         </button>
-                        <form method="post" action="{{ route('devices.destroy', $device) }}" data-confirm="{{ __('Remove :name? People enrolled on it are removed from this list.', ['name' => $device->name]) }}">
-                            @csrf
-                            @method('delete')
-                            <button class="btn dv-danger" type="submit"><x-i name="trash" :size="14" />Delete device</button>
-                        </form>
+                        <button class="btn dv-danger" type="button" data-device-delete data-url="{{ route('devices.destroy', $device) }}" data-name="{{ $device->name }}">
+                            <x-i name="trash" :size="14" />{{ __('Delete device') }}
+                        </button>
                     </div>
                 </section>
             @endif
@@ -210,19 +162,22 @@
     @if ($canEdit)
         <div class="modal fade" id="editDeviceModal" tabindex="-1" aria-hidden="true">
             <div class="modal-dialog modal-lg">
-                <form class="modal-content" method="post" action="{{ route('devices.update', $device) }}">
+                <form class="modal-content dv-device-form" method="post" action="{{ route('devices.update', $device) }}">
                     @csrf
                     @method('put')
                     <div class="modal-header">
-                        <h5 class="modal-title">Edit device</h5>
+                        <div>
+                            <h5 class="modal-title">{{ __('Edit device') }}</h5>
+                            <p class="dv-modal-lead">{{ $device->name }}</p>
+                        </div>
                         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
-                        @include('operations.devices._fields', ['device' => $device, 'bindOld' => $errors->any()])
+                        @include('operations.devices._fields', ['device' => $device, 'bindOld' => false])
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
-                        <button class="btn pr" type="submit">Save changes</button>
+                        <button class="btn pr" type="submit">{{ __('Save changes') }}</button>
                     </div>
                 </form>
             </div>
@@ -270,6 +225,7 @@
 @endsection
 
 @include('operations.devices._sync')
+@include('operations.devices._manage')
 
 @push('scripts')
     <script>

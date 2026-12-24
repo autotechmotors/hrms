@@ -6825,7 +6825,16 @@ html[data-theme="dark"] .lv-row-pending {
 }
 
 .dv-fields label {
-  min-width: 0
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--mu);
+  font-size: 12px;
+  font-weight: 600
+}
+
+.dv-fields .in {
+  width: 100%
 }
 
 .dv-conn {
@@ -7416,6 +7425,93 @@ html[data-theme="dark"] .lv-row-pending {
   display: inline
 }
 
+.dv-tile {
+  align-items: start
+}
+
+.dv-tile-ops {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 420px
+}
+
+.dv-form {
+  display: grid;
+  gap: 16px
+}
+
+.dv-form-sec {
+  padding: 14px;
+  border: 1px solid var(--bd);
+  border-radius: 14px;
+  background: #fff
+}
+
+.dv-form-sec h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 650
+}
+
+.dv-form-hint,
+.dv-modal-lead {
+  margin: 0 0 12px;
+  color: var(--mu);
+  font-size: 12.5px
+}
+
+.dv-modal-lead {
+  margin: 2px 0 0
+}
+
+.dv-fact-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 14px
+}
+
+.dv-fact-grid span {
+  display: block;
+  color: var(--mu);
+  font-size: 11px;
+  font-weight: 600
+}
+
+.dv-fact-grid b {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 650;
+  word-break: break-word
+}
+
+.dv-show-card {
+  padding: 16px 18px 18px;
+  display: grid;
+  gap: 14px
+}
+
+.dv-show-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start
+}
+
+.dv-show-head h2 {
+  margin: 0;
+  font-size: 18px
+}
+
+.dv-show-head p {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 12.5px
+}
+
+.modal-header .dv-modal-lead {
+  font-weight: 500
+}
+
 .dv-empty {
   text-align: center;
   padding: 48px 20px 40px;
@@ -7469,6 +7565,7 @@ html[data-theme="dark"] .lv-row-pending {
 @media(max-width:700px) {
 
   .dv-fields,
+  .dv-fact-grid,
   .dv-transfer-form {
     grid-template-columns: 1fr
   }
@@ -7501,7 +7598,8 @@ html[data-theme="dark"] .lv-row-pending {
   }
 
   .dv-tile-ops {
-    justify-content: flex-end;
+    justify-content: flex-start;
+    max-width: none;
     border-top: 1px solid var(--bd);
     padding-top: 8px;
     margin-top: 2px

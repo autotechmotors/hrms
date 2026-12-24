@@ -33,8 +33,13 @@ class DeviceEnrollTest extends TestCase
             ->get(route('devices.index'))
             ->assertOk()
             ->assertSee('Add device')
-            ->assertSee('Actions')
+            ->assertSee('View')
+            ->assertSee('Edit')
+            ->assertSee('Delete')
+            ->assertSee('Office IP')
             ->assertSee('Hikvision')
+            ->assertDontSee('name="model"', false)
+            ->assertDontSee('name="serial"', false)
             ->assertSee('editDevice'.$device->id, false)
             ->assertSee(route('devices.destroy', $device), false);
 
@@ -46,7 +51,7 @@ class DeviceEnrollTest extends TestCase
             ->assertSee('Edit device')
             ->assertSee('Delete device')
             ->assertSee('Connection')
-            ->assertSee('Hikvision ISAPI');
+            ->assertSee('Office IP');
 
         $this->put(route('devices.update', $device), [
             'name' => 'Main gate',
@@ -61,5 +66,32 @@ class DeviceEnrollTest extends TestCase
         $this->delete(route('devices.destroy', $device))
             ->assertRedirect(route('devices.index'));
         $this->assertDatabaseMissing('devices', ['id' => $device->id]);
+    }
+
+    public function test_add_device_keeps_only_the_connection_fields(): void
+    {
+        $org = $this->makeCompany('DVA');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $this->actingAsScoped($hr)
+            ->post(route('devices.store'), [
+                'name' => 'IN door',
+                'place' => 'Gate',
+                'gate_kind' => 'in',
+                'register_id' => 'HIK1921681156',
+                'lan_ip' => '192.168.1.156',
+                'port' => 80,
+                'username' => 'admin',
+                'password' => 'secret',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $device = Device::query()->where('name', 'IN door')->first();
+        $this->assertNotNull($device);
+        $this->assertSame('in', $device->punch_role);
+        $this->assertSame('192.168.1.156', $device->lan_ip);
+        $this->assertNull($device->model);
+        $this->assertNull($device->serial);
     }
 }

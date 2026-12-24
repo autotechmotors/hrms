@@ -14,12 +14,12 @@
     <div class="ph">
         <div>
             <h1>{{ __('Devices') }}</h1>
-            <p>Register Hikvision terminals, enroll people, and keep attendance punches in HRMS.</p>
+            <p>{{ __('Register Hikvision terminals, enroll people, and keep attendance punches in HRMS.') }}</p>
         </div>
         @if ($canEdit)
             <div class="ac">
                 <button class="btn pr" type="button" data-bs-toggle="modal" data-bs-target="#addDeviceModal">
-                    <x-i name="plus" :size="14" />Add device
+                    <x-i name="plus" :size="14" />{{ __('Add device') }}
                 </button>
             </div>
         @endif
@@ -200,7 +200,7 @@
             <header class="dv-list-head">
                 <div>
                     <h3>{{ __('All devices') }}</h3>
-                    <p>{{ $devices->count() }} {{ \Illuminate\Support\Str::plural('terminal', $devices->count()) }} · live machine counts load automatically</p>
+                    <p>{{ $devices->count() }} {{ $devices->count() === 1 ? __('terminal') : __('terminals') }} · {{ __('View, edit, or delete a terminal from its row.') }}</p>
                 </div>
                 @if ($hikvisionDevices->isNotEmpty())
                     <button class="btn" type="button" id="dvRefreshCounts">
@@ -209,114 +209,10 @@
                 @endif
             </header>
 
-            @if ($devices->isEmpty())
-                <div class="dv-empty">
-                    <span class="dv-mark lg"><x-i name="cpu" :size="26" /></span>
-                    <h4>No devices yet</h4>
-                    <p>Add your first Hikvision terminal, then enroll employees from the device page.</p>
-                    @if ($canEdit)
-                        <button class="btn pr" type="button" data-bs-toggle="modal" data-bs-target="#addDeviceModal">
-                            <x-i name="plus" :size="14" />Add device
-                        </button>
-                    @endif
-                </div>
-            @else
-                <div class="dv-grid">
-                    @foreach ($devices as $device)
-                        @php
-                            $statusClass = $device->status === 'online' ? 'ok' : ($device->status === 'offline' ? 'er' : 'wn');
-                        @endphp
-                        <article class="dv-tile" data-device-id="{{ $device->id }}" data-device-role="{{ $device->punch_role }}" @if($device->isHikvision()) data-device-stats="{{ route('devices.stats', $device) }}" @endif>
-                            <a class="dv-tile-main" href="{{ route('devices.show', $device) }}">
-                                <span class="dv-mark sm"><x-i name="cpu" :size="18" /></span>
-                                <div class="dv-tile-copy">
-                                    <div class="dv-tile-top">
-                                        <h4>{{ $device->name }}</h4>
-                                        <span class="b {{ $statusClass }}" data-device-badge>{{ ucfirst($device->status) }}</span>
-                                    </div>
-                                    <p>{{ $device->place ?: 'No place' }} · {{ $device->brandLabel() }} · {{ $device->roleLabel() }} · {{ $device->port ? 'Port '.$device->port : 'Port 80' }}</p>
-                                    @if ($device->isHikvision())
-                                        <div class="dv-live-counts" data-device-counts>
-                                            <span class="dv-count-chip"><em>{{ __('Machine users') }}</em> <b data-count="users">…</b></span>
-                                            <span class="dv-count-chip"><em>{{ __('Faces') }}</em> <b data-count="faces">…</b></span>
-                                            <span class="dv-count-chip"><em>{{ __('Fingers') }}</em> <b data-count="fingers">…</b></span>
-                                            <span class="dv-count-chip is-muted"><em>{{ __('HRMS') }}</em> <b>{{ $device->users_count }}</b></span>
-                                        </div>
-                                    @endif
-                                    <div class="dv-tile-meta">
-                                        <span>{{ $device->users_count }} enrolled in HRMS</span>
-                                        <span>ID {{ $device->register_id ?: config('devices.register_id') }}</span>
-                                        <span data-device-checked>{{ \App\Support\Clock::dateTime($device->last_checked_at) }}</span>
-                                    </div>
-                                </div>
-                            </a>
-                            <div class="dv-tile-ops">
-                                <span class="visually-hidden">Actions</span>
-                                <a class="ib" href="{{ route('devices.show', $device) }}" title="Open"><x-i name="eye" :size="15" /></a>
-                                @if ($canEdit)
-                                    <form method="post" action="{{ route('devices.sync', $device) }}" data-sync="1" data-confirm="{{ __('Read everyone on this terminal into HRMS and copy them onto the other terminals? This can take several minutes.') }}">
-                                        @csrf
-                                        <button class="ib" type="submit" title="Sync people"><x-i name="reset" :size="15" /></button>
-                                    </form>
-                                    <button class="ib" type="button" title="{{ __('Edit') }}" data-bs-toggle="modal" data-bs-target="#editDevice{{ $device->id }}">
-                                        <x-i name="pen" :size="15" />
-                                    </button>
-                                    <form method="post" action="{{ route('devices.destroy', $device) }}" data-confirm="{{ __('Remove :name? People enrolled on it are removed from this list.', ['name' => $device->name]) }}">
-                                        @csrf
-                                        @method('delete')
-                                        <button class="ib er" type="submit" title="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
-                                    </form>
-                                @endif
-                            </div>
-                        </article>
-                    @endforeach
-                </div>
-            @endif
+            @include('operations.devices._list')
         </section>
     </div>
-
-    @if ($canEdit)
-        <div class="modal fade" id="addDeviceModal" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-lg">
-                <form class="modal-content" method="post" action="{{ route('devices.store') }}">
-                    @csrf
-                    <div class="modal-header">
-                        <h5 class="modal-title">Add device</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
-                    </div>
-                    <div class="modal-body">
-                        @include('operations.devices._fields', ['device' => null, 'bindOld' => $errors->any() && ! old('_method')])
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
-                        <button class="btn pr" type="submit">Add device</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
-        @foreach ($devices as $device)
-            <div class="modal fade" id="editDevice{{ $device->id }}" tabindex="-1" aria-hidden="true">
-                <div class="modal-dialog modal-lg">
-                    <form class="modal-content" method="post" action="{{ route('devices.update', $device) }}">
-                        @csrf
-                        @method('put')
-                        <div class="modal-header">
-                            <h5 class="modal-title">Edit {{ $device->name }}</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
-                        </div>
-                        <div class="modal-body">
-                            @include('operations.devices._fields', ['device' => $device, 'bindOld' => false])
-                        </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
-                            <button class="btn pr" type="submit">Save changes</button>
-                        </div>
-                    </form>
-                </div>
-            </div>
-        @endforeach
-    @endif
 @endsection
 
 @include('operations.devices._sync')
+@include('operations.devices._manage')
