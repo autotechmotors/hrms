@@ -183,7 +183,9 @@ class DeviceAttendanceTest extends TestCase
         $this->actingAsScoped($hr)
             ->get(route('attendance.show', ['employee' => $employee, 'date' => '2026-10-20']))
             ->assertOk()
-            ->assertSee('title="Edit"', false)
+            ->assertDontSee('title="Edit"', false)
+            ->assertSee('data-edit-clock="in"', false)
+            ->assertSee('id="attDayModal"', false)
             ->assertSee('title="Delete"', false);
 
         $this->post(route('attendance.day.update', $employee), [
@@ -192,9 +194,15 @@ class DeviceAttendanceTest extends TestCase
             'punch_out' => '18:00',
         ])->assertRedirect(route('attendance.show', ['employee' => $employee, 'date' => '2026-10-20']));
 
+        $this->postJson(route('attendance.day.update', $employee), [
+            'work_date' => '2026-10-20',
+            'punch_in' => '09:15',
+            'punch_out' => '18:05',
+        ])->assertOk()->assertJson(['message' => 'Attendance updated.']);
+
         $day = AttendanceDay::query()->where('employee_id', $employee->id)->whereDate('work_date', '2026-10-20')->firstOrFail();
-        $this->assertSame('09:00:00', (string) $day->punch_in);
-        $this->assertSame('18:00:00', (string) $day->punch_out);
+        $this->assertSame('09:15:00', (string) $day->punch_in);
+        $this->assertSame('18:05:00', (string) $day->punch_out);
         $this->assertDatabaseMissing('attendance_punches', ['external_key' => 'edit-in']);
 
         $this->delete(route('attendance.day.destroy', $employee), ['work_date' => '2026-10-20'])

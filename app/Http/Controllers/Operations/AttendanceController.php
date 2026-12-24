@@ -166,7 +166,7 @@ class AttendanceController extends Controller
         ]))->with('success', 'Punch saved.');
     }
 
-    public function updateDay(Request $request, Employee $employee, AttendanceCalculator $calculator): RedirectResponse
+    public function updateDay(Request $request, Employee $employee, AttendanceCalculator $calculator): RedirectResponse|JsonResponse
     {
         $this->authorizeAny('attendance.edit');
         $this->guardEmployee($employee);
@@ -176,19 +176,33 @@ class AttendanceController extends Controller
             'punch_out' => ['nullable', 'date_format:H:i'],
         ]);
         if (($data['punch_out'] ?? null) && ! ($data['punch_in'] ?? null)) {
-            return back()->with('error', 'Add the in time before the out time.');
+            return $this->dayEditFailed($request, __('Add the in time before the out time.'));
         }
         $employee->loadMissing('workHour');
         $night = ($employee->workHour?->shift_kind ?? 'day') === 'night';
         if (($data['punch_in'] ?? null) && ($data['punch_out'] ?? null) && $data['punch_out'] <= $data['punch_in'] && ! $night) {
-            return back()->with('error', 'Punch out must be after punch in.');
+            return $this->dayEditFailed($request, __('Punch out must be after punch in.'));
         }
 
         $this->replaceDay($employee, $data['work_date'], $data['punch_in'] ?? null, $data['punch_out'] ?? null, $calculator);
 
+        $message = ($data['punch_in'] ?? null) ? __('Attendance updated.') : __('Attendance for that date deleted.');
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['message' => $message]);
+        }
+
         return redirect()
             ->route('attendance.show', ['employee' => $employee, 'date' => $data['work_date']])
-            ->with('success', ($data['punch_in'] ?? null) ? 'Attendance updated.' : 'Attendance for that date deleted.');
+            ->with('success', $message);
+    }
+
+    private function dayEditFailed(Request $request, string $message): RedirectResponse|JsonResponse
+    {
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['message' => $message], 422);
+        }
+
+        return back()->with('error', $message);
     }
 
     public function destroyDay(Request $request, Employee $employee, AttendanceCalculator $calculator): RedirectResponse

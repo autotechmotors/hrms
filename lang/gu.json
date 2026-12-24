@@ -807,5 +807,21 @@
     "No place": "સ્થળ નથી",
     "enrolled in HRMS": "HRMSમાં નોંધાયેલ",
     "terminal": "મશીન",
-    "terminals": "મશીનો"
+    "terminals": "મશીનો",
+    "Double-click to edit": "સંપાદિત કરવા ડબલ-ક્લિક કરો",
+    "Edit attendance": "હાજરી સંપાદિત કરો",
+    "Hour": "કલાક",
+    "Minute": "મિનિટ",
+    "AM / PM": "AM / PM",
+    "In hour": "ઇન કલાક",
+    "In minute": "ઇન મિનિટ",
+    "In AM or PM": "ઇન AM અથવા PM",
+    "Out hour": "આઉટ કલાક",
+    "Out minute": "આઉટ મિનિટ",
+    "Out AM or PM": "આઉટ AM અથવા PM",
+    "Enter a time from 1:00 to 12:59, then pick AM or PM.": "1:00 થી 12:59 સુધીનો સમય લખો, પછી AM અથવા PM પસંદ કરો.",
+    "Attendance could not be saved.": "હાજરી સાચવી શકાઈ નથી.",
+    "Attendance for that date deleted.": "તે તારીખની હાજરી કાઢી.",
+    "Add the in time before the out time.": "આઉટ સમય પહેલાં ઇન સમય ઉમેરો.",
+    "Punch out must be after punch in.": "પંચ આઉટ, પંચ ઇન પછી હોવું જોઈએ."
 }

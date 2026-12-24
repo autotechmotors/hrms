@@ -807,5 +807,21 @@
     "No place": "स्थान नहीं",
     "enrolled in HRMS": "HRMS में दर्ज",
     "terminal": "मशीन",
-    "terminals": "मशीनें"
+    "terminals": "मशीनें",
+    "Double-click to edit": "बदलने के लिए डबल-क्लिक करें",
+    "Edit attendance": "हाज़िरी बदलें",
+    "Hour": "घंटा",
+    "Minute": "मिनट",
+    "AM / PM": "AM / PM",
+    "In hour": "इन घंटा",
+    "In minute": "इन मिनट",
+    "In AM or PM": "इन AM या PM",
+    "Out hour": "आउट घंटा",
+    "Out minute": "आउट मिनट",
+    "Out AM or PM": "आउट AM या PM",
+    "Enter a time from 1:00 to 12:59, then pick AM or PM.": "1:00 से 12:59 तक का समय लिखें, फिर AM या PM चुनें।",
+    "Attendance could not be saved.": "हाज़िरी सहेजी नहीं जा सकी।",
+    "Attendance for that date deleted.": "उस तारीख की हाज़िरी हटाई गई।",
+    "Add the in time before the out time.": "आउट समय से पहले इन समय जोड़ें।",
+    "Punch out must be after punch in.": "पंच आउट, पंच इन के बाद होना चाहिए।"
 }

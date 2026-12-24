@@ -28,6 +28,8 @@ A stack of cards, not a squeezed table. Each card:
 - Photo zoom when a punch image exists
 - Edit only with the edit permission
 
+One person’s attendance record has no Edit button. With `attendance.edit`, double-click In or Out. The popup fills the current hour, minute, and AM/PM. Save uses AJAX and the page stays put.
+
 The signed-in person sees their own attendance and every person below them in the parent line, including people whose direct parent is a manager further down. Super Admin and HR Admin see the company. "All employees" means that `visibleTo` set. The tree is `docs/employees/PARENT-ROLE.md`.
 
 ## Code

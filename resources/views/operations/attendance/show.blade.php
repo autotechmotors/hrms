@@ -93,8 +93,8 @@
                                 <tr class="att-day {{ $day['date'] === $selected ? 'is-on' : '' }}"
                                     data-date="{{ $day['date'] }}" tabindex="0">
                                     <td>{{ $day['label'] }}</td>
-                                    <td class="att-time js-in">{{ $day['in'] ?: '—' }}</td>
-                                    <td class="att-time js-out">{{ $day['out'] ?: '—' }}</td>
+                                    <td class="att-time js-in{{ $canEdit ? ' att-clock' : '' }}" @if ($canEdit) data-edit-clock="in" title="{{ __('Double-click to edit') }}" @endif>{{ $day['in'] ?: '—' }}</td>
+                                    <td class="att-time js-out{{ $canEdit ? ' att-clock' : '' }}" @if ($canEdit) data-edit-clock="out" title="{{ __('Double-click to edit') }}" @endif>{{ $day['out'] ?: '—' }}</td>
                                     <td class="js-gate">@include('operations.attendance._gate_button', [
                                         'passes' => $day['passes'] ?? [],
                                     ])</td>
@@ -109,11 +109,6 @@
                                     </td>
                                     @if ($canEdit)
                                         <td class="att-act">
-                                            <button type="button" class="ib" title="{{ __('Edit') }}" data-edit-day
-                                                data-date="{{ $day['date'] }}" data-label="{{ $day['label'] }}"
-                                                data-in="{{ $day['in_input'] }}" data-out="{{ $day['out_input'] }}">
-                                                <x-i name="pen" :size="14" />
-                                            </button>
                                             <form method="post" action="{{ route('attendance.day.destroy', $employee) }}"
                                                 data-confirm="{{ __('Delete attendance for :day?', ['day' => $day['label']]) }}">
                                                 @csrf
@@ -164,8 +159,8 @@
                                 </figcaption>
                             </figure>
                             <div class="att-times">
-                                <div><small>In</small><b>{{ $open['in'] ?: '—' }}</b></div>
-                                <div><small>Out</small><b>{{ $open['out'] ?: '—' }}</b></div>
+                                <div @if ($canEdit) class="att-clock" data-edit-clock="in" title="{{ __('Double-click to edit') }}" @endif><small>In</small><b>{{ $open['in'] ?: '—' }}</b></div>
+                                <div @if ($canEdit) class="att-clock" data-edit-clock="out" title="{{ __('Double-click to edit') }}" @endif><small>Out</small><b>{{ $open['out'] ?: '—' }}</b></div>
                                 <div><small>Gate pass</small><b>@include('operations.attendance._gate_button', [
                                     'passes' => $open['passes'] ?? [],
                                 ])</b></div>
@@ -202,7 +197,7 @@
                             @if ($open['punches'])
                                 <ul class="att-log">
                                     @foreach ($open['punches'] as $punch)
-                                        <li><span>{{ $punch['time'] }}</span><span>{{ $punch['direction'] }}</span></li>
+                                        <li @if ($canEdit) class="att-clock" data-edit-clock="{{ strtolower($punch['direction']) === 'out' ? 'out' : 'in' }}" title="{{ __('Double-click to edit') }}" @endif><span>{{ $punch['time'] }}</span><span>{{ $punch['direction'] }}</span></li>
                                     @endforeach
                                 </ul>
                             @endif
@@ -223,20 +218,56 @@
                     @csrf
                     <input type="hidden" name="work_date" id="attDayDate">
                     <div class="modal-header">
-                        <h5 class="modal-title" id="attDayTitle">Edit attendance</h5>
+                        <h5 class="modal-title" id="attDayTitle">{{ __('Edit attendance') }}</h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"
                             aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body att-modal-body">
                         <p class="att-modal-date" id="attDayLabel"></p>
+                        <input type="hidden" name="punch_in" id="attDayIn">
+                        <input type="hidden" name="punch_out" id="attDayOut">
                         <div class="att-time-grid">
                             <div>
-                                <label class="form-label" for="attDayIn">In</label>
-                                <input class="in w-100" type="time" name="punch_in" id="attDayIn">
+                                <label class="form-label">{{ __('In') }}</label>
+                                <div class="att-ampm" data-clock="in">
+                                    <label>
+                                        <span>{{ __('Hour') }}</span>
+                                        <input class="in" type="number" data-part="hour" min="1" max="12" inputmode="numeric" placeholder="—" aria-label="{{ __('In hour') }}">
+                                    </label>
+                                    <span class="att-ampm-colon">:</span>
+                                    <label>
+                                        <span>{{ __('Minute') }}</span>
+                                        <input class="in" type="number" data-part="minute" min="0" max="59" inputmode="numeric" aria-label="{{ __('In minute') }}">
+                                    </label>
+                                    <label>
+                                        <span>{{ __('AM / PM') }}</span>
+                                        <select class="in" data-part="ampm" data-native aria-label="{{ __('In AM or PM') }}">
+                                            <option value="AM">AM</option>
+                                            <option value="PM">PM</option>
+                                        </select>
+                                    </label>
+                                </div>
                             </div>
                             <div>
-                                <label class="form-label" for="attDayOut">Out</label>
-                                <input class="in w-100" type="time" name="punch_out" id="attDayOut">
+                                <label class="form-label">{{ __('Out') }}</label>
+                                <div class="att-ampm" data-clock="out">
+                                    <label>
+                                        <span>{{ __('Hour') }}</span>
+                                        <input class="in" type="number" data-part="hour" min="1" max="12" inputmode="numeric" placeholder="—" aria-label="{{ __('Out hour') }}">
+                                    </label>
+                                    <span class="att-ampm-colon">:</span>
+                                    <label>
+                                        <span>{{ __('Minute') }}</span>
+                                        <input class="in" type="number" data-part="minute" min="0" max="59" inputmode="numeric" aria-label="{{ __('Out minute') }}">
+                                    </label>
+                                    <label>
+                                        <span>{{ __('AM / PM') }}</span>
+                                        <select class="in" data-part="ampm" data-native aria-label="{{ __('Out AM or PM') }}">
+                                            <option value="AM">AM</option>
+                                            <option value="PM">PM</option>
+                                        </select>
+                                    </label>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -300,11 +331,7 @@
 
             function actions(day) {
                 if (root.getAttribute('data-can-edit') !== '1') return '';
-                return '<button type="button" class="ib" title="Edit" data-edit-day data-date="' + day.date +
-                    '" data-label="' + day.label + '" data-in="' + (day.in_input || '') + '" data-out="' + (day
-                        .out_input || '') +
-                    '"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>' +
-                    '<form method="post" action="' + root.getAttribute('data-delete') + '" data-confirm="' +
+                return '<form method="post" action="' + root.getAttribute('data-delete') + '" data-confirm="' +
                     deleteConfirm.replace(':day', day.label).replace(/"/g, '&quot;') + '">' +
                     '<input type="hidden" name="_token" value="' + root.getAttribute('data-csrf') + '">' +
                     '<input type="hidden" name="_method" value="DELETE">' +
@@ -339,13 +366,18 @@
                     '"><img src="' + day.in_photo + '" alt="Entry photo"></button>' :
                     '<p class="ed-empty">No entry photo for this date.</p>';
                 const note = day.in_note ? ' · ' + day.in_note : '';
+                const canEdit = root.getAttribute('data-can-edit') === '1';
+                const clockAttr = function(side) {
+                    return canEdit ? ' class="att-clock" data-edit-clock="' + side + '" title="' + @json(__('Double-click to edit')) + '"' : '';
+                };
                 const rows = (day.punches || []).map(function(punch) {
-                    return '<li><span>' + punch.time + '</span><span>' + punch.direction + '</span></li>';
+                    const side = String(punch.direction || '').toLowerCase() === 'out' ? 'out' : 'in';
+                    return '<li' + clockAttr(side) + '><span>' + punch.time + '</span><span>' + punch.direction + '</span></li>';
                 }).join('');
                 return '<figure class="att-entry">' + picture + '<figcaption><b>Entry</b><span>' + text(day.in) + note +
                     '</span></figcaption></figure>' +
-                    '<div class="att-times"><div><small>In</small><b>' + text(day.in) +
-                    '</b></div><div><small>Out</small><b>' + text(day.out) +
+                    '<div class="att-times"><div' + clockAttr('in') + '><small>In</small><b>' + text(day.in) +
+                    '</b></div><div' + clockAttr('out') + '><small>Out</small><b>' + text(day.out) +
                     '</b></div><div><small>Gate pass</small><b>' + window.gateHtml(day.passes) +
                     '</b></div><div><small>Worked</small><b>' + text(day.worked) +
                     '</b></div><div><small>Overtime</small><b>' + text(day.overtime) + '</b></div></div>' +
@@ -406,6 +438,15 @@
                     row.children[0].textContent = day.label;
                     cell(row, '.js-in', text(day.in));
                     cell(row, '.js-out', text(day.out));
+                    if (root.getAttribute('data-can-edit') === '1') {
+                        ['.js-in', '.js-out'].forEach(function(sel) {
+                            const clock = row.querySelector(sel);
+                            if (!clock) return;
+                            clock.classList.add('att-clock');
+                            clock.setAttribute('data-edit-clock', sel === '.js-out' ? 'out' : 'in');
+                            clock.setAttribute('title', @json(__('Double-click to edit')));
+                        });
+                    }
                     cell(row, '.js-gate', window.gateHtml(day.passes));
                     cell(row, '.js-ot', text(day.overtime));
                     const worked = row.querySelector('.js-worked');
@@ -466,20 +507,108 @@
                     .done(apply);
             }
 
-            $('#attDays').on('click', '[data-edit-day]', function(event) {
-                event.preventDefault();
-                event.stopPropagation();
-                const button = this;
-                document.getElementById('attDayDate').value = button.getAttribute('data-date') || '';
-                document.getElementById('attDayLabel').textContent = button.getAttribute('data-label') || '';
-                document.getElementById('attDayIn').value = button.getAttribute('data-in') || '';
-                document.getElementById('attDayOut').value = button.getAttribute('data-out') || '';
+            function clockValue(side) {
+                const box = document.querySelector('#attDayModal [data-clock="' + side + '"]');
+                if (!box) return '';
+                const hourRaw = String(box.querySelector('[data-part="hour"]').value || '').trim();
+                const minuteRaw = String(box.querySelector('[data-part="minute"]').value || '').trim();
+                if (!hourRaw) return '';
+                const hour = parseInt(hourRaw, 10);
+                const minute = minuteRaw === '' ? 0 : parseInt(minuteRaw, 10);
+                if (!(hour >= 1 && hour <= 12) || !(minute >= 0 && minute <= 59)) return null;
+                const ampm = box.querySelector('[data-part="ampm"]').value;
+                let hour24 = hour % 12;
+                if (ampm === 'PM') hour24 += 12;
+                return String(hour24).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
+            }
+
+            function setClock(side, value) {
+                const box = document.querySelector('#attDayModal [data-clock="' + side + '"]');
+                if (!box) return;
+                const hourInput = box.querySelector('[data-part="hour"]');
+                const minuteInput = box.querySelector('[data-part="minute"]');
+                const ampmSelect = box.querySelector('[data-part="ampm"]');
+                if (!value || !/^\d{2}:\d{2}$/.test(value)) {
+                    hourInput.value = '';
+                    minuteInput.value = '';
+                    ampmSelect.value = 'AM';
+                    return;
+                }
+                const parts = value.split(':');
+                let hour = parseInt(parts[0], 10);
+                const ampm = hour >= 12 ? 'PM' : 'AM';
+                hour = hour % 12;
+                if (hour === 0) hour = 12;
+                hourInput.value = String(hour);
+                minuteInput.value = String(parseInt(parts[1], 10));
+                ampmSelect.value = ampm;
+            }
+
+            function openDayEditor(date, focus) {
+                if (root.getAttribute('data-can-edit') !== '1') return;
+                const day = findDay(date);
+                if (!day) return;
+                document.getElementById('attDayDate').value = day.date;
+                document.getElementById('attDayLabel').textContent = day.label || day.date;
+                setClock('in', day.in_input || '');
+                setClock('out', day.out_input || '');
                 const modal = document.getElementById('attDayModal');
                 if (modal && window.bootstrap) bootstrap.Modal.getOrCreateInstance(modal).show();
+                const focusBox = document.querySelector('#attDayModal [data-clock="' + (focus === 'out' ? 'out' : 'in') + '"] [data-part="hour"]');
+                if (focusBox) setTimeout(function() { focusBox.focus(); }, 200);
+            }
+
+            $('#attDays').on('dblclick', '[data-edit-clock]', function(event) {
+                event.preventDefault();
+                event.stopPropagation();
+                const row = this.closest('tr[data-date]');
+                openDayEditor(row ? row.getAttribute('data-date') : state.selected, this.getAttribute('data-edit-clock'));
+            });
+            $('#attDetail').on('dblclick', '[data-edit-clock]', function(event) {
+                event.preventDefault();
+                event.stopPropagation();
+                openDayEditor(state.selected, this.getAttribute('data-edit-clock'));
+            });
+
+            $('#attDayForm').on('submit', function(event) {
+                event.preventDefault();
+                const form = this;
+                const punchIn = clockValue('in');
+                const punchOut = clockValue('out');
+                if (punchIn === null || punchOut === null) {
+                    if (window.toast) window.toast(@json(__('Enter a time from 1:00 to 12:59, then pick AM or PM.')), 'er');
+                    return;
+                }
+                document.getElementById('attDayIn').value = punchIn;
+                document.getElementById('attDayOut').value = punchOut;
+                const button = form.querySelector('[type="submit"]');
+                if (button) button.disabled = true;
+                $.ajax({
+                    url: form.action,
+                    method: 'POST',
+                    data: $(form).serialize(),
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    }
+                }).done(function(payload) {
+                    const modal = document.getElementById('attDayModal');
+                    if (modal && window.bootstrap) bootstrap.Modal.getOrCreateInstance(modal).hide();
+                    if (window.toast) window.toast(payload.message || @json(__('Attendance updated.')), 'ok');
+                    state.since = '';
+                    refresh();
+                }).fail(function(xhr) {
+                    const errors = xhr.responseJSON && xhr.responseJSON.errors;
+                    const first = errors ? Object.values(errors)[0][0] : null;
+                    const message = first || (xhr.responseJSON && xhr.responseJSON.message) || @json(__('Attendance could not be saved.'));
+                    if (window.toast) window.toast(message, 'er');
+                }).always(function() {
+                    if (button) button.disabled = false;
+                });
             });
 
             $('#attDays').on('click', 'tr[data-date]', function(event) {
-                if (event.target.closest('[data-photo], [data-edit-day], form, button')) return;
+                if (event.target.closest('[data-photo], [data-edit-clock], form, button')) return;
                 state.selected = this.getAttribute('data-date');
                 const url = new URL(window.location.href);
                 url.searchParams.set('date', state.selected);
