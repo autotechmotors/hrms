@@ -68,6 +68,42 @@ class EmployeeHierarchyTreeTest extends TestCase
         $deptNode = collect($payload['departments'])->firstWhere('department_name', 'Dept');
         $this->assertSame(2, $deptNode['total']);
         $this->assertSame(['Director', 'Manager'], collect($deptNode['roles'])->pluck('role_name')->all());
+        $this->assertTrue($payload['can_see_blocked']);
+        $this->assertSame(4, $payload['groups']['all']['total']);
+        $this->assertSame(4, $payload['groups']['active']['total']);
+        $this->assertSame(0, $payload['groups']['inactive']['total']);
+        $this->assertSame(['Director', 'Manager'], collect($payload['groups']['all']['roles'])->pluck('role_name')->all());
+
+        $blocked = $this->makeEmployee($org, 'ATBLK1');
+        $blocked->forceFill(['role_id' => $managerRole->id, 'department_id' => $org['department']->id, 'is_blocked' => true])->save();
+
+        $blockedPayload = $this->actingAsScoped($hr)
+            ->getJson(route('employees.sidebar-tree'))
+            ->assertOk()
+            ->json();
+        $this->assertSame(5, $blockedPayload['groups']['all']['total']);
+        $this->assertSame(4, $blockedPayload['groups']['active']['total']);
+        $this->assertSame(1, $blockedPayload['groups']['inactive']['total']);
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['blocked' => 1, 'partial' => 1]))
+            ->assertOk()
+            ->assertSee('data-copy="ATBLK1"', false)
+            ->assertDontSee('data-copy="ATMGR1"', false);
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('id="navEmpTreeToggle" aria-expanded="false"', false);
+
+        $manager = $this->makeUser('manager', $org['company']);
+        $managerTree = $this->actingAsScoped($manager)
+            ->getJson(route('employees.sidebar-tree'))
+            ->assertOk()
+            ->json();
+        $this->assertFalse($managerTree['can_see_blocked']);
+        $this->assertArrayNotHasKey('inactive', $managerTree['groups']);
+        $this->assertSame(4, $managerTree['groups']['all']['total']);
 
         // Filtering employees.index by department_id and role_id returns only ATMGR2 (total = 1),
         // while ATDIR1 only appears inside ATMGR2's Parent column, not as an employee row.

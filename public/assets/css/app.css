@@ -16377,6 +16377,27 @@ html[data-theme="dark"] .oc-team-grid {
   flex: none
 }
 
+.nv-status + .nv-status {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--bd)
+}
+
+.nv-status .nv-role-link {
+  font-weight: 650;
+  color: var(--tx)
+}
+
+.nv-status-active > .nv-role-group > .nv-role-row > .nv-role-link .nv-node-cnt {
+  background: var(--oks);
+  color: var(--ok)
+}
+
+.nv-status-inactive > .nv-role-group > .nv-role-row > .nv-role-link .nv-node-cnt {
+  background: var(--ers);
+  color: var(--er)
+}
+
 .nv-all-group {
   margin-top: 3px;
   padding-top: 3px;

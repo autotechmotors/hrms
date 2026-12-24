@@ -1107,14 +1107,45 @@ class EmployeeController extends Controller
     {
         $this->authorize('viewAny', Employee::class);
 
+        $user = $request->user();
+        $canSeeBlocked = app(AccessScope::class)->seesBlocked($user);
         $rows = Employee::query()
-            ->visibleTo($request->user())
+            ->visibleTo($user)
             ->whereNotNull('role_id')
             ->whereNotNull('department_id')
             ->with(['role:id,name,slug,has_parent,has_child,is_active', 'department:id,name,code'])
-            ->get(['id', 'role_id', 'department_id']);
+            ->get(['id', 'role_id', 'department_id', 'is_blocked']);
 
-        $grouped = [];
+        $visible = Employee::query()->visibleTo($user);
+        $allTotal = (clone $visible)->count();
+        $activeTotal = (clone $visible)->where('is_blocked', false)->count();
+        $inactiveTotal = $canSeeBlocked ? (clone $visible)->where('is_blocked', true)->count() : 0;
+
+        $groups = [
+            'active' => $this->sidebarGroup($rows->where('is_blocked', false), '0', $activeTotal),
+            'all' => $this->sidebarGroup($rows, null, $allTotal),
+        ];
+        if ($canSeeBlocked) {
+            $groups['inactive'] = $this->sidebarGroup($rows->where('is_blocked', true), '1', $inactiveTotal);
+        }
+
+        return response()->json([
+            'can_see_blocked' => $canSeeBlocked,
+            'groups' => $groups,
+            'departments' => $groups['all']['departments'],
+            'total_employees' => $allTotal,
+            'all_employees_url' => route('employees.index'),
+        ]);
+    }
+
+    /**
+     * @param  Collection<int, Employee>  $rows
+     * @return array{total: int, blocked: ?string, url: string, departments: list<array<string, mixed>>, roles: list<array<string, mixed>>}
+     */
+    private function sidebarGroup(Collection $rows, ?string $blocked, int $total): array
+    {
+        $departments = [];
+        $roles = [];
         foreach ($rows as $row) {
             $role = $row->role;
             $department = $row->department;
@@ -1122,53 +1153,109 @@ class EmployeeController extends Controller
                 continue;
             }
             $deptId = (int) $department->id;
-            if (! isset($grouped[$deptId])) {
-                $grouped[$deptId] = [
+            $roleId = (int) $role->id;
+            if (! isset($departments[$deptId])) {
+                $departments[$deptId] = [
                     'department_id' => $deptId,
                     'department_name' => $department->name,
                     'department_code' => $department->code,
                     'total' => 0,
-                    'url' => route('employees.index', ['department_id' => $deptId]),
+                    'url' => $this->employeeFilterUrl(['blocked' => $blocked, 'department_id' => $deptId]),
                     'roles' => [],
                 ];
             }
-            $grouped[$deptId]['total']++;
-
-            $roleId = (int) $role->id;
-            if (! isset($grouped[$deptId]['roles'][$roleId])) {
-                $grouped[$deptId]['roles'][$roleId] = [
+            $departments[$deptId]['total']++;
+            if (! isset($departments[$deptId]['roles'][$roleId])) {
+                $departments[$deptId]['roles'][$roleId] = [
                     'role_id' => $roleId,
                     'role_name' => $role->name,
                     'role_slug' => $role->slug,
                     'tier' => $this->roleHierarchyTier($role),
                     'count' => 0,
-                    'url' => route('employees.index', ['department_id' => $deptId, 'role_id' => $roleId]),
+                    'url' => $this->employeeFilterUrl(['blocked' => $blocked, 'department_id' => $deptId, 'role_id' => $roleId]),
                 ];
             }
-            $grouped[$deptId]['roles'][$roleId]['count']++;
+            $departments[$deptId]['roles'][$roleId]['count']++;
+
+            if (! isset($roles[$roleId])) {
+                $roles[$roleId] = [
+                    'role_id' => $roleId,
+                    'role_name' => $role->name,
+                    'role_slug' => $role->slug,
+                    'tier' => $this->roleHierarchyTier($role),
+                    'count' => 0,
+                    'url' => $this->employeeFilterUrl(['blocked' => $blocked, 'role_id' => $roleId]),
+                    'departments' => [],
+                ];
+            }
+            $roles[$roleId]['count']++;
+            if (! isset($roles[$roleId]['departments'][$deptId])) {
+                $roles[$roleId]['departments'][$deptId] = [
+                    'department_id' => $deptId,
+                    'department_name' => $department->name,
+                    'count' => 0,
+                    'url' => $this->employeeFilterUrl(['blocked' => $blocked, 'department_id' => $deptId, 'role_id' => $roleId]),
+                ];
+            }
+            $roles[$roleId]['departments'][$deptId]['count']++;
         }
 
-        usort($grouped, fn (array $a, array $b) => strcasecmp($a['department_name'], $b['department_name']));
-
-        $departments = array_map(function (array $entry): array {
-            $roles = array_values($entry['roles']);
-            usort($roles, fn (array $a, array $b) => ($a['tier'] <=> $b['tier']) ?: strcasecmp($a['role_name'], $b['role_name']));
-            $entry['roles'] = array_map(function (array $roleEntry): array {
-                unset($roleEntry['tier']);
-
-                return $roleEntry;
-            }, $roles);
+        $departmentList = array_values($departments);
+        usort($departmentList, fn (array $a, array $b) => strcasecmp($a['department_name'], $b['department_name']));
+        $departmentList = array_map(function (array $entry): array {
+            $entry['roles'] = $this->sortedRoleEntries($entry['roles']);
 
             return $entry;
-        }, $grouped);
+        }, $departmentList);
 
-        $totalEmployees = Employee::query()->visibleTo($request->user())->count();
+        $roleList = $this->sortedRoleEntries($roles);
+        $roleList = array_map(function (array $entry): array {
+            $departments = array_values($entry['departments']);
+            usort($departments, fn (array $a, array $b) => strcasecmp($a['department_name'], $b['department_name']));
+            $entry['departments'] = $departments;
 
-        return response()->json([
-            'departments' => $departments,
-            'total_employees' => $totalEmployees,
-            'all_employees_url' => route('employees.index'),
-        ]);
+            return $entry;
+        }, $roleList);
+
+        return [
+            'total' => $total,
+            'blocked' => $blocked,
+            'url' => $this->employeeFilterUrl(['blocked' => $blocked]),
+            'departments' => $departmentList,
+            'roles' => $roleList,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $roles
+     * @return list<array<string, mixed>>
+     */
+    private function sortedRoleEntries(array $roles): array
+    {
+        $list = array_values($roles);
+        usort($list, fn (array $a, array $b) => ($a['tier'] <=> $b['tier']) ?: strcasecmp($a['role_name'], $b['role_name']));
+
+        return array_map(function (array $roleEntry): array {
+            unset($roleEntry['tier']);
+
+            return $roleEntry;
+        }, $list);
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     */
+    private function employeeFilterUrl(array $query): string
+    {
+        $clean = [];
+        foreach ($query as $key => $value) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+            $clean[$key] = $value;
+        }
+
+        return route('employees.index', $clean);
     }
 
     public function assignedTeam(Request $request, Employee $employee): JsonResponse
@@ -1341,6 +1428,7 @@ class EmployeeController extends Controller
             ->visibleTo($request->user())
             ->when($request->filled('role_id'), fn ($query) => $query->where('role_id', $request->integer('role_id')))
             ->when($request->filled('department_id'), fn ($query) => $query->where('department_id', $request->integer('department_id')))
+            ->when(in_array((string) $request->input('blocked'), ['0', '1'], true), fn ($query) => $query->where('is_blocked', $request->input('blocked') === '1'))
             ->when($request->filled('employment_status_id'), fn ($query) => $query->where('employment_status_id', $request->integer('employment_status_id')))
             ->when($request->filled('q'), fn ($query) => $query->search((string) $request->input('q')));
     }

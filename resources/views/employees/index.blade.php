@@ -24,6 +24,7 @@
 
     <section class="card el" id="employeeList" data-url="{{ route('employees.index') }}">
         <form class="tbar el-bar" id="employeeFilters" data-ajax-filter method="get" action="{{ route('employees.index') }}">
+            <input type="hidden" name="blocked" value="{{ in_array((string) request('blocked'), ['0', '1'], true) ? request('blocked') : '' }}">
             <div class="el-find">
                 <div class="sr el-search">
                     <span><x-i name="search" /></span>
@@ -412,7 +413,8 @@
             if (typeof window.__hrmsSyncSidebarEmployeeTree === 'function') {
                 window.__hrmsSyncSidebarEmployeeTree(
                     form.find('[name="role_id"]').val(),
-                    form.find('[name="department_id"]').val()
+                    form.find('[name="department_id"]').val(),
+                    form.find('[name="blocked"]').val()
                 );
             }
         }).fail(function (xhr) {
@@ -522,6 +524,12 @@
                 applyDoorState(rows, 'in_suspended', !!res.in_suspended, nowBlocked);
                 applyDoorState(rows, 'out_door_closed', !!res.out_door_closed, nowBlocked);
                 if (window.toast && res.message) toast(res.message, 'ok');
+                if (typeof window.__hrmsReloadSidebarEmployeeTree === 'function') {
+                    window.__hrmsReloadSidebarEmployeeTree();
+                }
+                if (String(form.find('[name="blocked"]').val() || '') !== '') {
+                    load();
+                }
             }).fail(function (xhr) {
                 toggles.prop('checked', !blocked);
                 if (window.toast) toast((xhr.responseJSON && xhr.responseJSON.message) || 'Could not update block status.', 'er');
@@ -1274,6 +1282,7 @@
 
     $('#employeeReset').on('click', function () {
         form.find('[name=q]').val('');
+        form.find('[name="blocked"]').val('');
         $(form.get(0).elements).filter('[data-filter]').each(function () {
             const select = $(this);
             select.val('');
@@ -1500,11 +1509,12 @@
 
     bindRowActions();
 
-    window.__hrmsApplyEmployeeTreeFilter = function (roleId, departmentId) {
+    window.__hrmsApplyEmployeeTreeFilter = function (roleId, departmentId, blocked) {
         const roleEl = form.find('[name="role_id"]');
         const deptEl = form.find('[name="department_id"]');
         roleEl.val(roleId || '');
         deptEl.val(departmentId || '');
+        form.find('[name="blocked"]').val(blocked === '0' || blocked === '1' ? blocked : '');
         if (roleEl.data('select2')) roleEl.trigger('change.select2');
         if (deptEl.data('select2')) deptEl.trigger('change.select2');
         load();

@@ -889,106 +889,99 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!host.length || !toggle.length) return;
 
     const url = host.data('url');
-    const storageKey = 'hrms.navEmpTreeOpen';
-    const expandedDeptsKey = 'hrms.navEmpTreeDepts';
     let loaded = false;
     let loading = false;
-    let treeData = [];
+    let groups = {};
+    let canSeeBlocked = false;
     let totalEmployees = 0;
-    let allEmployeesUrl = String(host.attr('data-all-url') || '/employees');
-    const allEmployeesLabel = String(host.attr('data-all-label') || 'All Employees');
+    const opened = new Set();
+    const labels = {
+        all: String(host.attr('data-all-label') || 'All Employees'),
+        active: String(host.attr('data-active-label') || 'Active'),
+        inactive: String(host.attr('data-inactive-label') || 'Inactive'),
+        loading: String(host.attr('data-loading-label') || 'Loading…')
+    };
 
     function esc(text) {
         return $('<div>').text(text == null ? '' : String(text)).html();
     }
 
-    function readExpandedDepts() {
-        try {
-            const raw = JSON.parse(localStorage.getItem(expandedDeptsKey) || '[]');
-            return Array.isArray(raw) ? raw.map(String) : [];
-        } catch (_) {
-            return [];
-        }
+    function chevron(key, open) {
+        return '<button type="button" class="nv-role-btn" data-tree-toggle="' + esc(key) + '" aria-expanded="' + (open ? 'true' : 'false') + '"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>';
     }
 
-    function saveExpandedDepts(list) {
-        try {
-            localStorage.setItem(expandedDeptsKey, JSON.stringify(list));
-        } catch (_) {}
+    function leafLink(item, blocked, active) {
+        return '<a class="nv-dept-link' + (active ? ' on' : '') + '" href="' + esc(item.url) + '" data-blocked="' + esc(blocked) + '" data-dept-id="' + esc(item.department_id || '') + '" data-role-id="' + esc(item.role_id || '') + '">'
+            + '<span class="nv-node-label" title="' + esc(item.department_name || item.role_name || '') + '">' + esc(item.department_name || item.role_name || '') + '</span>'
+            + '<em class="nv-node-cnt">' + esc(item.count) + '</em>'
+            + '</a>';
     }
 
-    function renderTree(activeRole, activeDept) {
+    function branch(key, label, count, href, blocked, roleId, deptId, active, childrenHtml) {
+        const open = opened.has(key);
+        const hasKids = childrenHtml !== '';
+        return '<div class="nv-role-group' + (open ? ' is-open' : '') + '">'
+            + '<div class="nv-role-row">'
+            + (hasKids ? chevron(key, open) : '<span class="nv-role-spacer"></span>')
+            + '<a class="nv-role-link' + (active ? ' on' : '') + '" href="' + esc(href) + '" data-blocked="' + esc(blocked) + '" data-role-id="' + esc(roleId) + '" data-dept-id="' + esc(deptId) + '">'
+            + '<span class="nv-node-label" title="' + esc(label) + '">' + esc(label) + '</span>'
+            + '<em class="nv-node-cnt">' + esc(count) + '</em>'
+            + '</a></div>'
+            + (hasKids ? '<div class="nv-depts"' + (open ? '' : ' hidden') + '>' + childrenHtml + '</div>' : '')
+            + '</div>';
+    }
+
+    function renderTree(activeRole, activeDept, activeBlocked) {
         const curRole = String(activeRole ?? (host.attr('data-active-role') || ''));
         const curDept = String(activeDept ?? (host.attr('data-active-dept') || ''));
+        const curBlocked = String(activeBlocked ?? (host.attr('data-active-blocked') || ''));
         const onEmployees = String(host.attr('data-on-employees')) === '1';
 
-        if (!treeData.length && totalEmployees <= 0) {
+        if (!Object.keys(groups).length && totalEmployees <= 0) {
             host.empty().prop('hidden', true);
             toggle.addClass('is-empty');
             return;
         }
         toggle.removeClass('is-empty');
 
-        const openedDepts = new Set(readExpandedDepts());
-        if (curDept) openedDepts.add(curDept);
-
-        const deptsHtml = treeData.map((dept) => {
-            const did = String(dept.department_id);
-            const hasRoles = Array.isArray(dept.roles) && dept.roles.length > 0;
-            const isDeptOpen = openedDepts.has(did);
-            const isDeptActive = curDept === did && !curRole;
-
-            const rolesHtml = hasRoles
-                ? '<div class="nv-depts"' + (isDeptOpen ? '' : ' hidden') + '>' + dept.roles.map((role) => {
-                    const rid = String(role.role_id);
-                    const isRoleActive = curDept === did && curRole === rid;
-                    return '<a class="nv-dept-link' + (isRoleActive ? ' on' : '') + '" href="' + esc(role.url) + '" data-dept-id="' + esc(did) + '" data-role-id="' + esc(rid) + '">'
-                        + '<span class="nv-node-label" title="' + esc(role.role_name) + '">' + esc(role.role_name) + '</span>'
-                        + '<em class="nv-node-cnt">' + esc(role.count) + '</em>'
-                        + '</a>';
-                }).join('') + '</div>'
-                : '';
-
-            return '<div class="nv-role-group' + (isDeptOpen ? ' is-open' : '') + '" data-dept-group="' + esc(did) + '">'
-                + '<div class="nv-role-row">'
-                + (hasRoles ? '<button type="button" class="nv-role-btn" data-dept-toggle="' + esc(did) + '" aria-expanded="' + (isDeptOpen ? 'true' : 'false') + '"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>' : '<span class="nv-role-spacer"></span>')
-                + '<a class="nv-role-link' + (isDeptActive ? ' on' : '') + '" href="' + esc(dept.url) + '" data-dept-id="' + esc(did) + '" data-role-id="">'
-                + '<span class="nv-node-label" title="' + esc(dept.department_name) + '">' + esc(dept.department_name) + '</span>'
-                + '<em class="nv-node-cnt">' + esc(dept.total) + '</em>'
-                + '</a>'
-                + '</div>'
-                + rolesHtml
+        const statusKeys = canSeeBlocked ? ['active', 'inactive', 'all'] : ['active', 'all'];
+        const html = statusKeys.map((key) => {
+            const group = groups[key] || { total: 0, url: host.attr('data-all-url') || '/employees', departments: [], roles: [], blocked: key === 'active' ? '0' : (key === 'inactive' ? '1' : '') };
+            const blocked = group.blocked == null ? '' : String(group.blocked);
+            const statusOpenKey = 'status:' + key;
+            const statusActive = onEmployees && curBlocked === blocked && !curRole && !curDept;
+            const body = (group.departments || []).map((dept) => {
+                const did = String(dept.department_id);
+                const deptKey = key + ':dept:' + did;
+                const rolesHtml = (dept.roles || []).map((role) => leafLink({
+                    url: role.url,
+                    role_id: role.role_id,
+                    department_id: did,
+                    role_name: role.role_name,
+                    count: role.count
+                }, blocked, onEmployees && curBlocked === blocked && curDept === did && curRole === String(role.role_id))).join('');
+                return branch(deptKey, dept.department_name, dept.total, dept.url, blocked, '', did, onEmployees && curBlocked === blocked && curDept === did && !curRole, rolesHtml);
+            }).join('');
+            return '<div class="nv-status nv-status-' + key + '">'
+                + branch(statusOpenKey, labels[key], group.total, group.url, blocked, '', '', statusActive, body)
                 + '</div>';
         }).join('');
 
-        const isAllActive = onEmployees && !curRole && !curDept;
-        const allHtml = '<div class="nv-role-group nv-all-group">'
-            + '<div class="nv-role-row">'
-            + '<span class="nv-role-spacer"></span>'
-            + '<a class="nv-role-link nv-all-emp-link' + (isAllActive ? ' on' : '') + '" href="' + esc(allEmployeesUrl) + '" data-role-id="" data-dept-id="">'
-            + '<span class="nv-node-label" title="' + esc(allEmployeesLabel) + '">' + esc(allEmployeesLabel) + '</span>'
-            + '<em class="nv-node-cnt">' + esc(totalEmployees) + '</em>'
-            + '</a>'
-            + '</div>'
-            + '</div>';
-
-        host.html(deptsHtml + allHtml);
+        host.html(html);
     }
 
     function loadTree(openAfter) {
         if (loading || !url) return;
         loading = true;
         if (!loaded) {
-            host.html('<div class="nv-tree-loading">Loading…</div>').prop('hidden', false);
+            host.html('<div class="nv-tree-loading">' + esc(labels.loading) + '</div>').prop('hidden', false);
         }
         $.getJSON(url).done((res) => {
-            treeData = Array.isArray(res && res.departments) ? res.departments : [];
+            groups = res && res.groups ? res.groups : {};
+            canSeeBlocked = !!(res && res.can_see_blocked);
             totalEmployees = Number((res && res.total_employees) || 0);
-            if (res && res.all_employees_url) {
-                allEmployeesUrl = String(res.all_employees_url);
-            }
             loaded = true;
-            if (!treeData.length && totalEmployees <= 0) {
+            if (!Object.keys(groups).length && totalEmployees <= 0) {
                 host.empty().prop('hidden', true);
                 toggle.attr('aria-expanded', 'false');
                 return;
@@ -1007,13 +1000,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function setTreeOpen(open) {
         toggle.attr('aria-expanded', open ? 'true' : 'false');
-        try { localStorage.setItem(storageKey, open ? '1' : '0'); } catch (_) {}
         if (!open) {
             host.prop('hidden', true);
             return;
         }
         if (loaded) {
-            if (treeData.length || totalEmployees > 0) host.prop('hidden', false);
+            if (Object.keys(groups).length || totalEmployees > 0) host.prop('hidden', false);
             return;
         }
         loadTree(true);
@@ -1026,20 +1018,18 @@ document.addEventListener('DOMContentLoaded', () => {
         setTreeOpen(!isOpen);
     });
 
-    host.on('click', '[data-dept-toggle]', function (event) {
+    host.on('click', '[data-tree-toggle]', function (event) {
         event.preventDefault();
-        const did = String($(this).attr('data-dept-toggle') || '');
-        const group = host.find('[data-dept-group="' + did + '"]');
-        const list = group.find('> .nv-depts');
+        event.stopPropagation();
+        const key = String($(this).attr('data-tree-toggle') || '');
+        const group = $(this).closest('.nv-role-group');
+        const list = group.children('.nv-depts');
         const nextOpen = list.prop('hidden');
         list.prop('hidden', !nextOpen);
         group.toggleClass('is-open', nextOpen);
         $(this).attr('aria-expanded', nextOpen ? 'true' : 'false');
-
-        const opened = new Set(readExpandedDepts());
-        if (nextOpen) opened.add(did);
-        else opened.delete(did);
-        saveExpandedDepts(Array.from(opened));
+        if (nextOpen) opened.add(key);
+        else opened.delete(key);
     });
 
     host.on('click', 'a.nv-role-link, a.nv-dept-link', function (event) {
@@ -1049,16 +1039,18 @@ document.addEventListener('DOMContentLoaded', () => {
         event.preventDefault();
         const rid = String($(this).attr('data-role-id') || '');
         const did = String($(this).attr('data-dept-id') || '');
-        host.attr('data-active-role', rid).attr('data-active-dept', did);
-        renderTree(rid, did);
-        window.__hrmsApplyEmployeeTreeFilter(rid, did);
+        const blocked = String($(this).attr('data-blocked') || '');
+        host.attr('data-active-role', rid).attr('data-active-dept', did).attr('data-active-blocked', blocked);
+        renderTree(rid, did, blocked);
+        window.__hrmsApplyEmployeeTreeFilter(rid, did, blocked);
     });
 
-    window.__hrmsSyncSidebarEmployeeTree = function (roleId, deptId) {
+    window.__hrmsSyncSidebarEmployeeTree = function (roleId, deptId, blocked) {
         const rid = String(roleId || '');
         const did = String(deptId || '');
-        host.attr('data-active-role', rid).attr('data-active-dept', did);
-        if (loaded) renderTree(rid, did);
+        const flag = String(blocked || '');
+        host.attr('data-active-role', rid).attr('data-active-dept', did).attr('data-active-blocked', flag);
+        if (loaded) renderTree(rid, did, flag);
     };
 
     window.__hrmsReloadSidebarEmployeeTree = function () {
@@ -1066,9 +1058,4 @@ document.addEventListener('DOMContentLoaded', () => {
             loadTree(false);
         }
     };
-
-    const autoOpen = String(host.attr('data-auto-open')) === '1' || localStorage.getItem(storageKey) === '1';
-    if (autoOpen) {
-        setTreeOpen(true);
-    }
 })(window.jQuery);

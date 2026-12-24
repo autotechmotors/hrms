@@ -823,5 +823,8 @@
     "Attendance could not be saved.": "हाज़िरी सहेजी नहीं जा सकी।",
     "Attendance for that date deleted.": "उस तारीख की हाज़िरी हटाई गई।",
     "Add the in time before the out time.": "आउट समय से पहले इन समय जोड़ें।",
-    "Punch out must be after punch in.": "पंच आउट, पंच इन के बाद होना चाहिए।"
+    "Punch out must be after punch in.": "पंच आउट, पंच इन के बाद होना चाहिए।",
+    "By role": "भूमिका के अनुसार",
+    "All Employees": "सभी कर्मचारी",
+    "Loading…": "लोड हो रहा है…"
 }
