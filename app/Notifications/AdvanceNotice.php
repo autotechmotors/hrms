@@ -50,7 +50,18 @@ class AdvanceNotice extends Notification
             'title' => $title,
             'body' => $body,
             'status' => $advance->status,
-            'action_url' => route('advances.index', [], false),
+            'action_url' => $this->actionUrl($notifiable, $advance),
+            'employee_id' => $advance->employee_id,
         ];
+    }
+
+    private function actionUrl(object $notifiable, Advance $advance): string
+    {
+        $ownId = method_exists($notifiable, 'employee') ? $notifiable->employee?->id : null;
+        if ($ownId && (int) $ownId === (int) $advance->employee_id && $advance->employee_id) {
+            return route('advances.records.show', $advance->employee_id, false);
+        }
+
+        return route('advances.index', [], false);
     }
 }

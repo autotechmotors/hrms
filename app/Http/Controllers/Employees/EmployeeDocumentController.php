@@ -16,6 +16,7 @@ class EmployeeDocumentController extends Controller
     public function store(EmployeeDocumentRequest $request, Employee $employee): RedirectResponse
     {
         $this->authorize('view', $employee);
+        abort_unless(\App\Support\PayAccess::canKeepFiles($request->user(), $employee), 403);
         $file = $request->file('document');
         $path = $file->store('employee-documents/'.$employee->id, 'local');
 

@@ -14,6 +14,7 @@ class EmployeeBankAccountController extends Controller
     public function store(EmployeeBankAccountRequest $request, Employee $employee): RedirectResponse
     {
         $this->authorize('view', $employee);
+        abort_unless(\App\Support\PayAccess::canKeepBank($request->user(), $employee), 403);
         $number = preg_replace('/\s+/', '', $request->string('account_number')->toString()) ?? '';
 
         DB::transaction(function () use ($request, $employee, $number): void {

@@ -10,7 +10,7 @@
             <div>
                 <x-back :href="route('more')" label="More" />
                 <h1>{{ __('Notifications') }}</h1>
-                <p>{{ $unread ? $unread.' unread · Gate Pass requests and decisions' : 'Gate Pass requests and decisions' }}</p>
+                <p>{{ $unread ? $unread.' unread · Requests and decisions' : 'Requests, advances, and decisions' }}</p>
             </div>
             <div class="ac">
                 <a class="btn {{ $filter !== 'unread' ? 'pr' : '' }}" href="{{ route('notifications.index', [], false) }}">All</a>
@@ -37,8 +37,8 @@
             </div>
             <div class="card kp">
                 <small>Type</small>
-                <b>Gate Pass</b>
-                <span>Requests and decisions</span>
+                <b>{{ __('Notices') }}</b>
+                <span>{{ __('Gate pass, advance, and salary') }}</span>
             </div>
         </div>
 
@@ -109,9 +109,18 @@
                             </div>
                         @endif
                     </div>
+                    @php
+                        $openLabel = match (true) {
+                            ! empty($data['note_id']) => __('Open Note'),
+                            ! empty($data['gate_pass_id']) => __('Open Gate Pass'),
+                            str_starts_with((string) ($data['type'] ?? ''), 'advance_') => __('Open Advance'),
+                            str_starts_with((string) ($data['type'] ?? ''), 'salary') => __('Open Salary'),
+                            default => __('Open'),
+                        };
+                    @endphp
                     <div class="nt-foot">
                         <span class="nt-time">{{ $notification->created_at?->diffForHumans() }}</span>
-                        <span class="nt-open">Open Gate Pass <x-i name="right" :size="14" /></span>
+                        <span class="nt-open">{{ $openLabel }} <x-i name="right" :size="14" /></span>
                     </div>
                 </form>
             @empty

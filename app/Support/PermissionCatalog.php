@@ -72,6 +72,13 @@ class PermissionCatalog
                 ],
             ],
             [
+                'key' => 'employee_notes',
+                'label' => 'Employee Notes',
+                'actions' => [
+                    ['slug' => 'employee_notes.view', 'name' => 'View'],
+                ],
+            ],
+            [
                 'key' => 'salary',
                 'label' => 'Hours & pay / Salary sheets',
                 'actions' => [

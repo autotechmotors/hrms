@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\AuditsChanges;
 use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class CompanyBankAccount extends Model
 {
@@ -20,6 +21,11 @@ class CompanyBankAccount extends Model
     protected function casts(): array
     {
         return ['account_number' => 'encrypted', 'is_primary' => 'boolean'];
+    }
+
+    public function batches(): HasMany
+    {
+        return $this->hasMany(PaymentBatch::class, 'company_bank_account_id');
     }
 
     public function getMaskedAccountAttribute(): string

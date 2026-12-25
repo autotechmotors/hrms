@@ -1,6 +1,7 @@
 @php
     $canDecide = $canDecide ?? false;
     $canDelete = $canDelete ?? false;
+    $selfOnly = $selfOnly ?? false;
 @endphp
 <div class="sg-history" data-live-list="salary-sheets" data-page="{{ $sheets->currentPage() }}" data-last="{{ $sheets->lastPage() }}">
     <div class="tw">
@@ -48,9 +49,11 @@
                                 <button class="btn sm sg-reject" type="button" data-url="{{ route('salary-sheets.reject', $row) }}">Reject</button>
                             @endif
                             <a class="ib" href="{{ route('salary-sheets.show', $row) }}" title="{{ __('View') }}" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
+                            @unless($selfOnly)
                             <a class="ib" href="{{ route('salary-sheets.excel', $row) }}" title="Excel" aria-label="{{ __('Excel') }}"><x-i name="dl" :size="15" /></a>
                             <a class="ib" href="{{ route('salary-sheets.pdf', $row) }}" title="PDF" aria-label="{{ __('PDF') }}"><x-i name="dl" :size="15" /></a>
-                            @if($row->status === 'approved')
+                            @endunless
+                            @if(! $selfOnly && $row->status === 'approved')
                                 <a class="btn sm sg-payout-btn" href="{{ route('salary-sheets.payout-excel', $row) }}" title="{{ __('Bank Payout Excel (Account & Approved Net)') }}" aria-label="{{ __('Payout Excel') }}">
                                     <x-i name="dl" :size="14" /> {{ __('Payout Excel') }}
                                 </a>

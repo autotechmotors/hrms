@@ -627,7 +627,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.querySelectorAll('input[type="file"]').forEach((input) => {
-        if (input.closest('.file')) {
+        if (input.closest('.file') || input.hasAttribute('data-plain-file')) {
             return;
         }
         const wrap = document.createElement('label');
@@ -678,6 +678,16 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const data = await res.json();
             paintBadges(Number(data.count || 0));
+            const latest = data.latest;
+            if (latest && latest.id && latest.type && String(latest.type).indexOf('advance_') === 0) {
+                const seen = sessionStorage.getItem('hrms-notice');
+                if (seen !== latest.id) {
+                    sessionStorage.setItem('hrms-notice', latest.id);
+                    if (window.toast) {
+                        window.toast((latest.title ? latest.title + '. ' : '') + (latest.body || ''), latest.type === 'advance_rejected' ? 'er' : 'wn', 7000);
+                    }
+                }
+            }
         } catch (_) {}
     };
     if (badges.length) {

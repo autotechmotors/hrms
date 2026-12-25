@@ -12,6 +12,7 @@ use App\Http\Controllers\Employees\EmployeeBankAccountController;
 use App\Http\Controllers\Employees\EmployeeController;
 use App\Http\Controllers\Employees\EmployeeDocumentController;
 use App\Http\Controllers\Employees\EmployeeExitController;
+use App\Http\Controllers\Employees\EmployeeNoteController;
 use App\Http\Controllers\Employees\EmployeeShiftController;
 use App\Http\Controllers\Employees\OrgChartController;
 use App\Http\Controllers\LocaleController;
@@ -28,6 +29,7 @@ use App\Http\Controllers\Operations\HoursPayController;
 use App\Http\Controllers\Operations\LeaveController;
 use App\Http\Controllers\Operations\ReportController;
 use App\Http\Controllers\Operations\SalarySheetController;
+use App\Http\Controllers\Operations\SalarySlipController;
 use App\Http\Controllers\Operations\ShiftController;
 // use App\Http\Controllers\Organization\BrandingController;
 use App\Http\Controllers\Organization\CompanyController;
@@ -150,6 +152,8 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
 
     Route::get('salary-sheets', [SalarySheetController::class, 'index'])->name('salary-sheets.index');
     Route::get('salary-sheets/people', [SalarySheetController::class, 'people'])->name('salary-sheets.people');
+    Route::get('salary-sheets/piece-template', [SalarySheetController::class, 'pieceTemplate'])->name('salary-sheets.piece-template');
+    Route::post('salary-sheets/piece-import', [SalarySheetController::class, 'pieceImport'])->name('salary-sheets.piece-import');
     Route::get('salary-sheets/attendance', [SalarySheetController::class, 'attendance'])->name('salary-sheets.attendance');
     Route::get('salary-sheets/attendance/excel', [SalarySheetController::class, 'attendanceExcel'])->name('salary-sheets.attendance.excel');
     Route::get('salary-sheets/attendance/pdf', [SalarySheetController::class, 'attendancePdf'])->name('salary-sheets.attendance.pdf');
@@ -167,7 +171,18 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::post('salary-sheets/{salarySheet}/lines/{line}/punch', [SalarySheetController::class, 'editPunch'])->name('salary-sheets.line.punch');
     Route::post('salary-sheets/{salarySheet}/lines/{line}/advance', [SalarySheetController::class, 'adjustAdvance'])->name('salary-sheets.line.advance');
 
+    Route::prefix('salary-slips')->name('salary-slips.')->group(function (): void {
+        Route::get('/', [SalarySlipController::class, 'index'])->name('index');
+        Route::get('people', [SalarySlipController::class, 'people'])->name('people');
+        Route::post('preview', [SalarySlipController::class, 'preview'])->name('preview');
+        Route::match(['get', 'post'], 'pdf', [SalarySlipController::class, 'pdf'])->name('pdf');
+        Route::match(['get', 'post'], 'excel', [SalarySlipController::class, 'excel'])->name('excel');
+        Route::match(['get', 'post'], 'docx', [SalarySlipController::class, 'docx'])->name('docx');
+    });
+
     Route::get('advances', [AdvanceController::class, 'index'])->name('advances.index');
+    Route::get('advances/records', [\App\Http\Controllers\Operations\AdvanceRecordController::class, 'index'])->name('advances.records');
+    Route::get('advances/records/{employee}', [\App\Http\Controllers\Operations\AdvanceRecordController::class, 'show'])->name('advances.records.show');
     Route::post('advances', [AdvanceController::class, 'store'])->name('advances.store');
     Route::put('advances/{advance}', [AdvanceController::class, 'update'])->name('advances.update');
     Route::delete('advances/{advance}', [AdvanceController::class, 'destroy'])->name('advances.destroy');
@@ -197,8 +212,11 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('reports', [ReportController::class, 'index'])->name('reports.index');
 
     Route::get('bank', [BankController::class, 'index'])->name('bank.index');
+    Route::get('bank/preview', [BankController::class, 'preview'])->name('bank.preview');
     Route::post('bank/accounts', [BankController::class, 'storeAccount'])->name('bank.accounts.store');
+    Route::delete('bank/accounts/{account}', [BankController::class, 'destroyAccount'])->name('bank.accounts.destroy');
     Route::post('bank/batches', [BankController::class, 'storeBatch'])->name('bank.batches.store');
+    Route::delete('bank/batches/{batch}', [BankController::class, 'destroyBatch'])->name('bank.batches.destroy');
     Route::get('bank/batches/{batch}/export', [BankController::class, 'export'])->name('bank.export');
 
     Route::resource('companies', CompanyController::class)->except(['show']);
@@ -223,6 +241,16 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
 
     // Route::get('branding', [BrandingController::class, 'edit'])->name('branding.edit');
     // Route::put('branding/{company}', [BrandingController::class, 'update'])->name('branding.update');
+
+    Route::prefix('notes')->name('notes.')->group(function (): void {
+        Route::get('/', [EmployeeNoteController::class, 'index'])->name('index');
+        Route::post('/', [EmployeeNoteController::class, 'store'])->name('store');
+        Route::post('{employeeNote}/read', [EmployeeNoteController::class, 'markRead'])->name('read');
+        Route::post('{employeeNote}/acknowledge', [EmployeeNoteController::class, 'acknowledge'])->name('acknowledge');
+        Route::patch('{employeeNote}/pin', [EmployeeNoteController::class, 'togglePin'])->name('pin');
+        Route::get('{employeeNote}/readers', [EmployeeNoteController::class, 'readers'])->name('readers');
+        Route::delete('{employeeNote}', [EmployeeNoteController::class, 'destroy'])->name('destroy');
+    });
 
     Route::get('employees/org-chart', [OrgChartController::class, 'index'])->name('employees.org-chart');
     Route::get('employees/sidebar-tree', [EmployeeController::class, 'sidebarTree'])->name('employees.sidebar-tree');

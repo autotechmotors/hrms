@@ -38,36 +38,40 @@ class RoleAndPermissionSeeder extends Seeder
             $this->role('Super Admin', 'super-admin', true, true, $all->values()->all(), false, true);
             $this->role('HR Admin', 'hr-admin', true, false, $all->values()->all(), false, true);
             $this->role('Payroll Admin', 'payroll-admin', true, true, $all->only([
-                'dashboard.view', 'employees.view', 'org_chart.view', 'bank_accounts.view', 'bank.view',
+                'dashboard.view', 'employees.view', 'org_chart.view', 'employee_notes.view', 'bank_accounts.view', 'bank.view',
                 'salary.view', 'salary.manage',
                 'advances.view', 'advances.manage', 'holidays.view',
             ])->values()->all());
             $this->role('Accounts', 'accounts', true, true, $all->only([
-                'dashboard.view', 'employees.view', 'org_chart.view', 'bank.view', 'bank_accounts.view', 'bank_accounts.manage', 'payments.release',
+                'dashboard.view', 'employees.view', 'org_chart.view', 'employee_notes.view', 'bank.view', 'bank_accounts.view', 'bank_accounts.manage', 'payments.release',
                 'salary.view', 'salary.decide', 'advances.view', 'advances.decide', 'holidays.view',
             ])->values()->all());
             $this->role('Manager', 'manager', true, false, $all->only([
-                'dashboard.view', 'employees.view', 'org_chart.view',
+                'dashboard.view', 'employees.view', 'org_chart.view', 'employee_notes.view',
                 'attendance.view', 'leave.view', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
+                'advances.view',
             ])->values()->all(), true, true);
             $this->role('Head', 'head', true, false, $all->only([
-                'dashboard.view', 'employees.view', 'org_chart.view',
+                'dashboard.view', 'employees.view', 'org_chart.view', 'employee_notes.view',
                 'attendance.view', 'leave.view', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
+                'advances.view',
             ])->values()->all(), true, true);
             $this->role('Director', 'director', true, false, $all->only([
-                'dashboard.view', 'employees.view', 'org_chart.view',
+                'dashboard.view', 'employees.view', 'org_chart.view', 'employee_notes.view',
                 'attendance.view', 'reports.view', 'leave.view', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
+                'advances.view',
             ])->values()->all(), false, true);
             $this->role('Device Administrator', 'device-administrator', true, false, $all->only([
-                'dashboard.view', 'devices.view', 'devices.manage', 'employees.view', 'org_chart.view', 'holidays.view',
+                'dashboard.view', 'devices.view', 'devices.manage', 'employees.view', 'org_chart.view', 'employee_notes.view', 'holidays.view',
             ])->values()->all());
             $this->role('Employee', 'employee', true, false, $all->only([
-                'dashboard.view', 'employees.view', 'org_chart.view', 'attendance.view',
+                'dashboard.view', 'employees.view', 'org_chart.view', 'employee_notes.view', 'attendance.view',
                 'leave.view', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
+                'salary.view', 'advances.view',
             ])->values()->all(), true, false);
         });
     }

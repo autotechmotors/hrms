@@ -138,6 +138,10 @@ class User extends Authenticatable
             return route('gate-passes.show', $gatePassId, false);
         }
 
+        if (! empty($data['note_id'])) {
+            return route('notes.index', ['note' => $data['note_id']], false);
+        }
+
         return $data['action_url'] ?? route('notifications.index');
     }
 

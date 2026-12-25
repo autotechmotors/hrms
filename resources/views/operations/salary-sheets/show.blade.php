@@ -24,9 +24,11 @@
         </div>
         <div class="sg-ops" id="sgShowOps">
             <a class="btn" href="{{ route('salary-sheets.index') }}">History</a>
+            @if($canExportSheet ?? true)
             <a class="btn" href="{{ route('salary-sheets.excel', $sheet) }}">Excel</a>
             <a class="btn pr" href="{{ route('salary-sheets.pdf', $sheet) }}">PDF</a>
-            @if($sheet->status === 'approved')
+            @endif
+            @if(($canExportSheet ?? true) && $sheet->status === 'approved')
                 <a class="btn ok sg-payout-btn" href="{{ route('salary-sheets.payout-excel', $sheet) }}"><x-i name="dl" :size="14" /> {{ __('Payout Excel') }}</a>
                 @if($canPrepareBank ?? false)
                     <a class="btn sg-bank-btn" href="{{ route('bank.index', ['salary_sheet_id' => $sheet->id]) }}">{{ __('Prepare bank file') }}</a>
@@ -65,7 +67,7 @@
     </div>
 
     @foreach($sheet->lines as $line)
-        @include('operations.salary-sheets._line', ['sheet' => $sheet, 'line' => $line, 'dates' => $dates, 'canAdjustNet' => $canAdjustNet ?? false, 'canEditAdvance' => $canEditAdvance ?? false, 'canEditPunch' => $canEditPunch ?? false])
+        @include('operations.salary-sheets._line', ['sheet' => $sheet, 'line' => $line, 'dates' => $dates, 'canAdjustNet' => $canAdjustNet ?? false, 'canEditAdvance' => $canEditAdvance ?? false, 'canEditPunch' => $canEditPunch ?? false, 'canExportLine' => ! ($selfOnly ?? false)])
     @endforeach
     @include('operations.salary-sheets._reject')
     @include('operations.salary-sheets._advance-modal')

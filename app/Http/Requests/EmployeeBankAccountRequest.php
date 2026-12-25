@@ -9,8 +9,10 @@ class EmployeeBankAccountRequest extends FormRequest
     public function authorize(): bool
     {
         $user = $this->user();
+        $employee = $this->route('employee');
 
-        return (bool) ($user?->hasPermission('bank_accounts.manage') || $user?->hasPermission('employees.edit'));
+        return $user && $employee instanceof \App\Models\Employee
+            && \App\Support\PayAccess::canKeepBank($user, $employee);
     }
 
     public function rules(): array

@@ -31,11 +31,14 @@ class Navigation
                 self::link('Leave Management', 'leave.index', ['leave.*'], 'minus', ['leave.view'], 'leave management'),
                 self::link('Gate Pass', 'gate-passes.index', ['gate-passes.*'], 'clock', ['gate_passes.view'], 'gate pass'),
                 self::link('Holidays', 'holidays.index', ['holidays.*'], 'sun', ['holidays.view'], 'holidays'),
+                self::link('Employee Notes', 'notes.index', ['notes.*'], 'mail', ['employee_notes.view'], 'employee notes'),
             ],
             'Payroll' => [
-                self::link('Hours & pay', 'hours-pay.index', ['hours-pay.*'], 'clock', ['salary.view'], 'hours & pay'),
+                self::link('Hours & pay', 'hours-pay.index', ['hours-pay.*'], 'clock', ['salary.manage', 'salary.decide'], 'hours & pay'),
                 self::link('Salary sheets', 'salary-sheets.index', ['salary-sheets.*'], 'wallet', ['salary.view', 'salary.decide', 'salary.manage'], 'salary sheets'),
-                self::link('Advances & Deductions', 'advances.index', ['advances.*'], 'minus', ['advances.view', 'advances.manage', 'advances.decide'], 'advances & deductions'),
+                self::link('Salary slips', 'salary-slips.index', ['salary-slips.*'], 'file', ['salary.view', 'salary.decide', 'salary.manage'], 'salary slips'),
+                self::link('Advances & Deductions', 'advances.index', ['advances.index', 'advances.store', 'advances.update', 'advances.destroy', 'advances.close', 'advances.approve', 'advances.reject'], 'minus', ['advances.view', 'advances.manage', 'advances.decide'], 'advances & deductions'),
+                self::link('Advance records', 'advances.records', ['advances.records', 'advances.records.show'], 'wallet', ['advances.view', 'advances.manage', 'advances.decide'], 'advance records'),
             ],
             'Operations' => [
                 self::link('Devices', 'devices.index', ['devices.*'], 'cpu', ['devices.view', 'devices.manage'], 'devices'),

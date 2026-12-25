@@ -298,9 +298,9 @@
                             <h3>{{ __('Documents') }}</h3>
                             <p>{{ __('Files linked to this person') }}</p>
                         </div>
-                        @permission('employees.edit')
+                        @if($canAddDocuments ?? false)
                             <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#docUploadModal"><x-i name="plus" :size="14" />{{ __('Add') }}</button>
-                        @endpermission
+                        @endif
                     </header>
                     <div class="cb">
                         <div class="ed-docs">
@@ -464,7 +464,7 @@
         </div>
     </div>
 
-    @permission('employees.edit')
+    @if($canAddDocuments ?? false)
     <div class="modal fade" id="docUploadModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
             <form class="modal-content" method="post" action="{{ route('employees.documents.store', $employee) }}" enctype="multipart/form-data">
@@ -484,7 +484,7 @@
             </form>
         </div>
     </div>
-    @endpermission
+    @endif
 
     @permission('employees.view')
     <div class="modal fade" id="docViewModal" tabindex="-1" aria-hidden="true">

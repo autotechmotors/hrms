@@ -27,8 +27,18 @@ class NotificationController extends Controller
 
     public function unreadCount(Request $request): JsonResponse
     {
+        $latest = $request->user()->unreadNotifications()->latest()->first();
+        $data = $latest?->data ?? [];
+
         return response()->json([
             'count' => $request->user()->unreadNotifications()->count(),
+            'latest' => $latest ? [
+                'id' => $latest->id,
+                'title' => $data['title'] ?? 'Notification',
+                'body' => $data['body'] ?? '',
+                'url' => $request->user()->notificationActionUrl($data),
+                'type' => $data['type'] ?? '',
+            ] : null,
         ]);
     }
 

@@ -8,8 +8,10 @@ use App\Models\Advance;
 use App\Models\Employee;
 use App\Models\User;
 use App\Notifications\AdvanceNotice;
+use App\Models\SalarySheetLine;
 use App\Services\AccessScope;
 use App\Services\Operations\AdvanceRecoveryService;
+use App\Support\PayAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -30,7 +32,7 @@ class AdvanceController extends Controller
 
         $query = Advance::query()
             ->whereIn('employee_id', $employeeIds->all() ?: [0])
-            ->with(['employee.department', 'author', 'decider']);
+            ->with(['employee.department', 'employee.currentSalary', 'author', 'decider']);
         $this->applySearch($query, $request);
 
         $stats = [
@@ -45,13 +47,18 @@ class AdvanceController extends Controller
         }
 
         $user = $request->user();
+        $canManage = $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage');
+        $canCreate = $canManage || PayAccess::ownEmployeeId($user) !== null;
+        $companyWide = $canManage || $user->isSuperAdmin() || $user->hasRole('hr-admin');
+        $page = $query->latest()->paginate(\App\Support\PageSize::resolve($request, 20))->withQueryString();
+        $pieceNets = $this->pieceNets($page->getCollection()->pluck('employee_id')->all());
 
         return view($partial ? 'operations.advances._list' : 'operations.advances.index', [
-            'advances' => $query->latest()->paginate(\App\Support\PageSize::resolve($request, 20))->withQueryString(),
-            'employees' => $partial ? collect() : $this->assignableEmployees(
-                $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage')
-            )->get(),
-            'canEdit' => $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage'),
+            'advances' => $page,
+            'pieceNets' => $pieceNets,
+            'employees' => $partial || ! $canCreate ? collect() : $this->assignableEmployees($companyWide)->with('currentSalary')->get(),
+            'canEdit' => $canManage,
+            'canCreate' => $canCreate,
             'canDecide' => $user->hasPermission('advances.decide'),
             'stats' => $stats,
             'filters' => [
@@ -63,15 +70,16 @@ class AdvanceController extends Controller
 
     public function store(Request $request): RedirectResponse|JsonResponse
     {
-        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage'), 403);
+        $user = $request->user();
+        $canManage = $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage');
+        abort_unless($canManage || PayAccess::ownEmployeeId($user), 403);
         $data = $request->validate([
             'employee_id' => ['required', 'integer'],
             'title' => ['required', 'string', 'max:120'],
             'amount' => ['required', 'numeric', 'min:1'],
         ]);
-        $employee = $this->assignableEmployees(
-            $request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage')
-        )->findOrFail($data['employee_id']);
+        $companyWide = $canManage || $user->isSuperAdmin() || $user->hasRole('hr-admin');
+        $employee = $this->assignableEmployees($companyWide)->findOrFail($data['employee_id']);
         $given = now();
         $advance = Advance::query()->create([
             'employee_id' => $employee->id,
@@ -241,7 +249,7 @@ class AdvanceController extends Controller
 
     private function notify(Advance $advance, string $event, ?int $exceptUserId = null): void
     {
-        $advance->loadMissing(['employee', 'author']);
+        $advance->loadMissing(['employee.user', 'author']);
         $companyId = (int) ($advance->employee?->company_id ?? 0);
         if ($companyId === 0) {
             return;
@@ -264,7 +272,38 @@ class AdvanceController extends Controller
             $recipients->push($advance->author);
         }
 
+        $employeeUser = $advance->employee?->user;
+        if ($employeeUser && $employeeUser->is_active && (int) $employeeUser->id !== (int) $exceptUserId) {
+            $recipients->push($employeeUser);
+        }
+
         $recipients->unique('id')->each(fn (User $user) => $user->notify(new AdvanceNotice($advance, $event)));
+    }
+
+    /**
+     * @param  list<int|string>  $employeeIds
+     * @return array<int, float>
+     */
+    private function pieceNets(array $employeeIds): array
+    {
+        if ($employeeIds === []) {
+            return [];
+        }
+
+        $nets = [];
+        SalarySheetLine::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereHas('sheet', fn (Builder $query) => $query->whereIn('status', ['pending', 'approved']))
+            ->orderByDesc('id')
+            ->get(['employee_id', 'net'])
+            ->each(function (SalarySheetLine $line) use (&$nets): void {
+                $id = (int) $line->employee_id;
+                if (! array_key_exists($id, $nets)) {
+                    $nets[$id] = (float) $line->net;
+                }
+            });
+
+        return $nets;
     }
 
     protected function applySearch(Builder $query, Request $request): void

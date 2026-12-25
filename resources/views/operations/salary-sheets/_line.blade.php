@@ -12,8 +12,10 @@
                     <h3>{{ $person?->full_name }}</h3>
                     <span class="sg-type-pill {{ $isPiece ? 'is-piece' : 'is-hours' }}">{{ $isPiece ? __('Piece based') : __('Hours based') }}</span>
                     <div class="sg-person-ops">
+                        @if($canExportLine ?? true)
                         <a class="btn sm" href="{{ route('salary-sheets.line.excel', [$sheet, $line]) }}">Excel</a>
                         <a class="btn sm pr" href="{{ route('salary-sheets.line.pdf', [$sheet, $line]) }}">PDF</a>
+                        @endif
                         @if($sheet->isPending() && ($canAdjustNet ?? false))
                             <button
                                 class="btn sm sg-net-edit"

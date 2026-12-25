@@ -7,9 +7,13 @@ use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\CompanyBankAccount;
 use App\Models\PaymentBatch;
 use App\Models\SalarySheet;
+use App\Services\Operations\KotakBankExporter;
 use App\Support\SalarySheetMoney;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -24,48 +28,98 @@ class BankController extends Controller
 {
     use UsesWorkspace;
 
+    public function __construct(private readonly KotakBankExporter $exporter) {}
+
     public function index(Request $request): View
     {
-        $user = $request->user();
-        abort_unless(
-            $user->hasPermission('bank.view')
-            || $user->hasPermission('bank_accounts.view')
-            || $user->hasPermission('bank_accounts.manage')
-            || $user->hasPermission('payments.release'),
-            403,
-        );
+        $this->authorizeBankRead($request);
         $companyId = $this->companyId();
         $this->keepOnePrimary($companyId);
 
-        $accounts = CompanyBankAccount::query()->visibleTo($user)->where('company_id', $companyId)->orderByDesc('is_primary')->get();
-        $sheets = SalarySheet::query()->where('company_id', $companyId)->where('status', 'approved')->with(['lines.employee.activeBankAccount'])->withCount('lines')->latest('id')->get();
-        $picked = (int) $request->input('salary_sheet_id', old('salary_sheet_id', 0));
-        $pickedSheet = $picked > 0 ? $sheets->firstWhere('id', $picked) : null;
-        $readyCount = 0;
-        $missingCount = 0;
-        $reviewCount = 0;
-        if ($pickedSheet) {
-            foreach ($pickedSheet->lines as $line) {
-                if ((float) $line->net <= 0) {
-                    $reviewCount++;
-                } elseif ($this->lineReady($line->employee?->activeBankAccount)) {
-                    $readyCount++;
-                } else {
-                    $missingCount++;
-                }
-            }
+        $accounts = CompanyBankAccount::query()
+            ->visibleTo($request->user())
+            ->where('company_id', $companyId)
+            ->withCount('batches')
+            ->orderByDesc('is_primary')
+            ->orderBy('id')
+            ->get();
+
+        $sheets = SalarySheet::query()
+            ->where('company_id', $companyId)
+            ->where('status', 'approved')
+            ->with(['lines.employee.activeBankAccount'])
+            ->withCount('lines')
+            ->latest('id')
+            ->get();
+
+        $pickedIds = $this->requestedSheetIds($request, true)
+            ->filter(fn (int $id): bool => $sheets->contains('id', $id))
+            ->values();
+
+        $summary = $pickedIds->isNotEmpty()
+            ? $this->summarizeSheets($sheets->whereIn('id', $pickedIds->all()))
+            : $this->emptySummary();
+
+        $batches = PaymentBatch::query()
+            ->visibleTo($request->user())
+            ->where('company_id', $companyId)
+            ->with(['run', 'sheet', 'account', 'lines.employee.activeBankAccount'])
+            ->withCount('lines')
+            ->latest()
+            ->get();
+
+        $batchSheetMap = $this->loadBatchSheetMap($batches);
+        foreach ($batches as $batch) {
+            $split = $this->exporter->splitBatchLines($batch);
+            $batch->setAttribute('kotak_count', count($split['kotak']));
+            $batch->setAttribute('other_count', count($split['other']));
+            $batch->setAttribute(
+                'sheets_collection',
+                collect($batch->resolvedSheetIds())->map(fn (int $id) => $batchSheetMap->get($id))->filter()->values(),
+            );
         }
 
         return view('operations.bank.index', [
             'accounts' => $accounts,
-            'batches' => PaymentBatch::query()->visibleTo($user)->where('company_id', $companyId)->with(['run', 'sheet', 'account'])->withCount('lines')->latest()->get(),
+            'batches' => $batches,
             'sheets' => $sheets,
-            'pickedSheetId' => $pickedSheet?->id,
-            'readyCount' => $readyCount,
-            'missingCount' => $missingCount,
-            'reviewCount' => $reviewCount,
+            'pickedSheetIds' => $pickedIds->all(),
+            'pickedSheetId' => $pickedIds->first(),
+            'readyCount' => $summary['ready'],
+            'kotakCount' => $summary['kotak'],
+            'otherCount' => $summary['other'],
+            'missingCount' => $summary['missing'],
+            'reviewCount' => $summary['review'],
             'placeholderDebit' => $accounts->contains(fn (CompanyBankAccount $account) => $this->placeholderDebit($account)),
-            'canEdit' => $user->hasPermission('bank_accounts.manage') || $user->hasPermission('payments.release'),
+            'canEdit' => $request->user()->hasPermission('bank_accounts.manage') || $request->user()->hasPermission('payments.release'),
+        ]);
+    }
+
+    public function preview(Request $request): JsonResponse
+    {
+        $this->authorizeBankRead($request);
+        $companyId = $this->companyId();
+        $ids = $this->requestedSheetIds($request, false);
+        if ($ids->isEmpty()) {
+            return response()->json($this->emptySummary());
+        }
+
+        $sheets = SalarySheet::query()
+            ->where('company_id', $companyId)
+            ->where('status', 'approved')
+            ->whereIn('id', $ids->all())
+            ->with(['lines.employee.activeBankAccount'])
+            ->get();
+
+        $summary = $this->summarizeSheets($sheets);
+
+        return response()->json([
+            'ready' => $summary['ready'],
+            'kotak' => $summary['kotak'],
+            'other' => $summary['other'],
+            'missing' => $summary['missing'],
+            'review' => $summary['review'],
+            'total' => round($summary['total'], 2),
         ]);
     }
 
@@ -111,91 +165,300 @@ class BankController extends Controller
         return back()->with('success', 'Company bank account saved. The full number is stored encrypted.');
     }
 
-    public function storeBatch(Request $request): RedirectResponse
+    public function destroyAccount(Request $request, CompanyBankAccount $account): RedirectResponse|JsonResponse
     {
         $this->authorizeBank();
         $companyId = $this->companyId();
-        $data = $request->validate([
-            'salary_sheet_id' => ['required', 'integer'],
-            'company_bank_account_id' => ['required', 'integer'],
-            'scheduled_on' => ['required', 'date'],
-        ]);
-        $sheet = SalarySheet::query()->where('company_id', $companyId)->where('status', 'approved')->findOrFail($data['salary_sheet_id']);
-        $account = CompanyBankAccount::query()->visibleTo($request->user())->where('company_id', $companyId)->findOrFail($data['company_bank_account_id']);
-        $sheet->load('lines.employee.activeBankAccount');
-        if ($this->placeholderDebit($account)) {
-            return back()->withErrors(['company_bank_account_id' => 'Put the real company debit account on Bank before you prepare a file. Sample Bank is not a payout account.'])->withInput();
+        abort_unless((int) $account->company_id === $companyId, 404);
+
+        if (PaymentBatch::query()->where('company_bank_account_id', $account->id)->exists()) {
+            $message = 'This account is linked to existing payment files. Delete those payment files first before deleting the company account.';
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $message], 422);
+            }
+
+            return back()->withErrors(['bank' => $message]);
         }
 
-        $ready = 0;
-        $missing = 0;
-        $review = 0;
-        foreach ($sheet->lines as $line) {
-            if ((float) $line->net <= 0) {
-                $review++;
-            } elseif ($this->lineReady($line->employee?->activeBankAccount)) {
-                $ready++;
-            } else {
-                $missing++;
-            }
-        }
-        if ($ready === 0) {
-            $message = $review > 0
-                ? 'Nobody on this sheet has a positive net with an active bank account. Review zero or negative pay before preparing a file.'
-                : 'Nobody on this sheet has an active bank account. Add payout accounts, then prepare the file.';
+        $label = $account->label;
+        $account->delete();
+        $this->keepOnePrimary($companyId);
 
-            return back()->withErrors(['salary_sheet_id' => $message])->withInput();
-        }
+        $nextPrimary = CompanyBankAccount::query()
+            ->where('company_id', $companyId)
+            ->where('is_primary', true)
+            ->first();
 
-        $batch = PaymentBatch::query()->create([
-            'company_id' => $companyId,
-            'salary_sheet_id' => $sheet->id,
-            'company_bank_account_id' => $account->id,
-            'scheduled_on' => $data['scheduled_on'],
-            'status' => 'draft',
-            'total' => 0,
-        ]);
-        $total = 0;
-        foreach ($sheet->lines as $line) {
-            $amount = (float) $line->net;
-            if ($amount <= 0) {
-                continue;
-            }
-            $bank = $line->employee?->activeBankAccount;
-            if ($this->lineReady($bank)) {
-                $total += $amount;
-            }
-            $batch->lines()->create([
-                'employee_id' => $line->employee_id,
-                'amount' => $amount,
-                'account_last4' => $bank?->account_last4,
+        $message = $label.' removed.';
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $message,
+                'primary' => $nextPrimary ? [
+                    'id' => $nextPrimary->id,
+                    'label' => $nextPrimary->label,
+                    'masked_account' => $nextPrimary->masked_account,
+                    'bank_name' => $nextPrimary->bank_name,
+                    'ifsc' => $nextPrimary->ifsc,
+                ] : null,
             ]);
-        }
-        $batch->update(['total' => round($total, 2)]);
-
-        $message = 'Bulk payment file prepared. '.$ready.' ready from '.$account->label.' · '.$account->masked_account.'.';
-        if ($missing > 0) {
-            $message .= ' '.$missing.' missing bank stay on a separate sheet and are not in the Ready total.';
-        }
-        if ($review > 0) {
-            $message .= ' '.$review.' zero or negative net stay off the bank file for payroll review.';
         }
 
         return back()->with('success', $message);
     }
 
-    public function export(PaymentBatch $batch): StreamedResponse
+    public function storeBatch(Request $request): RedirectResponse
+    {
+        $this->authorizeBank();
+        $companyId = $this->companyId();
+
+        $ids = $this->requestedSheetIds($request, false)->all();
+        $request->merge(['salary_sheet_ids' => $ids]);
+        $data = $request->validate([
+            'salary_sheet_ids' => ['required', 'array', 'min:1'],
+            'salary_sheet_ids.*' => ['integer'],
+            'company_bank_account_id' => ['required', 'integer'],
+            'scheduled_on' => ['required', 'date'],
+        ]);
+
+        $sheetsById = SalarySheet::query()
+            ->where('company_id', $companyId)
+            ->where('status', 'approved')
+            ->whereIn('id', $data['salary_sheet_ids'])
+            ->with('lines.employee.activeBankAccount')
+            ->get()
+            ->keyBy('id');
+
+        abort_if($sheetsById->count() !== count($data['salary_sheet_ids']), 404);
+
+        $orderedSheets = collect($data['salary_sheet_ids'])
+            ->map(fn (int $id) => $sheetsById->get($id))
+            ->filter()
+            ->values();
+
+        $account = CompanyBankAccount::query()
+            ->visibleTo($request->user())
+            ->where('company_id', $companyId)
+            ->findOrFail($data['company_bank_account_id']);
+
+        if ($this->placeholderDebit($account)) {
+            return back()->withErrors(['company_bank_account_id' => 'Put the real company debit account on Bank before you prepare a file. Sample Bank is not a payout account.'])->withInput();
+        }
+
+        $summary = $this->summarizeSheets($orderedSheets);
+        if ($summary['ready'] === 0) {
+            $message = $summary['review'] > 0
+                ? 'Nobody on the selected sheets has a positive net with an active bank account. Review zero or negative pay before preparing a file.'
+                : 'Nobody on the selected sheets has an active bank account. Add payout accounts, then prepare the file.';
+
+            return back()->withErrors(['salary_sheet_ids' => $message])->withInput();
+        }
+
+        DB::transaction(function () use ($companyId, $orderedSheets, $data, $account, $summary): void {
+            $batch = PaymentBatch::query()->create([
+                'company_id' => $companyId,
+                'salary_sheet_id' => $orderedSheets->first()->id,
+                'salary_sheet_ids' => $data['salary_sheet_ids'],
+                'company_bank_account_id' => $account->id,
+                'scheduled_on' => $data['scheduled_on'],
+                'status' => 'draft',
+                'total' => round($summary['total'], 2),
+            ]);
+
+            foreach ($summary['entries'] as $entry) {
+                $batch->lines()->create($entry);
+            }
+        });
+
+        $message = 'Bulk payment file prepared. '.$summary['ready'].' ready ('.$summary['kotak'].' Kotak, '.$summary['other'].' Other) from '.$account->label.' · '.$account->masked_account.'.';
+        if ($summary['missing'] > 0) {
+            $message .= ' '.$summary['missing'].' missing bank stay on a separate sheet and are not in the Ready total.';
+        }
+        if ($summary['review'] > 0) {
+            $message .= ' '.$summary['review'].' zero or negative net stay off the bank file for payroll review.';
+        }
+
+        return back()->with('success', $message);
+    }
+
+    public function destroyBatch(Request $request, PaymentBatch $batch): RedirectResponse|JsonResponse
     {
         $this->authorizeBank();
         abort_unless((int) $batch->company_id === $this->companyId(), 404);
-        $batch->load(['lines.employee.activeBankAccount', 'account', 'run', 'sheet']);
+
+        DB::transaction(function () use ($batch): void {
+            $batch->lines()->delete();
+            $batch->delete();
+        });
+
+        $message = 'Payment file deleted.';
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'message' => $message,
+            ]);
+        }
+
+        return back()->with('success', $message);
+    }
+
+    public function export(Request $request, PaymentBatch $batch): StreamedResponse
+    {
+        $this->authorizeBank();
+        abort_unless((int) $batch->company_id === $this->companyId(), 404);
+        $batch->load(['lines.employee.activeBankAccount', 'account', 'company', 'run', 'sheet']);
         $batch->account?->makeVisible(['account_number']);
         $batch->update(['status' => 'exported']);
 
-        $filename = $batch->sheet
-            ? 'salary-payout-'.$batch->sheet->starts_on->format('Y-m-d').'.xlsx'
-            : 'salary-payout-'.($batch->run?->period_year ?? 'file').'-'.str_pad((string) ($batch->run?->period_month ?? 0), 2, '0', STR_PAD_LEFT).'.xlsx';
+        $format = strtolower(trim((string) $request->query('format', KotakBankExporter::FORMAT_STANDARD)));
+        if (! in_array($format, [KotakBankExporter::FORMAT_STANDARD, KotakBankExporter::FORMAT_KOTAK, KotakBankExporter::FORMAT_OTHER], true)) {
+            $format = KotakBankExporter::FORMAT_STANDARD;
+        }
 
+        $sheets = SalarySheet::query()
+            ->whereIn('id', $batch->resolvedSheetIds())
+            ->orderBy('starts_on')
+            ->get();
+
+        $book = match ($format) {
+            KotakBankExporter::FORMAT_KOTAK => $this->exporter->kotakToKotak($batch, $sheets),
+            KotakBankExporter::FORMAT_OTHER => $this->exporter->kotakToOther($batch),
+            default => $this->buildStandardWorkbook($batch),
+        };
+        $filename = $this->exporter->filename($batch, $format);
+
+        return response()->streamDownload(function () use ($book): void {
+            (new Xlsx($book))->save('php://output');
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    private function authorizeBankRead(Request $request): void
+    {
+        $user = $request->user();
+        abort_unless(
+            $user->hasPermission('bank.view')
+            || $user->hasPermission('bank_accounts.view')
+            || $user->hasPermission('bank_accounts.manage')
+            || $user->hasPermission('payments.release'),
+            403,
+        );
+    }
+
+    /**
+     * Collect selected salary sheet IDs from either `salary_sheet_ids[]` or legacy `salary_sheet_id`.
+     *
+     * @return Collection<int, int>
+     */
+    private function requestedSheetIds(Request $request, bool $includeOld): Collection
+    {
+        $multi = $request->input('salary_sheet_ids');
+        $single = $request->input('salary_sheet_id');
+        if ($includeOld) {
+            $multi = $multi ?? old('salary_sheet_ids');
+            $single = $single ?? old('salary_sheet_id');
+        }
+
+        return collect(is_array($multi) ? $multi : [])
+            ->merge($single ? [$single] : [])
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn (int $id) => $id > 0)
+            ->unique()
+            ->values();
+    }
+
+    /**
+     * @return array{ready: int, kotak: int, other: int, missing: int, review: int, total: float, entries: array<int, array{employee_id: int, amount: float, account_last4: string|null}>}
+     */
+    private function emptySummary(): array
+    {
+        return ['ready' => 0, 'kotak' => 0, 'other' => 0, 'missing' => 0, 'review' => 0, 'total' => 0.0, 'entries' => []];
+    }
+
+    /**
+     * Aggregate employee payouts across one or more approved salary sheets.
+     *
+     * @param  Collection<int, SalarySheet>  $sheets
+     * @return array{ready: int, kotak: int, other: int, missing: int, review: int, total: float, entries: array<int, array{employee_id: int, amount: float, account_last4: string|null}>}
+     */
+    private function summarizeSheets(Collection $sheets): array
+    {
+        $grouped = $sheets
+            ->flatMap(fn (SalarySheet $sheet) => $sheet->lines)
+            ->groupBy('employee_id');
+
+        $ready = 0;
+        $kotak = 0;
+        $other = 0;
+        $missing = 0;
+        $review = 0;
+        $total = 0.0;
+        $entries = [];
+
+        foreach ($grouped as $employeeId => $lines) {
+            $amount = round((float) $lines->sum('net'), 2);
+            if ($amount <= 0) {
+                $review++;
+                continue;
+            }
+            $employee = $lines->first()?->employee;
+            $bank = $employee?->activeBankAccount;
+            if ($this->exporter->lineReady($bank)) {
+                $ready++;
+                if ($this->exporter->isKotakIfsc($bank->ifsc)) {
+                    $kotak++;
+                } else {
+                    $other++;
+                }
+                $total += $amount;
+            } else {
+                $missing++;
+            }
+
+            $entries[] = [
+                'employee_id' => (int) $employeeId,
+                'amount' => $amount,
+                'account_last4' => $bank?->account_last4,
+            ];
+        }
+
+        return [
+            'ready' => $ready,
+            'kotak' => $kotak,
+            'other' => $other,
+            'missing' => $missing,
+            'review' => $review,
+            'total' => $total,
+            'entries' => $entries,
+        ];
+    }
+
+    /**
+     * @param  Collection<int, PaymentBatch>  $batches
+     * @return Collection<int, SalarySheet>
+     */
+    private function loadBatchSheetMap(Collection $batches): Collection
+    {
+        $ids = $batches
+            ->flatMap(fn (PaymentBatch $batch): array => $batch->resolvedSheetIds())
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($ids === []) {
+            return collect();
+        }
+
+        return SalarySheet::query()
+            ->whereIn('id', $ids)
+            ->with('department')
+            ->get()
+            ->keyBy('id');
+    }
+
+    private function buildStandardWorkbook(PaymentBatch $batch): Spreadsheet
+    {
         $book = new Spreadsheet;
         $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
         $readyTab = $book->getActiveSheet();
@@ -229,7 +492,7 @@ class BankController extends Controller
         foreach ($batch->lines as $line) {
             $person = $line->employee;
             $bank = $person?->activeBankAccount;
-            if ($this->lineReady($bank)) {
+            if ($this->exporter->lineReady($bank)) {
                 $readyTab->setCellValueExplicit('A'.$readyRow, $debitAccount, DataType::TYPE_STRING);
                 $readyTab->setCellValueExplicit('B'.$readyRow, $debitIfsc, DataType::TYPE_STRING);
                 $readyTab->setCellValueExplicit('C'.$readyRow, (string) ($person?->employee_code ?? ''), DataType::TYPE_STRING);
@@ -252,11 +515,7 @@ class BankController extends Controller
         $this->finishSheet($missingTab, $missingRow, 'D', 'C');
         $book->setActiveSheetIndex(0);
 
-        return response()->streamDownload(function () use ($book): void {
-            (new Xlsx($book))->save('php://output');
-        }, $filename, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
+        return $book;
     }
 
     /**
@@ -288,13 +547,6 @@ class BankController extends Controller
         foreach (range('A', $lastColumn) as $column) {
             $tab->getColumnDimension($column)->setAutoSize(true);
         }
-    }
-
-    private function lineReady(mixed $bank): bool
-    {
-        return $bank
-            && filled($bank->ifsc)
-            && filled($bank->account_number);
     }
 
     private function placeholderDebit(CompanyBankAccount $account): bool

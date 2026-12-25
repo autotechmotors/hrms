@@ -27,6 +27,7 @@ class HoursPayController extends Controller
     public function index(Request $request): View
     {
         $this->authorizeAny('salary.view');
+        abort_if(\App\Support\PayAccess::selfSalary($request->user()), 403);
         $pay = (string) $request->input('pay', '');
         $filters = [
             'q' => trim((string) $request->input('q', '')),
@@ -98,6 +99,7 @@ class HoursPayController extends Controller
     public function show(Request $request, Employee $employee): View
     {
         $this->authorizeAny('salary.view');
+        abort_if(\App\Support\PayAccess::selfSalary($request->user()), 403);
         $employee = $this->visibleEmployee($request, $employee);
 
         return view('operations.hours-pay.show', $this->detail($request, $employee));

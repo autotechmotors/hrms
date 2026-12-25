@@ -189,9 +189,13 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertStringContainsString('XXXXXX1111', $html);
         $this->assertStringContainsString('999900001111', $html);
 
-        $viewer = $this->makeUser('manager');
+        $viewer = $this->makeUser('manager', $org['company']);
         $employee->update(['user_id' => $viewer->id, 'reporting_manager_id' => null]);
-        $hidden = $this->actingAsScoped($viewer->fresh())->get(route('employees.show', $employee))->assertOk()->getContent();
+        $own = $this->actingAsScoped($viewer->fresh())->get(route('employees.show', $employee))->assertOk()->getContent();
+        $this->assertStringContainsString('999900001111', $own);
+
+        $viewerOnly = $this->makeUser('device-administrator', $org['company']);
+        $hidden = $this->actingAsScoped($viewerOnly)->get(route('employees.show', $employee))->assertOk()->getContent();
         $this->assertStringNotContainsString('999900001111', $hidden);
     }
 

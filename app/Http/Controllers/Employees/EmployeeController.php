@@ -191,7 +191,7 @@ class EmployeeController extends Controller
 
         $attendanceRows = null;
         $user = request()->user();
-        if ($user->hasPermission('bank_accounts.view') || $user->hasPermission('bank_accounts.manage') || $user->hasPermission('employees.edit')) {
+        if ($user->hasPermission('bank_accounts.view') || \App\Support\PayAccess::canKeepBank($user, $employee)) {
             $employee->bankAccounts->each->makeVisible('account_number');
             $employee->activeBankAccount?->makeVisible('account_number');
         }
@@ -220,11 +220,19 @@ class EmployeeController extends Controller
             'employee' => $employee,
             'customFields' => EmployeeCustomField::query()->where('company_id', $employee->company_id)->where('is_active', true)->orderBy('sort_order')->get(),
             'exitStatuses' => EmploymentStatus::query()->where('company_id', $employee->company_id)->where('is_exit', true)->where('is_active', true)->orderBy('name')->get(),
-            'canViewAccount' => $user->hasPermission('bank_accounts.view'),
-            'canManageBank' => $user->hasPermission('bank_accounts.manage') || $user->hasPermission('employees.edit'),
+            'canViewAccount' => $user->hasPermission('bank_accounts.view') || \App\Support\PayAccess::canKeepBank($user, $employee),
+            'canManageBank' => \App\Support\PayAccess::canKeepBank($user, $employee),
+            'canAddDocuments' => \App\Support\PayAccess::canKeepFiles($user, $employee),
             'activeBank' => $employee->activeBankAccount,
             'attendanceRows' => $attendanceRows,
-            'advanceHistory' => $user->hasAnyPermission(['advances.view', 'advances.decide', 'salary.view', 'salary.manage'])
+            'advanceHistory' => (
+                $user->hasAnyPermission(['advances.view', 'advances.decide', 'salary.view', 'salary.manage'])
+                && (
+                    ! $user->hasRole('employee')
+                    || (int) $user->employee?->id === (int) $employee->id
+                    || $user->hasAnyPermission(['advances.manage', 'advances.decide', 'salary.manage'])
+                )
+            )
                 ? app(\App\Services\Operations\AdvanceRecoveryService::class)->historyFor($employee)
                 : null,
             'times' => $this->hours->editor($employee),

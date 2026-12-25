@@ -33,7 +33,7 @@
         </div>
     </div>
 
-    @if($canEdit)
+    @if($canCreate ?? $canEdit)
         <section class="card ad-form-card">
             <header>
                 <div>
@@ -310,7 +310,24 @@
             });
         };
         if (window.askConfirm) {
-            window.askConfirm(@json(__('Approve this advance request?')), { label: @json(__('Approve')) }).then(function (ok) {
+            var name = this.getAttribute('data-name') || '';
+            var amount = Number(this.getAttribute('data-amount') || 0);
+            var salaryRaw = this.getAttribute('data-salary') || '';
+            var salary = salaryRaw === '' ? null : Number(salaryRaw);
+            var money = function (value) {
+                return '₹' + Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            };
+            var text = @json(__('Approve this advance request?'));
+            if (name) text = name + ': ' + text;
+            if (salary !== null && !isNaN(salary)) {
+                text += ' ' + @json(__('Salary')) + ' ' + money(salary) + '. ' + @json(__('Advance')) + ' ' + money(amount) + '.';
+                if (this.getAttribute('data-over') === '1') {
+                    text += ' ' + @json(__('This advance is more than salary. Approve only if this debt is accepted.'));
+                }
+            } else {
+                text += ' ' + @json(__('Advance')) + ' ' + money(amount) + '.';
+            }
+            window.askConfirm(text, { label: @json(__('Approve')) }).then(function (ok) {
                 if (ok) go();
             });
             return;

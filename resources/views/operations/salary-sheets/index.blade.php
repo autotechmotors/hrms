@@ -19,9 +19,11 @@
                     </div>
                 </div>
             </div>
-            <p>Generate monthly or date-range salary sheets for both Hours-based and Piece-based employees together, track attendance, and export approved bank payout sheets.</p>
+            <p>{{ ($selfOnly ?? false) ? __('Your generated salary sheets. Open a sheet to see your own record.') : __('Generate monthly or date-range salary sheets for both Hours-based and Piece-based employees together, track attendance, and export approved bank payout sheets.') }}</p>
         </div>
-        <a class="btn" href="{{ route('hours-pay.index') }}">Hours &amp; pay</a>
+        @unless($selfOnly ?? false)
+            <a class="btn" href="{{ route('hours-pay.index') }}">Hours &amp; pay</a>
+        @endunless
     </div>
 
     @include('operations.errors')
@@ -83,8 +85,8 @@
     <section class="card sg-card">
         <header class="sg-hist-head">
             <div>
-                <h3>{{ __('Requests') }}</h3>
-                <p>Pending requests wait for approval. Approved requests unlock the Bank Payout Excel (Account &amp; Net only).</p>
+                <h3>{{ ($selfOnly ?? false) ? __('My salary sheets') : __('Requests') }}</h3>
+                <p>{{ ($selfOnly ?? false) ? __('Only your own line is shown. Pay is view only.') : __('Pending requests wait for approval. Approved requests unlock the Bank Payout Excel (Account & Net only).') }}</p>
             </div>
             <div class="sg-hist-tools">
                 <div class="sg-field sg-search">
@@ -396,6 +398,55 @@
             var hay = row.getAttribute('data-label') || row.textContent || '';
             row.hidden = q !== '' && hay.toLowerCase().indexOf(q) === -1;
         }
+    });
+
+    $(document).on('change', '#sgPieceFile', function () {
+        var file = this.files && this.files[0];
+        var input = this;
+        if (!file) return;
+        var deptId = $('#sgDept').val();
+        var starts = $('#sgStartsOn').val();
+        var ends = $('#sgEndsOn').val();
+        if (!deptId || !starts || !ends) {
+            window.toast(@json(__('Choose the date range and department before importing.')), 'er');
+            input.value = '';
+            return;
+        }
+        var body = new FormData();
+        body.append('file', file);
+        body.append('department_id', deptId);
+        body.append('starts_on', starts);
+        body.append('ends_on', ends);
+        body.append('_token', $('meta[name="csrf-token"]').attr('content'));
+        $.ajax({
+            url: @json(route('salary-sheets.piece-import')),
+            method: 'POST',
+            data: body,
+            processData: false,
+            contentType: false,
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+        }).done(function (payload) {
+            (payload.applied || []).forEach(function (row) {
+                var field = $('#sgPeople').find('input.sg-piece-amount[name="piece_amounts[' + row.id + ']"]');
+                if (!field.length) return;
+                field.val(Number(row.amount).toFixed(2)).trigger('input');
+                var pick = field.closest('tr').find('.sg-pick');
+                if (pick.length && !pick.prop('disabled')) pick.prop('checked', true);
+            });
+            paintCount();
+            paintPieceTotal();
+            window.toast(payload.message || @json(__('Piece salaries imported.')));
+            if (payload.skipped && payload.skipped.length && window.toast) {
+                window.toast(payload.skipped.slice(0, 3).map(function (row) {
+                    return row.code + ': ' + row.reason;
+                }).join(' · '), 'wn', 6500);
+            }
+        }).fail(function (xhr) {
+            var message = (xhr.responseJSON && (xhr.responseJSON.message || (xhr.responseJSON.errors && Object.values(xhr.responseJSON.errors)[0][0]))) || @json(__('Could not import this Excel file.'));
+            window.toast(message, 'er');
+        }).always(function () {
+            input.value = '';
+        });
     });
 
     window.sgReloadHistory = function () { loadHistory(1); };

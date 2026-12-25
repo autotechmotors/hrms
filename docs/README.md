@@ -35,12 +35,14 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `roles` | `NAV-PERMISSIONS.md` | Which role sees which module |
 | `roles` | `PERMISSION-MODULES.md` | Role form modules: view / create / edit / delete |
 | `employees` | `PROFILE.md` | Employee profile fields and the attendance card |
+| `employees` | `SELF-SERVICE.md` | Employee login: own salary, advances, bank, and documents |
 | `employees` | `PARENT-ROLE.md` | Role on the employee form, and who appears as Parent |
 | `employees` | `ASSIGNABLE.md` | View scope vs create select: self plus people under you |
 | `employees` | `ORG-CHART.md` | Reporting tree under People, with photo, role, and department |
 | `employees` | `AUTO-BLOCK.md` | IN / OUT switches (On = Open, Off = Suspended or Closed) and auto-suspend after idle days |
 | `employees` | `BLOCKED.md` | What the Blocked switch closes, and who can still see blocked people |
 | `employees` | `DEV-SALARY-ANALYTICS.md` | Dev-mode salary column, sort/range filters, and filtered analytics cards |
+| `employees` | `NOTES.md` | Hierarchy employee notes: downward delivery and Head/Owner notifications |
 | `attendance` | `REGISTER.md` | Past and current day, phone, worked hours |
 | `attendance` | `TEST-PUNCH.md` | Super Admin Punch IN and Punch OUT from one employee's attendance |
 | `attendance` | `GATE-PASS.md` | Gate pass request, approval, and office-work hours |
@@ -61,9 +63,11 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `salary` | `STRUCTURES.md` | Salary Structures screen removed; amount is on Hours & pay |
 | `salary` | `HOURS-AND-PAY.md` | Department hours, a person’s own hours, and monthly salary |
 | `salary` | `SHEETS.md` | Generate a salary sheet for a department, people, and date range |
+| `salary` | `SLIPS.md` | Single-month payslips and multi-month certificates on AutoTech letterhead |
 | `salary` | `PAY-WORKFLOW.md` | Screen path: Hours & pay → attendance → sheet → approve → bank |
 | `advances` | `DEDUCTIONS.md` | Advances and deductions |
 | `advances` | `RECOVERY.md` | Month-wise advance recovery, edit, and history |
+| `advances` | `RECORDS.md` | Advance records by person, month deductions, and employee history |
 | `devices` | `TERMINALS.md` | Device hub (Hikvision) |
 | `devices` | `IN-OUT-MACHINES.md` | IN and OUT door wiring, which scans count, and what must not change |
 | `devices` | `MISSING-PUNCH-SYNC.md` | Settings sync: machine scans missing in HRMS, date range |

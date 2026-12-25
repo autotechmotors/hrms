@@ -8,7 +8,11 @@ class EmployeeDocumentRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->hasPermission('employees.edit') ?? false;
+        $user = $this->user();
+        $employee = $this->route('employee');
+
+        return $user && $employee instanceof \App\Models\Employee
+            && \App\Support\PayAccess::canKeepFiles($user, $employee);
     }
 
     public function rules(): array
