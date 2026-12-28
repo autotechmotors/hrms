@@ -6,15 +6,23 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\EmployeeBankAccountRequest;
 use App\Models\Employee;
 use App\Models\EmployeeBankAccount;
-use Illuminate\Support\Facades\DB;
+use App\Support\PayAccess;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 
 class EmployeeBankAccountController extends Controller
 {
     public function store(EmployeeBankAccountRequest $request, Employee $employee): RedirectResponse
     {
         $this->authorize('view', $employee);
-        abort_unless(\App\Support\PayAccess::canKeepBank($request->user(), $employee), 403);
+        $hasActive = $employee->activeBankAccount()->exists();
+        abort_unless(
+            $hasActive
+                ? PayAccess::canEditBank($request->user(), $employee)
+                : (PayAccess::canAddBank($request->user(), $employee) || PayAccess::canEditBank($request->user(), $employee)),
+            403,
+        );
+
         $number = preg_replace('/\s+/', '', $request->string('account_number')->toString()) ?? '';
 
         DB::transaction(function () use ($request, $employee, $number): void {

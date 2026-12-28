@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="{{ asset('assets/vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/select2/select2.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/flatpickr/flatpickr.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=219">
+    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=222">
     @stack('styles')
     <script>
         (function () {
@@ -74,6 +74,9 @@
                 </button>
                 <div class="dm">
                     <div class="nt"><b>{{ auth()->user()->name }}</b><small>{{ auth()->user()->email }}</small></div>
+                    @if(auth()->user()->hasAnyPermission(['profile.view', 'profile.edit', 'employees.view']))
+                        <a href="{{ route('profile.edit') }}">{{ __('My Profile') }}</a>
+                    @endif
                     <form action="{{ route('logout') }}" method="post">
                         @csrf
                         <button type="submit">{{ __('Sign out') }}</button>

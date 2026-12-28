@@ -22,7 +22,7 @@ class EmployeeNoteService
 
     public function canCompose(User $user, int $companyId): bool
     {
-        if (! $user->hasPermission('employee_notes.view')) {
+        if (! $user->hasPermission('employee_notes.create')) {
             return false;
         }
 

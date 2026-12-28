@@ -99,6 +99,7 @@ class RoleController extends Controller
                 return [
                     'key' => $module['key'],
                     'label' => $module['label'],
+                    'description' => $module['description'] ?? null,
                     'permissions' => $permissions,
                 ];
             })

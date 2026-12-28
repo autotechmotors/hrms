@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\EmployeeDocumentRequest;
 use App\Models\Employee;
 use App\Models\EmployeeDocument;
+use App\Support\PayAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
@@ -16,7 +17,7 @@ class EmployeeDocumentController extends Controller
     public function store(EmployeeDocumentRequest $request, Employee $employee): RedirectResponse
     {
         $this->authorize('view', $employee);
-        abort_unless(\App\Support\PayAccess::canKeepFiles($request->user(), $employee), 403);
+        abort_unless(PayAccess::canAddDocuments($request->user(), $employee), 403);
         $file = $request->file('document');
         $path = $file->store('employee-documents/'.$employee->id, 'local');
 
@@ -37,7 +38,7 @@ class EmployeeDocumentController extends Controller
     {
         $this->authorize('view', $employee);
         abort_unless((int) $document->employee_id === (int) $employee->id, 404);
-        abort_unless(request()->user()->hasPermission('employees.view'), 403);
+        abort_unless(PayAccess::canViewDocuments(request()->user(), $employee), 403);
         abort_unless(Storage::disk('local')->exists($document->file_path), 404);
 
         return Storage::disk('local')->response($document->file_path, $document->original_name, [
@@ -50,7 +51,7 @@ class EmployeeDocumentController extends Controller
     {
         $this->authorize('view', $employee);
         abort_unless((int) $document->employee_id === (int) $employee->id, 404);
-        abort_unless(request()->user()->hasPermission('employees.view'), 403);
+        abort_unless(PayAccess::canViewDocuments(request()->user(), $employee), 403);
         abort_unless(Storage::disk('local')->exists($document->file_path), 404);
 
         return Storage::disk('local')->download($document->file_path, $document->original_name);
@@ -58,8 +59,8 @@ class EmployeeDocumentController extends Controller
 
     public function destroy(Employee $employee, EmployeeDocument $document): RedirectResponse
     {
-        abort_unless(request()->user()->hasPermission('employees.edit'), 403);
         $this->authorize('view', $employee);
+        abort_unless(PayAccess::canDeleteDocuments(request()->user(), $employee), 403);
         abort_unless((int) $document->employee_id === (int) $employee->id, 404);
         Storage::disk('local')->delete($document->file_path);
         $document->delete();

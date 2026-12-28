@@ -35,7 +35,7 @@ class RoleLoginScopeTest extends TestCase
             ->assertOk()
             ->assertSee('SELF')
             ->assertDontSee('OTHR')
-            ->assertDontSee('Payroll');
+            ->assertDontSee('Hours & pay');
 
         $this->actingAsScoped($user->fresh())->get(route('employees.show', $self))->assertOk();
         $this->actingAsScoped($user->fresh())->get(route('employees.show', $other))->assertNotFound();
@@ -101,7 +101,7 @@ class RoleLoginScopeTest extends TestCase
         $manager = $this->makeEmployee($org, 'MGR', $head->id);
         $worker = $this->makeEmployee($org, 'WRK', $manager->id);
         $helperPerson = $this->makeEmployee($org, 'HLP', $manager->id);
-        $outsider = $this->makeEmployee($org, 'OUT');
+        $outsider = $this->makeEmployee($org, 'XOT');
 
         $helperRole = Role::query()->create([
             'name' => 'Helper',
@@ -114,7 +114,7 @@ class RoleLoginScopeTest extends TestCase
         ]);
         $helperRole->permissions()->sync(
             Permission::query()->whereIn('slug', [
-                'dashboard.view', 'employees.view', 'attendance.view', 'leave.view', 'holidays.view',
+                'dashboard.view', 'employees.view', 'attendance.view', 'leave.view', 'leave.create', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
             ])->pluck('id')
         );
@@ -138,18 +138,18 @@ class RoleLoginScopeTest extends TestCase
             ->assertSee('MGR')
             ->assertSee('WRK')
             ->assertSee('HLP')
-            ->assertDontSee('OUT');
+            ->assertDontSee('XOT');
         $this->actingAsScoped($headUser->fresh())->get(route('employees.index'))
             ->assertOk()
             ->assertSee('WRK')
             ->assertSee('HLP')
-            ->assertDontSee('OUT')
+            ->assertDontSee('XOT')
             ->assertDontSee('DIR');
         $this->actingAsScoped($managerUser->fresh())->get(route('employees.index'))
             ->assertOk()
             ->assertSee('WRK')
             ->assertSee('HLP')
-            ->assertDontSee('OUT')
+            ->assertDontSee('XOT')
             ->assertDontSee('DIR');
         $this->actingAsScoped($workerUser->fresh())->get(route('employees.index'))
             ->assertOk()
@@ -161,7 +161,7 @@ class RoleLoginScopeTest extends TestCase
         $this->actingAsScoped($directorUser->fresh())->get(route('attendance.index'))
             ->assertOk()
             ->assertSee('HLP')
-            ->assertDontSee('OUT');
+            ->assertDontSee('XOT');
 
         $type = LeaveType::query()->create([
             'company_id' => $org['company']->id,

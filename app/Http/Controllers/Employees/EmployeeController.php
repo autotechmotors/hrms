@@ -73,6 +73,8 @@ class EmployeeController extends Controller
         $canDelete = $request->user()->hasPermission('employees.delete');
         $canBlock = $canEdit;
         $canSalary = $request->user()->hasPermission('salary.view');
+        $canBiometrics = $request->user()->hasPermission('employees.biometrics');
+        $canImportExport = $request->user()->hasPermission('employees.import_export');
         $credentialSlots = $this->credentialSlots($employees->getCollection());
         $assignedCounts = $this->assignedCounts($request->user(), $employees->getCollection());
 
@@ -82,6 +84,7 @@ class EmployeeController extends Controller
                 'canEdit' => $canEdit,
                 'canDelete' => $canDelete,
                 'canBlock' => $canBlock,
+                'canBiometrics' => $canBiometrics,
                 'canSalary' => $canSalary,
                 'devSalary' => $devSalary,
                 'salaryAnalytics' => $salaryAnalytics,
@@ -99,6 +102,8 @@ class EmployeeController extends Controller
             'canEdit' => $canEdit,
             'canDelete' => $canDelete,
             'canBlock' => $canBlock,
+            'canBiometrics' => $canBiometrics,
+            'canImportExport' => $canImportExport,
             'canSalary' => $canSalary,
             'devSalary' => false,
             'salaryAnalytics' => null,
@@ -191,7 +196,15 @@ class EmployeeController extends Controller
 
         $attendanceRows = null;
         $user = request()->user();
-        if ($user->hasPermission('bank_accounts.view') || \App\Support\PayAccess::canKeepBank($user, $employee)) {
+        $canViewBank = \App\Support\PayAccess::canViewBank($user, $employee)
+            || \App\Support\PayAccess::canAddBank($user, $employee)
+            || \App\Support\PayAccess::canEditBank($user, $employee);
+        $canAddBank = \App\Support\PayAccess::canAddBank($user, $employee);
+        $canEditBank = \App\Support\PayAccess::canEditBank($user, $employee);
+        $canViewDocuments = \App\Support\PayAccess::canViewDocuments($user, $employee);
+        $canAddDocuments = \App\Support\PayAccess::canAddDocuments($user, $employee);
+        $canDeleteDocuments = \App\Support\PayAccess::canDeleteDocuments($user, $employee);
+        if ($canViewBank) {
             $employee->bankAccounts->each->makeVisible('account_number');
             $employee->activeBankAccount?->makeVisible('account_number');
         }
@@ -220,9 +233,16 @@ class EmployeeController extends Controller
             'employee' => $employee,
             'customFields' => EmployeeCustomField::query()->where('company_id', $employee->company_id)->where('is_active', true)->orderBy('sort_order')->get(),
             'exitStatuses' => EmploymentStatus::query()->where('company_id', $employee->company_id)->where('is_exit', true)->where('is_active', true)->orderBy('name')->get(),
-            'canViewAccount' => $user->hasPermission('bank_accounts.view') || \App\Support\PayAccess::canKeepBank($user, $employee),
-            'canManageBank' => \App\Support\PayAccess::canKeepBank($user, $employee),
-            'canAddDocuments' => \App\Support\PayAccess::canKeepFiles($user, $employee),
+            'canViewAccount' => $canViewBank,
+            'canManageBank' => $canAddBank || $canEditBank,
+            'canAddBank' => $canAddBank,
+            'canEditBank' => $canEditBank,
+            'canViewDocuments' => $canViewDocuments,
+            'canAddDocuments' => $canAddDocuments,
+            'canDeleteDocuments' => $canDeleteDocuments,
+            'canEditCredentials' => \App\Support\PayAccess::canEditEmployeeCredentials($user),
+            'canBiometrics' => $user->hasPermission('employees.biometrics'),
+            'canExits' => $user->hasPermission('employees.exits'),
             'activeBank' => $employee->activeBankAccount,
             'attendanceRows' => $attendanceRows,
             'advanceHistory' => (
@@ -351,7 +371,8 @@ class EmployeeController extends Controller
 
     public function syncBiometrics(Employee $employee, HikvisionCredentials $credentials): JsonResponse
     {
-        $this->authorize('update', $employee);
+        abort_unless(request()->user()->hasPermission('employees.biometrics'), 403);
+        $this->authorize('view', $employee);
 
         return $this->runBiometricSync($employee, $credentials);
     }
@@ -378,11 +399,17 @@ class EmployeeController extends Controller
         $this->authorize('update', $employee);
         $times = $this->validateTimes($request);
         $oldCode = (string) $employee->employee_code;
+        $canEditCreds = \App\Support\PayAccess::canEditEmployeeCredentials($request->user());
+        $payload = $request->safe()->except(['photograph', 'remove_photo']);
+        if (! $canEditCreds) {
+            unset($payload['employee_code'], $payload['login_password']);
+        }
+        $photo = $canEditCreds ? $request->file('photograph') : null;
         $this->employees->update(
             $employee,
-            $request->safe()->except(['photograph', 'remove_photo']),
+            $payload,
             $request->user(),
-            $request->file('photograph'),
+            $photo,
         );
         $employee->refresh();
         if ($oldCode !== '' && strcasecmp($oldCode, (string) $employee->employee_code) !== 0) {
@@ -391,7 +418,7 @@ class EmployeeController extends Controller
                 $push->dropUser($device, $oldCode);
             }
         }
-        if ($request->hasFile('photograph')) {
+        if ($photo) {
             $this->refreshFaceCredentialFromPhoto($employee);
         }
         if ($times) {
@@ -568,7 +595,7 @@ class EmployeeController extends Controller
     public function bulkBiometrics(Request $request, HikvisionCredentials $credentials): JsonResponse
     {
         $this->authorize('viewAny', Employee::class);
-        abort_unless($request->user()->hasPermission('employees.edit'), 403);
+        abort_unless($request->user()->hasPermission('employees.biometrics'), 403);
 
         $request->validate([
             'preview' => ['sometimes', 'boolean'],
@@ -625,7 +652,7 @@ class EmployeeController extends Controller
     public function bulkDoors(Request $request, FaceAccess $faces): JsonResponse
     {
         $this->authorize('viewAny', Employee::class);
-        abort_unless($request->user()->hasPermission('employees.edit'), 403);
+        abort_unless($request->user()->hasPermission('employees.biometrics'), 403);
 
         $data = $request->validate([
             'field' => ['required', 'in:in_suspended,out_door_closed'],
@@ -778,7 +805,8 @@ class EmployeeController extends Controller
 
     private function toggleDoor(Request $request, Employee $employee, FaceAccess $faces, string $field, bool $inDoor): JsonResponse|RedirectResponse
     {
-        $this->authorize('update', $employee);
+        abort_unless($request->user()->hasPermission('employees.biometrics'), 403);
+        $this->authorize('view', $employee);
 
         if ($employee->is_blocked) {
             $message = 'This person is blocked. Unblock them first.';
@@ -865,7 +893,7 @@ class EmployeeController extends Controller
 
     public function export(Request $request): StreamedResponse
     {
-        abort_unless($request->user()->hasPermission('employees.view'), 403);
+        abort_unless($request->user()->hasPermission('employees.import_export'), 403);
 
         $user = $request->user();
         $includeBank = $user->isSuperAdmin()
@@ -879,7 +907,7 @@ class EmployeeController extends Controller
 
     public function importForm(): View
     {
-        abort_unless(request()->user()->hasPermission('employees.create'), 403);
+        abort_unless(request()->user()->hasPermission('employees.import_export'), 403);
 
         $user = request()->user();
         $companies = $this->visibleCompanies();
@@ -908,7 +936,7 @@ class EmployeeController extends Controller
 
     public function import(Request $request): JsonResponse|RedirectResponse
     {
-        abort_unless($request->user()->hasPermission('employees.create'), 403);
+        abort_unless($request->user()->hasPermission('employees.import_export'), 403);
 
         if ($request->filled('batch_token')) {
             $chunkData = $request->validate([
@@ -1004,7 +1032,7 @@ class EmployeeController extends Controller
 
     public function template(Request $request)
     {
-        abort_unless($request->user()->hasPermission('employees.create'), 403);
+        abort_unless($request->user()->hasPermission('employees.import_export'), 403);
         $companyId = (int) ($request->input('company_id') ?: app(Workspace::class)->company($request->user())?->id ?: 0);
         if ($companyId > 0) {
             $this->guardCompany($companyId);
@@ -1879,6 +1907,7 @@ class EmployeeController extends Controller
 
         return [
             'employee' => $employee,
+            'canEditCredentials' => ! $employee || \App\Support\PayAccess::canEditEmployeeCredentials($user),
             'needsReportingManager' => (bool) $employee?->needsReportingManager(),
             'departments' => Department::query()->visibleTo($user)->when($companyId, fn ($query) => $query->where('company_id', $companyId))->orderBy('name')->get(),
             'types' => EmployeeType::query()->visibleTo($user)->when($companyId, fn ($query) => $query->where('company_id', $companyId))->orderBy('name')->get(),

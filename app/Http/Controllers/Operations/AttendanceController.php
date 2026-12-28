@@ -221,7 +221,7 @@ class AttendanceController extends Controller
 
     public function recalculate(Request $request, AttendanceCalculator $calculator)
     {
-        $this->authorizeAny('attendance.edit');
+        $this->authorizeAny('attendance.recalculate', 'attendance.edit');
         $data = $request->validate(['work_date' => ['required', 'date']]);
         $date = Carbon::parse($data['work_date'])->startOfDay();
         $ids = $this->activeEmployees()->pluck('id');

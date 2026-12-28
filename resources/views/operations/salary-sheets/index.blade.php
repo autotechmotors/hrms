@@ -32,12 +32,20 @@
         @php
             $startVal = old('starts_on', $starts);
             $endVal = old('ends_on', $ends);
+            $deptOldRaw = old('department_ids', old('department_id') ? [old('department_id')] : $selectedValues);
+            $deptOldList = collect(is_array($deptOldRaw) ? $deptOldRaw : [$deptOldRaw])
+                ->map(fn ($v) => strtolower(trim((string) $v)))
+                ->filter()
+                ->values()
+                ->all();
+            $deptIsAll = in_array('all', $deptOldList, true)
+                || ($departments->count() > 1 && count($deptOldList) === $departments->count());
         @endphp
         <section class="card sg-card sg-generate-card">
             <header>
                 <div>
                     <h3>{{ __('Generate a sheet') }}</h3>
-                    <p>Choose a start and end date range, pick a department, and generate salary or attendance lists.</p>
+                    <p>Choose a start and end date range, select one, multiple, or all departments, and generate salary or attendance lists.</p>
                 </div>
             </header>
             <form class="sg-form" id="sgGenerateForm" method="post" action="{{ route('salary-sheets.store') }}">
@@ -58,10 +66,27 @@
                         >
                     </div>
                     <div class="sg-field sg-dept-field">
-                        <label for="sgDept">Department</label>
-                        <select class="in" name="department_id" id="sgDept" data-search required>
+                        <div class="sg-dept-head">
+                            <label for="sgDept">{{ __('Department') }}</label>
+                            <div class="sg-dept-quick">
+                                <button type="button" class="sg-qbtn" id="sgDeptAllBtn">{{ __('Select all') }}</button>
+                                <button type="button" class="sg-qbtn is-muted" id="sgDeptClearBtn">{{ __('Clear') }}</button>
+                            </div>
+                        </div>
+                        <select
+                            class="in"
+                            name="department_ids[]"
+                            id="sgDept"
+                            multiple
+                            data-search
+                            data-placeholder="{{ __('Select one, multiple, or All Departments') }}"
+                            required
+                        >
+                            @if($departments->count() > 1)
+                                <option value="all" @selected($deptIsAll)>{{ __('All Departments') }} ({{ $departments->count() }})</option>
+                            @endif
                             @foreach($departments as $department)
-                                <option value="{{ $department->id }}" @selected((int) old('department_id', $selected) === (int) $department->id)>{{ $department->name }}</option>
+                                <option value="{{ $department->id }}" @selected(! $deptIsAll && in_array((string) $department->id, $deptOldList, true))>{{ $department->name }}</option>
                             @endforeach
                         </select>
                     </div>
@@ -172,11 +197,22 @@
         return Math.round((db - da) / 86400000);
     }
 
+    var prevDeptValues = ($('#sgDept').val() || []).slice();
+    var syncingDept = false;
+
     function loadPeople(preserveDrafts) {
-        var deptId = $('#sgDept').val();
+        var deptIds = $('#sgDept').val() || [];
         var starts = $('#sgStartsOn').val();
         var ends = $('#sgEndsOn').val();
-        if (!deptId) return;
+        if (!deptIds.length) {
+            if (peopleReq && peopleReq.readyState !== 4) {
+                peopleReq.abort();
+            }
+            $('#sgPeople').html('<p class="sg-empty">' + @json(__('Select one, multiple, or All Departments above.')) + '</p>').removeClass('is-loading');
+            paintCount();
+            paintPieceTotal();
+            return;
+        }
         if (starts && ends && daysBetween(starts, ends) > 30) {
             showClientError('Choose 31 days or fewer. One sheet covers up to 31 days.');
             return;
@@ -187,7 +223,7 @@
         }
         $('#sgPeople').addClass('is-loading');
         var req = $.get(peopleUrl, {
-            department_id: deptId,
+            department_ids: deptIds,
             starts_on: starts,
             ends_on: ends
         });
@@ -205,8 +241,38 @@
     }
 
     $('#sgDept').on('change', function () {
+        if (syncingDept) return;
+        var currentVals = ($('#sgDept').val() || []).map(String);
+        var hadAll = prevDeptValues.indexOf('all') !== -1;
+        var hasAll = currentVals.indexOf('all') !== -1;
+        var normalized = currentVals;
+
+        if (hasAll && !hadAll && currentVals.length > 1) {
+            normalized = ['all'];
+        } else if (hasAll && hadAll && currentVals.length > 1) {
+            normalized = currentVals.filter(function (v) { return v !== 'all'; });
+        }
+
+        if (normalized.join(',') !== currentVals.join(',')) {
+            syncingDept = true;
+            $('#sgDept').val(normalized).trigger('change.select2');
+            syncingDept = false;
+        }
+        prevDeptValues = normalized.slice();
         hideClientError();
         loadPeople(false);
+    });
+
+    $('#sgDeptAllBtn').on('click', function () {
+        var allOpt = $('#sgDept option[value="all"]');
+        var target = allOpt.length
+            ? ['all']
+            : $('#sgDept option').map(function () { return $(this).val(); }).get();
+        $('#sgDept').val(target).trigger('change');
+    });
+
+    $('#sgDeptClearBtn').on('click', function () {
+        $('#sgDept').val([]).trigger('change');
     });
 
     (function bindRangePicker() {
@@ -339,6 +405,12 @@
     $('#sgGenerateForm').on('submit', function (event) {
         var submitter = event.originalEvent && event.originalEvent.submitter ? event.originalEvent.submitter : null;
         var isAttendance = (submitter && submitter.id === 'sgAttendanceBtn') || (!submitter && lastSubmitKind === 'attendance');
+        var deptIds = $('#sgDept').val() || [];
+        if (!deptIds.length) {
+            event.preventDefault();
+            showClientError('Please select at least one department (or All Departments).');
+            return;
+        }
         var checked = $('#sgPeople .sg-pick:checked');
         if (checked.length === 0) {
             event.preventDefault();
@@ -404,17 +476,17 @@
         var file = this.files && this.files[0];
         var input = this;
         if (!file) return;
-        var deptId = $('#sgDept').val();
+        var deptIds = $('#sgDept').val() || [];
         var starts = $('#sgStartsOn').val();
         var ends = $('#sgEndsOn').val();
-        if (!deptId || !starts || !ends) {
+        if (!deptIds.length || !starts || !ends) {
             window.toast(@json(__('Choose the date range and department before importing.')), 'er');
             input.value = '';
             return;
         }
         var body = new FormData();
         body.append('file', file);
-        body.append('department_id', deptId);
+        deptIds.forEach(function (id) { body.append('department_ids[]', id); });
         body.append('starts_on', starts);
         body.append('ends_on', ends);
         body.append('_token', $('meta[name="csrf-token"]').attr('content'));

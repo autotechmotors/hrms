@@ -51,14 +51,13 @@ class SalarySheetController extends Controller
         $selfOnly = PayAccess::selfSalary($user);
         $departments = $selfOnly
             ? collect()
-            : Department::query()->visibleTo($user)->where('is_active', true)->orderBy('name')->get(['id', 'name', 'code']);
-        $selected = (int) $request->input('department_id', 0);
-        if (! $selfOnly && $selected === 0) {
-            $selected = (int) $departments->firstWhere('code', 'SEAT')?->id;
-        }
-        if (! $selfOnly && $selected === 0) {
-            $selected = (int) ($departments->first()->id ?? 0);
-        }
+            : Department::query()->visibleTo($user)->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
+
+        $hasExplicitInput = $request->has('department_ids') || $request->has('department_id');
+        $deptScope = $selfOnly
+            ? ['ids' => [], 'all' => false, 'raw' => [], 'departments' => collect(), 'label' => '', 'single' => null]
+            : $this->resolveDepartmentScope($request, $departments, ! $hasExplicitInput);
+        $selected = (int) ($deptScope['single']?->id ?? ($deptScope['ids'][0] ?? 0));
 
         $sheets = $this->history($request);
         $canDecide = $user->hasPermission('salary.decide');
@@ -76,13 +75,17 @@ class SalarySheetController extends Controller
         $ends = (string) $request->input('ends_on', now()->endOfMonth()->toDateString());
         [$startDate, $endDate] = $this->resolveRange($starts, $ends);
 
-        $people = (! $selfOnly && $selected > 0)
-            ? $this->peopleFor($request, $selected, $startDate, $endDate)
+        $people = (! $selfOnly && $deptScope['ids'] !== [])
+            ? $this->peopleFor($request, $deptScope['ids'], $startDate, $endDate)
             : collect();
 
         return view('operations.salary-sheets.index', [
             'departments' => $departments,
             'selected' => $selected,
+            'selectedValues' => $deptScope['raw'],
+            'selectedAll' => $deptScope['all'],
+            'hasDepartmentSelection' => $deptScope['ids'] !== [],
+            'showDepartmentTag' => count($deptScope['ids']) > 1,
             'people' => $people,
             'sheets' => $sheets,
             'canGenerate' => $canDelete,
@@ -97,12 +100,16 @@ class SalarySheetController extends Controller
     public function people(Request $request): View
     {
         $this->authorizeAny('salary.manage');
-        $departmentId = (int) $request->input('department_id');
-        abort_unless($departmentId > 0 && Department::query()->visibleTo($request->user())->whereKey($departmentId)->exists(), 404);
+        $departments = Department::query()->visibleTo($request->user())->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
+        $deptScope = $this->resolveDepartmentScope($request, $departments, false);
         [$startDate, $endDate] = $this->resolveRange($request->input('starts_on'), $request->input('ends_on'));
 
         return view('operations.salary-sheets._people', [
-            'people' => $this->peopleFor($request, $departmentId, $startDate, $endDate),
+            'people' => $deptScope['ids'] !== []
+                ? $this->peopleFor($request, $deptScope['ids'], $startDate, $endDate)
+                : collect(),
+            'hasSelection' => $deptScope['ids'] !== [],
+            'showDepartmentTag' => count($deptScope['ids']) > 1,
         ]);
     }
 
@@ -112,7 +119,8 @@ class SalarySheetController extends Controller
         $data = $request->validate([
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
-            'department_id' => ['required', 'integer'],
+            'department_id' => ['nullable'],
+            'department_ids' => ['nullable'],
             'employee_ids' => ['required', 'array', 'min:1'],
             'employee_ids.*' => ['integer'],
             'piece_amounts' => ['nullable', 'array'],
@@ -126,18 +134,21 @@ class SalarySheetController extends Controller
             return back()->withErrors(['ends_on' => 'Choose 31 days or fewer. One sheet covers one month.'])->withInput();
         }
 
-        $department = Department::query()->visibleTo($request->user())->whereKey($data['department_id'])->first();
-        abort_unless($department, 403);
+        $visibleDepartments = Department::query()->visibleTo($request->user())->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
+        $deptScope = $this->resolveDepartmentScope($request, $visibleDepartments, false);
+        if ($deptScope['ids'] === []) {
+            return back()->withErrors(['department_ids' => 'Choose one, multiple, or All Departments.'])->withInput();
+        }
 
         $people = $this->activeEmployees()
-            ->where('department_id', $department->id)
+            ->whereIn('department_id', $deptScope['ids'])
             ->whereIn('id', $data['employee_ids'])
             ->with('currentSalary')
             ->reorder('employees.employee_code')
-            ->get(['employees.id', 'employees.employee_code', 'employees.first_name', 'employees.middle_name', 'employees.last_name', 'employees.salary_type']);
+            ->get(['employees.id', 'employees.department_id', 'employees.employee_code', 'employees.first_name', 'employees.middle_name', 'employees.last_name', 'employees.salary_type']);
 
         if ($people->isEmpty()) {
-            return back()->withErrors(['employee_ids' => 'Choose at least one person in this department.'])->withInput();
+            return back()->withErrors(['employee_ids' => 'Choose at least one person in the selected department(s).'])->withInput();
         }
 
         $hoursPeople = $people->filter(fn ($person) => $person->isHoursSalary())->values();
@@ -182,8 +193,9 @@ class SalarySheetController extends Controller
             return back()->withErrors(array_merge(['employee_ids' => implode(' ', $errors)], $fieldErrors))->withInput();
         }
 
+        $companyId = (int) ($deptScope['departments']->first()?->company_id ?? $this->companyId());
         $allowed = $people->pluck('id')->map(fn ($id) => (int) $id)->all();
-        $overlaps = $this->overlappingSheets((int) $department->company_id, (int) $department->id, $allowed, $start, $end);
+        $overlaps = $this->overlappingSheets($companyId, $allowed, $start, $end);
         if ($overlaps->isNotEmpty() && ! $request->boolean('overlap_ok')) {
             $titles = $overlaps->map(fn (SalarySheet $sheet) => $sheet->title.' ('.$sheet->status.', '.$sheet->starts_on->format('d M').'–'.$sheet->ends_on->format('d M Y').')')->implode('; ');
 
@@ -194,13 +206,13 @@ class SalarySheetController extends Controller
         }
 
         $sheet = $this->builder->make(
-            (int) $department->company_id,
-            (int) $department->id,
+            $companyId,
+            $deptScope['single'] ? (int) $deptScope['single']->id : null,
             $allowed,
             $start->toDateString(),
             $end->toDateString(),
             $request->user()->id,
-            $department->name,
+            $deptScope['label'],
             $piecePay,
         );
 
@@ -231,7 +243,7 @@ class SalarySheetController extends Controller
         }
 
         return $this->attendanceExporter->excel(
-            $payload['department'],
+            $payload['departmentLabel'],
             $payload['starts'],
             $payload['ends'],
             $payload['dates'],
@@ -247,7 +259,7 @@ class SalarySheetController extends Controller
         }
 
         return $this->attendanceExporter->pdf(
-            $payload['department'],
+            $payload['departmentLabel'],
             $payload['starts'],
             $payload['ends'],
             $payload['dates'],
@@ -395,7 +407,8 @@ class SalarySheetController extends Controller
     {
         $this->authorizeAny('salary.manage');
         $data = $request->validate([
-            'department_id' => ['required', 'integer'],
+            'department_id' => ['nullable'],
+            'department_ids' => ['nullable'],
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
             'file' => ['required', 'file', 'mimes:xlsx,xls,csv,txt', 'max:5120'],
@@ -406,8 +419,9 @@ class SalarySheetController extends Controller
             return response()->json(['message' => 'Choose 31 days or fewer. One sheet covers up to 31 days.'], 422);
         }
 
-        $department = Department::query()->visibleTo($request->user())->whereKey($data['department_id'])->first();
-        abort_unless($department, 404);
+        $visibleDepartments = Department::query()->visibleTo($request->user())->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
+        $deptScope = $this->resolveDepartmentScope($request, $visibleDepartments, false);
+        abort_if($deptScope['ids'] === [], 404);
 
         try {
             $rows = $this->pieceImport->rows($request->file('file'));
@@ -419,7 +433,7 @@ class SalarySheetController extends Controller
             return response()->json(['message' => 'The file has no employee rows.'], 422);
         }
 
-        $people = $this->peopleFor($request, (int) $department->id, $start, $end);
+        $people = $this->peopleFor($request, $deptScope['ids'], $start, $end);
         $byCode = $people->keyBy(fn (Employee $person) => strtoupper((string) $person->employee_code));
         $byId = $people->keyBy(fn (Employee $person) => (string) $person->id);
         $companyPeople = $this->activeEmployees()
@@ -443,8 +457,8 @@ class SalarySheetController extends Controller
             if (! $person) {
                 $elsewhere = $companyPeople->get($code);
                 $reason = $elsewhere
-                    ? ((int) $elsewhere->department_id !== (int) $department->id
-                        ? 'Not in the selected department.'
+                    ? (! in_array((int) $elsewhere->department_id, $deptScope['ids'], true)
+                        ? 'Not in the selected department(s).'
                         : 'This person is not available on this sheet.')
                     : 'Employee ID was not found.';
                 $skipped[] = ['code' => $row['code'], 'reason' => $reason];
@@ -761,11 +775,88 @@ class SalarySheetController extends Controller
         }
     }
 
-    private function peopleFor(Request $request, int $departmentId, ?Carbon $start = null, ?Carbon $end = null)
+    /**
+     * Resolve selected department IDs (`department_ids[]` including `'all'`, or single `department_id`).
+     *
+     * @param  \Illuminate\Support\Collection<int, Department>  $visible
+     * @return array{ids: list<int>, all: bool, raw: list<string>, departments: \Illuminate\Support\Collection<int, Department>, label: string, single: ?Department}
+     */
+    private function resolveDepartmentScope(Request $request, \Illuminate\Support\Collection $visible, bool $defaultIfEmpty): array
     {
+        if ($visible->isEmpty()) {
+            return ['ids' => [], 'all' => false, 'raw' => [], 'departments' => collect(), 'label' => '', 'single' => null];
+        }
+
+        $inputs = [];
+        if ($request->has('department_ids')) {
+            $inputs = array_merge($inputs, (array) $request->input('department_ids', []));
+        }
+        if ($request->filled('department_id')) {
+            $inputs[] = $request->input('department_id');
+        }
+
+        $tokens = collect($inputs)
+            ->map(fn ($value) => strtolower(trim((string) $value)))
+            ->filter(fn (string $value) => $value !== '')
+            ->unique()
+            ->values();
+
+        if ($tokens->contains('all')) {
+            $label = $visible->count() === 1 ? $visible->first()->name : 'All Departments';
+
+            return [
+                'ids' => $visible->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
+                'all' => true,
+                'raw' => ['all'],
+                'departments' => $visible,
+                'label' => $label,
+                'single' => $visible->count() === 1 ? $visible->first() : null,
+            ];
+        }
+
+        $byId = $visible->keyBy(fn (Department $department) => (string) $department->id);
+        $picked = $tokens->map(fn (string $token) => $byId->get($token))->filter()->values();
+
+        if ($picked->isEmpty() && $defaultIfEmpty) {
+            $default = $visible->firstWhere('code', 'SEAT') ?? $visible->first();
+            $picked = $default ? collect([$default]) : collect();
+        }
+
+        if ($picked->isEmpty()) {
+            return ['ids' => [], 'all' => false, 'raw' => [], 'departments' => collect(), 'label' => '', 'single' => null];
+        }
+
+        $ids = $picked->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $isAll = $picked->count() === $visible->count() && $visible->count() > 1;
+        $label = match (true) {
+            $picked->count() === 1 => $picked->first()->name,
+            $isAll => 'All Departments',
+            $picked->count() <= 3 => $picked->pluck('name')->implode(' + '),
+            default => $picked->count().' Departments ('.$picked->take(2)->pluck('name')->implode(', ').'…)',
+        };
+
+        return [
+            'ids' => $ids,
+            'all' => $isAll,
+            'raw' => $isAll ? ['all'] : array_map(fn (int $id) => (string) $id, $ids),
+            'departments' => $picked,
+            'label' => $label,
+            'single' => $picked->count() === 1 ? $picked->first() : null,
+        ];
+    }
+
+    /**
+     * @param  list<int>  $departmentIds
+     */
+    private function peopleFor(Request $request, array $departmentIds, ?Carbon $start = null, ?Carbon $end = null)
+    {
+        if ($departmentIds === []) {
+            return collect();
+        }
+
         $people = $this->activeEmployees()
-            ->where('department_id', $departmentId)
-            ->with(['currentSalary', 'workHour', 'department.workHour', 'shiftSpans'])
+            ->whereIn('department_id', $departmentIds)
+            ->with(['department:id,name', 'currentSalary', 'workHour', 'department.workHour', 'shiftSpans'])
             ->reorder('employees.employee_code')
             ->get([
                 'employees.id',
@@ -796,7 +887,7 @@ class SalarySheetController extends Controller
     }
 
     /**
-     * @return array{department: Department, starts: Carbon, ends: Carbon, dates: list<string>, rows: \Illuminate\Support\Collection<int, array<string, mixed>>}|RedirectResponse
+     * @return array{department: ?Department, departmentLabel: string, departmentValues: list<string>, starts: Carbon, ends: Carbon, dates: list<string>, rows: \Illuminate\Support\Collection<int, array<string, mixed>>}|RedirectResponse
      */
     private function attendancePayload(Request $request): array|RedirectResponse
     {
@@ -805,7 +896,8 @@ class SalarySheetController extends Controller
         $data = $request->validate([
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
-            'department_id' => ['required', 'integer'],
+            'department_id' => ['nullable'],
+            'department_ids' => ['nullable'],
             'employee_ids' => ['required', 'array', 'min:1'],
             'employee_ids.*' => ['integer'],
         ]);
@@ -816,11 +908,12 @@ class SalarySheetController extends Controller
             return back()->withErrors(['ends_on' => 'Choose 31 days or fewer.'])->withInput();
         }
 
-        $department = Department::query()->visibleTo($request->user())->whereKey($data['department_id'])->first();
-        abort_unless($department, 403);
+        $visibleDepartments = Department::query()->visibleTo($request->user())->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
+        $deptScope = $this->resolveDepartmentScope($request, $visibleDepartments, false);
+        abort_if($deptScope['ids'] === [], 403);
 
         $people = $this->activeEmployees()
-            ->where('department_id', $department->id)
+            ->whereIn('department_id', $deptScope['ids'])
             ->whereIn('id', $data['employee_ids'])
             ->with(['department.workHour', 'employeeType', 'workHour', 'shiftSpans'])
             ->reorder('employees.employee_code')
@@ -870,7 +963,9 @@ class SalarySheetController extends Controller
         });
 
         return [
-            'department' => $department,
+            'department' => $deptScope['single'],
+            'departmentLabel' => $deptScope['label'],
+            'departmentValues' => $deptScope['raw'],
             'starts' => $start,
             'ends' => $end,
             'dates' => $dates,
@@ -882,7 +977,7 @@ class SalarySheetController extends Controller
      * @param  list<int>  $employeeIds
      * @return \Illuminate\Support\Collection<int, SalarySheet>
      */
-    private function overlappingSheets(int $companyId, int $departmentId, array $employeeIds, Carbon $start, Carbon $end)
+    private function overlappingSheets(int $companyId, array $employeeIds, Carbon $start, Carbon $end)
     {
         if ($employeeIds === []) {
             return collect();
@@ -890,7 +985,6 @@ class SalarySheetController extends Controller
 
         return SalarySheet::query()
             ->where('company_id', $companyId)
-            ->where('department_id', $departmentId)
             ->whereIn('status', ['pending', 'approved'])
             ->whereDate('starts_on', '<=', $end->toDateString())
             ->whereDate('ends_on', '>=', $start->toDateString())

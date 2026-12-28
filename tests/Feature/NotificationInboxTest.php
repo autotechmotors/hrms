@@ -36,7 +36,7 @@ class NotificationInboxTest extends TestCase
         $this->actingAsScoped($hr)
             ->get(route('notifications.index'))
             ->assertOk()
-            ->assertSee("You're all caught up", false);
+            ->assertSee("You're all caught up");
     }
 
     public function test_gate_pass_request_appears_with_details_and_can_be_opened(): void
@@ -82,6 +82,65 @@ class NotificationInboxTest extends TestCase
             ->post(route('notifications.read', $notice->id))
             ->assertRedirect(route('gate-passes.show', $pass));
         $this->assertNotNull($notice->fresh()->read_at);
+    }
+
+    public function test_notifications_support_category_search_and_ajax_read_actions(): void
+    {
+        [$org, $vipul, $dharmesh, $manish, $arif] = $this->tree();
+        $arifUser = $this->linkUser('manager', $arif);
+        $head = $this->linkUser('director', $dharmesh);
+
+        $this->actingAsScoped($arifUser)
+            ->post(route('gate-passes.store'), [
+                'employee_id' => $arif->id,
+                'date' => now()->toDateString(),
+                'out_time' => '15:00',
+                'leave_type' => 'return',
+                'duration_time' => '01:00',
+                'work_type' => 'office',
+                'reason' => 'Inspect Kadodra vendor unit',
+            ])
+            ->assertRedirect();
+
+        $sheet = \App\Models\SalarySheet::query()->create([
+            'company_id' => $org['company']->id,
+            'title' => 'Lamination Dec',
+            'starts_on' => '2026-12-01',
+            'ends_on' => '2026-12-31',
+            'status' => 'pending',
+        ]);
+        $head->notify(new \App\Notifications\SalarySheetNotice($sheet, 'requested'));
+
+        $this->actingAsScoped($head)
+            ->get(route('notifications.index', ['category' => 'salary']))
+            ->assertOk()
+            ->assertSee('Lamination Dec')
+            ->assertDontSee('Inspect Kadodra vendor unit');
+
+        $this->actingAsScoped($head)
+            ->get(route('notifications.index', ['q' => 'Kadodra']))
+            ->assertOk()
+            ->assertSee('Inspect Kadodra vendor unit')
+            ->assertDontSee('Lamination Dec');
+
+        $salaryNotice = $head->notifications()->where('type', \App\Notifications\SalarySheetNotice::class)->firstOrFail();
+        $this->actingAsScoped($head)
+            ->postJson(route('notifications.read', $salaryNotice->id))
+            ->assertOk()
+            ->assertJson(['ok' => true, 'unread_count' => 1]);
+
+        $this->actingAsScoped($head)
+            ->get(route('notifications.index', ['filter' => 'read']))
+            ->assertOk()
+            ->assertSee('Lamination Dec')
+            ->assertDontSee('Inspect Kadodra vendor unit');
+
+        $this->actingAsScoped($head)
+            ->postJson(route('notifications.read-all'))
+            ->assertOk()
+            ->assertJson(['ok' => true, 'unread_count' => 0]);
+
+        $this->assertSame(0, $head->fresh()->unreadNotifications()->count());
     }
 
     /**

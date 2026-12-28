@@ -10,10 +10,8 @@
             <button class="btn" type="button" id="elAnalyticsBtn" hidden aria-controls="elSalaryAnalytics" aria-expanded="false">
                 <x-i name="chart" :size="14" />{{ __('Analytics') }}
             </button>
-            @permission('employees.create')
+            @permission('employees.import_export')
                 <a class="btn" href="{{ route('employees.import') }}"><x-i name="dl" :size="14" />{{ __('Import') }}</a>
-            @endpermission
-            @permission('employees.view')
                 <a class="btn" id="elExportBtn" href="{{ route('employees.export') }}"><x-i name="dl" :size="14" />{{ __('Export') }}</a>
             @endpermission
             @permission('employees.create')

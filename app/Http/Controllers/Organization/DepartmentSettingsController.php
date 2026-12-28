@@ -25,7 +25,7 @@ class DepartmentSettingsController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorize('viewAny', Department::class);
+        abort_unless($request->user()->hasAnyPermission(['departments.view', 'departments.settings']), 403);
 
         $companyId = $this->companyId();
         $this->guardCompany($companyId);
@@ -372,7 +372,7 @@ class DepartmentSettingsController extends Controller
 
     private function authorizeEdit(Request $request): void
     {
-        abort_unless($request->user()->hasPermission('departments.edit'), 403);
+        abort_unless($request->user()->hasAnyPermission(['departments.settings', 'departments.edit']), 403);
     }
 
     /**

@@ -22,7 +22,7 @@ class EmployeeNoteController extends Controller
     public function index(Request $request): View
     {
         $user = $request->user();
-        abort_unless($user->hasPermission('employee_notes.view'), 403);
+        abort_unless($user->hasAnyPermission(['employee_notes.view', 'employee_notes.create']), 403);
         $companyId = $this->companyId();
 
         $highlightId = (int) $request->input('note', 0);
@@ -68,7 +68,7 @@ class EmployeeNoteController extends Controller
     public function store(Request $request): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->hasPermission('employee_notes.view'), 403);
+        abort_unless($user->hasPermission('employee_notes.create'), 403);
         $companyId = $this->companyId();
         abort_unless($this->notes->canCompose($user, $companyId), 403);
 
@@ -201,9 +201,14 @@ class EmployeeNoteController extends Controller
     public function destroy(Request $request, EmployeeNote $employeeNote): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->hasPermission('employee_notes.view'), 403);
+        abort_unless($user->hasAnyPermission(['employee_notes.delete', 'employee_notes.create', 'employee_notes.view']), 403);
         abort_unless((int) $employeeNote->company_id === $this->companyId(), 404);
-        abort_unless((int) $employeeNote->sender_user_id === (int) $user->id || $user->isSuperAdmin(), 403);
+        abort_unless(
+            $user->hasPermission('employee_notes.delete')
+            || (int) $employeeNote->sender_user_id === (int) $user->id
+            || $user->isSuperAdmin(),
+            403
+        );
 
         $noteId = (int) $employeeNote->id;
         DB::transaction(function () use ($employeeNote, $noteId): void {

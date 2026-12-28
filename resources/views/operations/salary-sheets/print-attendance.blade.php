@@ -1,8 +1,9 @@
+@php $deptTitle = $departmentLabel ?? ($department?->name ?? 'All Departments'); @endphp
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Attendance · {{ $department->name }}</title>
+    <title>Attendance · {{ $deptTitle }}</title>
     <style>
         @page { margin: 7mm; size: A3 landscape; }
         * { box-sizing: border-box; }
@@ -177,7 +178,7 @@
         <tr>
             <td class="brand-mark"></td>
             <td class="brand-main">
-                <h1>Attendance list · {{ $department->name }}</h1>
+                <h1>Attendance list · {{ $deptTitle }}</h1>
                 <p>{{ $starts->format('d M Y') }} to {{ $ends->format('d M Y') }} · {{ $rows->count() }} people · no salary amounts</p>
             </td>
             <td class="brand-tag">
@@ -233,7 +234,7 @@
                     <h1>{{ $person->full_name }}</h1>
                     <p>
                         {{ $person->employee_code }}
-                        · {{ $person->department?->name ?: $department->name }}
+                        · {{ $person->department?->name ?: $deptTitle }}
                         · {{ $person->employeeType?->name ?: 'No category' }}
                         · {{ $person->isPieceSalary() ? 'Piece based' : ($person->isHoursSalary() ? 'Hours based' : 'No salary type') }}
                         · {{ $starts->format('d M Y') }} – {{ $ends->format('d M Y') }}

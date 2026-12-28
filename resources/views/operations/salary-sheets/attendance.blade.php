@@ -2,21 +2,23 @@
 @section('title', __('Attendance list'))
 @section('content')
     @php
+        $deptTitle = $departmentLabel ?? ($department?->name ?? __('All Departments'));
+        $deptParams = $departmentValues ?? ($department ? [$department->id] : []);
         $query = [
             'starts_on' => $starts->toDateString(),
             'ends_on' => $ends->toDateString(),
-            'department_id' => $department->id,
+            'department_ids' => $deptParams,
             'employee_ids' => $rows->map(fn ($row) => $row['employee']->id)->all(),
         ];
     @endphp
     <div class="ph">
         <div>
-            <x-back :href="route('salary-sheets.index', ['department_id' => $department->id, 'starts_on' => $starts->toDateString(), 'ends_on' => $ends->toDateString()])" :label="__('Salary sheets')" />
+            <x-back :href="route('salary-sheets.index', ['department_ids' => $deptParams, 'starts_on' => $starts->toDateString(), 'ends_on' => $ends->toDateString()])" :label="__('Salary sheets')" />
             <div class="sg-title">
                 <h1>{{ __('Attendance list') }}</h1>
                 @include('operations.salary-sheets._help', ['id' => 'sgAttHelp', 'wide' => true])
             </div>
-            <p>{{ $department->name }} · {{ $starts->format('d M Y') }} – {{ $ends->format('d M Y') }} · {{ $rows->count() }} {{ $rows->count() === 1 ? 'person' : 'people' }} · no salary amounts</p>
+            <p>{{ $deptTitle }} · {{ $starts->format('d M Y') }} – {{ $ends->format('d M Y') }} · {{ $rows->count() }} {{ $rows->count() === 1 ? 'person' : 'people' }} · no salary amounts</p>
         </div>
         <div class="sg-ops">
             <a class="btn" href="{{ route('salary-sheets.attendance.excel', $query) }}">Excel</a>

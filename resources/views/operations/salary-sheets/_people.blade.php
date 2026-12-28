@@ -1,5 +1,5 @@
 @if($people->isEmpty())
-    <p class="sg-empty">No active people in this department.</p>
+    <p class="sg-empty">{{ ($hasSelection ?? true) ? __('No active people in the selected department(s).') : __('Select one, multiple, or All Departments above.') }}</p>
 @else
     @php
         $hoursReady = $people->filter(fn ($person) => $person->isHoursSalary() && (float) ($person->currentSalary?->gross_monthly ?? 0) > 0)->count();
@@ -82,6 +82,9 @@
                     <td>
                         <div class="sg-emp-cell">
                             <span>{{ $person->full_name }}</span>
+                            @if(($showDepartmentTag ?? false) && $person->department?->name)
+                                <span class="sg-dept-pill">{{ $person->department->name }}</span>
+                            @endif
                             @if($piece)
                                 <span class="sg-type-pill is-piece">{{ __('Piece') }}</span>
                             @elseif($person->isHoursSalary())

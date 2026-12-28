@@ -21,7 +21,7 @@ class AttendanceListExporter
      * @param  list<string>  $dates
      * @param  Collection<int, array<string, mixed>>  $rows
      */
-    public function excel(Department $department, Carbon $starts, Carbon $ends, array $dates, Collection $rows): StreamedResponse
+    public function excel(Department|string $department, Carbon $starts, Carbon $ends, array $dates, Collection $rows): StreamedResponse
     {
         $book = new Spreadsheet;
         $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
@@ -50,10 +50,12 @@ class AttendanceListExporter
      * @param  list<string>  $dates
      * @param  Collection<int, array<string, mixed>>  $rows
      */
-    public function pdf(Department $department, Carbon $starts, Carbon $ends, array $dates, Collection $rows): StreamedResponse|Response
+    public function pdf(Department|string $department, Carbon $starts, Carbon $ends, array $dates, Collection $rows): StreamedResponse|Response
     {
+        $deptName = $this->departmentName($department);
         $html = view('operations.salary-sheets.print-attendance', [
-            'department' => $department,
+            'department' => $department instanceof Department ? $department : null,
+            'departmentLabel' => $deptName,
             'starts' => $starts,
             'ends' => $ends,
             'dates' => $dates,
@@ -81,9 +83,9 @@ class AttendanceListExporter
         }, $name, ['Content-Type' => 'application/pdf']);
     }
 
-    public function filename(Department $department, Carbon $starts, Carbon $ends, string $ext): string
+    public function filename(Department|string $department, Carbon $starts, Carbon $ends, string $ext): string
     {
-        $slug = preg_replace('/[^A-Za-z0-9]+/', '-', (string) $department->name) ?: 'attendance';
+        $slug = preg_replace('/[^A-Za-z0-9]+/', '-', $this->departmentName($department)) ?: 'attendance';
 
         return 'attendance-'.$slug.'-'.$starts->format('Ymd').'-'.$ends->format('Ymd').'.'.$ext;
     }
@@ -91,10 +93,10 @@ class AttendanceListExporter
     /**
      * @param  Collection<int, array<string, mixed>>  $rows
      */
-    private function summary(Worksheet $tab, Department $department, Carbon $starts, Carbon $ends, Collection $rows): void
+    private function summary(Worksheet $tab, Department|string $department, Carbon $starts, Carbon $ends, Collection $rows): void
     {
         $tab->setCellValue('A1', 'Attendance list · no salary');
-        $tab->setCellValue('A2', $department->name.' · '.$starts->format('d M Y').' to '.$ends->format('d M Y'));
+        $tab->setCellValue('A2', $this->departmentName($department).' · '.$starts->format('d M Y').' to '.$ends->format('d M Y'));
         $headers = [
             'Code', 'Name', 'Department', 'Category', 'Type',
             'Present', 'Absent', 'Paid leave', 'Unpaid leave',
@@ -136,7 +138,7 @@ class AttendanceListExporter
      * @param  list<string>  $dates
      * @param  array<string, mixed>  $row
      */
-    private function person(Worksheet $tab, Department $department, Carbon $starts, Carbon $ends, array $dates, array $row): void
+    private function person(Worksheet $tab, Department|string $department, Carbon $starts, Carbon $ends, array $dates, array $row): void
     {
         $person = $row['employee'];
         $tab->setCellValue('A1', 'Person ID');
@@ -144,7 +146,7 @@ class AttendanceListExporter
         $tab->setCellValue('C1', 'Employee Name');
         $tab->setCellValue('D1', $person->full_name);
         $tab->setCellValue('E1', 'Department');
-        $tab->setCellValue('F1', $person->department?->name ?: $department->name);
+        $tab->setCellValue('F1', $person->department?->name ?: $this->departmentName($department));
         $tab->setCellValue('G1', 'Category');
         $tab->setCellValue('H1', $person->employeeType?->name);
         $tab->setCellValue('I1', 'Type');
@@ -299,5 +301,10 @@ class AttendanceListExporter
             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'F7F4F5']],
             'borders' => ['bottom' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'E4E4EE']]],
         ];
+    }
+
+    private function departmentName(Department|string $department): string
+    {
+        return is_string($department) ? $department : (string) $department->name;
     }
 }

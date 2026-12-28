@@ -6,6 +6,12 @@
         $badge = $employee->employmentStatus?->is_exit ? 'er' : (str_contains(strtolower($status), 'probation') ? 'wn' : 'ok');
         $category = $employee->employeeType?->name;
         $canEdit = auth()->user()->hasPermission('employees.edit');
+        $isSelf = (int) (auth()->user()->employee?->id ?? 0) === (int) $employee->id;
+        $canEditOwnProfile = $isSelf && auth()->user()->hasPermission('profile.edit');
+        $hasDocumentSection = ($canViewDocuments ?? false) || ($canAddDocuments ?? false);
+        $hasBankSection = ($canViewAccount ?? false) || ($canAddBank ?? false) || ($canEditBank ?? false);
+        $showBankForm = ($activeBank && ($canEditBank ?? false))
+            || (! $activeBank && (($canAddBank ?? false) || ($canEditBank ?? false)));
     @endphp
 
     <div class="ph">
@@ -23,8 +29,13 @@
             @if($attendanceRows !== null)
                 <a class="btn pr" href="{{ route('attendance.show', ['employee' => $employee, 'date' => now()->toDateString()]) }}">{{ __('Attendance') }}</a>
             @endif
-            @if($canEdit)
+            @if($canEditOwnProfile && ! $canEdit)
+                <a class="btn" href="{{ route('profile.edit') }}"><x-i name="pen" :size="14" />{{ __('My Profile') }}</a>
+            @endif
+            @if($canBiometrics ?? false)
                 <button class="btn" type="button" id="syncBiometrics" data-url="{{ route('employees.biometrics.sync', $employee) }}">{{ __('Sync face & finger') }}</button>
+            @endif
+            @if($canEdit)
                 <a class="btn" href="{{ route('employees.edit', $employee) }}"><x-i name="pen" :size="14" />{{ __('Edit') }}</a>
             @endif
         </div>
@@ -291,12 +302,12 @@
             </div>
 
             <aside class="ed-side">
-                @permission('employees.view')
+                @if($hasDocumentSection)
                 <section class="card ef-sec" id="documents">
                     <header>
                         <div>
                             <h3>{{ __('Documents') }}</h3>
-                            <p>{{ __('Files linked to this person') }}</p>
+                            <p>{{ ($canDeleteDocuments ?? false) ? __('Files linked to this person') : __('View-only documents (no inline edit)') }}</p>
                         </div>
                         @if($canAddDocuments ?? false)
                             <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#docUploadModal"><x-i name="plus" :size="14" />{{ __('Add') }}</button>
@@ -326,22 +337,24 @@
                                         <b>{{ $document->title }}</b>
                                         <small>{{ $document->original_name }}@if($sizeKb) · {{ $sizeKb }}@endif</small>
                                         <div class="el-ops">
-                                            <button class="ib" type="button" title="{{ __('View') }}" aria-label="{{ __('View') }}"
-                                                data-bs-toggle="modal" data-bs-target="#docViewModal"
-                                                data-title="{{ $document->title }}"
-                                                data-name="{{ $document->original_name }}"
-                                                data-src="{{ route('employees.documents.view', [$employee, $document]) }}"
-                                                data-kind="{{ $isImage ? 'image' : ($isPdf ? 'pdf' : 'file') }}"
-                                                data-download="{{ route('employees.documents.download', [$employee, $document]) }}">
-                                                <x-i name="eye" :size="14" />
-                                            </button>
-                                            <a class="ib" href="{{ route('employees.documents.download', [$employee, $document]) }}" title="{{ __('Download') }}" aria-label="{{ __('Download') }}"><x-i name="dl" :size="14" /></a>
-                                            @permission('employees.edit')
+                                            @if($canViewDocuments ?? false)
+                                                <button class="ib" type="button" title="{{ __('View') }}" aria-label="{{ __('View') }}"
+                                                    data-bs-toggle="modal" data-bs-target="#docViewModal"
+                                                    data-title="{{ $document->title }}"
+                                                    data-name="{{ $document->original_name }}"
+                                                    data-src="{{ route('employees.documents.view', [$employee, $document]) }}"
+                                                    data-kind="{{ $isImage ? 'image' : ($isPdf ? 'pdf' : 'file') }}"
+                                                    data-download="{{ route('employees.documents.download', [$employee, $document]) }}">
+                                                    <x-i name="eye" :size="14" />
+                                                </button>
+                                                <a class="ib" href="{{ route('employees.documents.download', [$employee, $document]) }}" title="{{ __('Download') }}" aria-label="{{ __('Download') }}"><x-i name="dl" :size="14" /></a>
+                                            @endif
+                                            @if($canDeleteDocuments ?? false)
                                                 <form method="post" action="{{ route('employees.documents.destroy', [$employee, $document]) }}" data-confirm="{{ __('Delete this document?') }}">
                                                     @csrf @method('delete')
                                                     <button class="ib er" type="submit" title="{{ __('Delete') }}" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="14" /></button>
                                                 </form>
-                                            @endpermission
+                                            @endif
                                         </div>
                                     </div>
                                 </article>
@@ -351,21 +364,19 @@
                         </div>
                     </div>
                 </section>
-                @endpermission
+                @endif
 
-                @if(($canViewAccount ?? false) || ($canManageBank ?? false) || auth()->user()->hasPermission('bank_accounts.view') || auth()->user()->hasPermission('employees.edit'))
+                @if($hasBankSection)
                 <section class="card ef-sec" id="bank">
                     <header>
                         <div>
                             <h3>{{ __('Bank accounts') }}</h3>
                             <p>{{ __('Used when a salary payment file is prepared') }}</p>
                         </div>
-                        @if($canManageBank ?? false)
-                            @if($activeBank)
-                                <button class="ib" type="button" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}" data-bs-toggle="modal" data-bs-target="#bankModal"><x-i name="pen" :size="15" /></button>
-                            @else
-                                <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#bankModal"><x-i name="plus" :size="14" />{{ __('Add') }}</button>
-                            @endif
+                        @if($activeBank && ($canEditBank ?? false))
+                            <button class="ib" type="button" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}" data-bs-toggle="modal" data-bs-target="#bankModal"><x-i name="pen" :size="15" /></button>
+                        @elseif(! $activeBank && (($canAddBank ?? false) || ($canEditBank ?? false)))
+                            <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#bankModal"><x-i name="plus" :size="14" />{{ __('Add') }}</button>
                         @endif
                     </header>
                     <div class="cb">
@@ -429,7 +440,7 @@
                 </section>
                 @endif
 
-                @permission('employees.edit')
+                @if($canExits ?? false)
                 <section class="card ef-sec">
                     <header>
                         <div>
@@ -459,7 +470,7 @@
                         @endif
                     </div>
                 </section>
-                @endpermission
+                @endif
             </aside>
         </div>
     </div>
@@ -486,7 +497,7 @@
     </div>
     @endif
 
-    @permission('employees.view')
+    @if($canViewDocuments ?? false)
     <div class="modal fade" id="docViewModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered">
             <div class="modal-content">
@@ -509,7 +520,7 @@
             </div>
         </div>
     </div>
-    @endpermission
+    @endif
 
     <div class="modal fade" id="bankViewModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
@@ -544,7 +555,7 @@
         </div>
     </div>
 
-    @if($canManageBank ?? false)
+    @if($showBankForm)
     <div class="modal fade" id="bankModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
             <form class="modal-content" method="post" action="{{ route('employees.bank-accounts.store', $employee) }}">
@@ -572,7 +583,7 @@
     </div>
     @endif
 
-    @permission('employees.edit')
+    @if($canExits ?? false)
     <div class="modal fade" id="exitModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
             <form class="modal-content" method="post" action="{{ route('employees.exit.store', $employee) }}">
@@ -606,7 +617,7 @@
             </form>
         </div>
     </div>
-    @endpermission
+    @endif
 @endsection
 
 @push('scripts')

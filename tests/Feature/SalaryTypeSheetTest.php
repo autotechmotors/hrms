@@ -533,4 +533,139 @@ class SalaryTypeSheetTest extends TestCase
             ->assertSee('Prepare bank file');
         $this->assertSame($frozen, (float) $sheet->fresh()->lines()->value('net'));
     }
+
+    public function test_salary_sheets_support_multi_select_and_all_departments(): void
+    {
+        $org = $this->makeCompany('MLT');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $deptA = $org['department'];
+        $deptB = \App\Models\Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Bonding',
+            'code' => 'BND',
+            'is_active' => true,
+        ]);
+        $deptC = \App\Models\Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Lamination',
+            'code' => 'LAM',
+            'is_active' => true,
+        ]);
+
+        $empA = $this->makeEmployee($org, 'MLTA1');
+        $empA->update(['department_id' => $deptA->id, 'salary_type' => \App\Models\Employee::SALARY_HOURS]);
+        EmployeeSalary::query()->create(['employee_id' => $empA->id, 'gross_monthly' => 18000, 'effective_from' => '2026-11-01']);
+
+        $empB = $this->makeEmployee($org, 'MLTB1');
+        $empB->update(['department_id' => $deptB->id, 'salary_type' => \App\Models\Employee::SALARY_PIECE]);
+
+        $empC = $this->makeEmployee($org, 'MLTC1');
+        $empC->update(['department_id' => $deptC->id, 'salary_type' => \App\Models\Employee::SALARY_HOURS]);
+        EmployeeSalary::query()->create(['employee_id' => $empC->id, 'gross_monthly' => 21000, 'effective_from' => '2026-11-01']);
+
+        // 1) UI shows multi-select with All Departments and Select all button
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.index'))
+            ->assertOk()
+            ->assertSee('All Departments')
+            ->assertSee('Select all')
+            ->assertSee('department_ids[]', false);
+
+        // 2) Picking multiple departments returns people across only those departments with dept badge
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.people', [
+                'department_ids' => [$deptA->id, $deptB->id],
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-07',
+            ]))
+            ->assertOk()
+            ->assertSee('MLTA1')
+            ->assertSee('MLTB1')
+            ->assertDontSee('MLTC1')
+            ->assertSee('Bonding');
+
+        // 3) Picking All Departments returns all 3 employees
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.people', [
+                'department_ids' => ['all'],
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-07',
+            ]))
+            ->assertOk()
+            ->assertSee('MLTA1')
+            ->assertSee('MLTB1')
+            ->assertSee('MLTC1');
+
+        // 4) Piece Excel import across All Departments matches piece employees from any selected dept
+        $book = new \PhpOffice\PhpSpreadsheet\Spreadsheet;
+        $ws = $book->getActiveSheet();
+        $ws->setCellValue('A1', 'Employee ID');
+        $ws->setCellValue('B1', 'Net Salary');
+        $ws->setCellValue('A2', 'MLTB1');
+        $ws->setCellValue('B2', 5400);
+        $tmp = tempnam(sys_get_temp_dir(), 'piece_all_').'.xlsx';
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($book))->save($tmp);
+        try {
+            $file = new \Illuminate\Http\UploadedFile($tmp, 'piece.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+            $this->actingAsScoped($hr)
+                ->postJson(route('salary-sheets.piece-import'), [
+                    'department_ids' => ['all'],
+                    'starts_on' => '2026-11-01',
+                    'ends_on' => '2026-11-07',
+                    'file' => $file,
+                ])
+                ->assertOk()
+                ->assertJsonPath('applied.0.code', 'MLTB1');
+        } finally {
+            @unlink($tmp);
+        }
+
+        // 5) Attendance list + Excel + PDF work cleanly with All Departments
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.attendance', [
+                'department_ids' => ['all'],
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-03',
+                'employee_ids' => [$empA->id, $empC->id],
+            ]))
+            ->assertOk()
+            ->assertSee('All Departments')
+            ->assertSee('MLTA1')
+            ->assertSee('MLTC1');
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.attendance.excel', [
+                'department_ids' => ['all'],
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-03',
+                'employee_ids' => [$empA->id, $empC->id],
+            ]))
+            ->assertOk();
+
+        // 6) Generate combined sheet across All Departments
+        $this->actingAsScoped($hr)
+            ->post(route('salary-sheets.store'), [
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-07',
+                'department_ids' => ['all'],
+                'employee_ids' => [$empA->id, $empB->id, $empC->id],
+                'piece_amounts' => [$empB->id => 5400],
+            ])
+            ->assertRedirect();
+
+        $sheet = \App\Models\SalarySheet::query()->latest('id')->firstOrFail();
+        $this->assertNull($sheet->department_id);
+        $this->assertSame('All Departments', $sheet->title);
+        $this->assertSame(3, $sheet->lines()->count());
+
+        // 7) Overlap guard still warns when a single-dept sheet overlaps an All-Departments sheet
+        $this->actingAsScoped($hr)
+            ->post(route('salary-sheets.store'), [
+                'starts_on' => '2026-11-01',
+                'ends_on' => '2026-11-07',
+                'department_ids' => [$deptA->id],
+                'employee_ids' => [$empA->id],
+            ])
+            ->assertSessionHasErrors('overlap');
+    }
 }

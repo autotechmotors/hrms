@@ -8,7 +8,7 @@ class PermissionCatalog
      * Nav-ordered modules shown on Roles → Permissions.
      * Super Admin bypasses this list in code. HR Admin receives every slug from the seeder.
      *
-     * @return list<array{key: string, label: string, actions: list<array{slug: string, name: string}>}>
+     * @return list<array{key: string, label: string, description?: string, actions: list<array{slug: string, name: string}>}>
      */
     public static function modules(): array
     {
@@ -21,13 +21,46 @@ class PermissionCatalog
                 ],
             ],
             [
+                'key' => 'profile',
+                'label' => 'My Profile & Self-Service',
+                'description' => 'Own profile view/edit on mobile & web. Employee ID, photo & password remain locked.',
+                'actions' => [
+                    ['slug' => 'profile.view', 'name' => 'View profile'],
+                    ['slug' => 'profile.edit', 'name' => 'Edit personal details'],
+                ],
+            ],
+            [
                 'key' => 'employees',
                 'label' => 'Employees',
                 'actions' => [
                     ['slug' => 'employees.view', 'name' => 'View'],
                     ['slug' => 'employees.create', 'name' => 'Create'],
-                    ['slug' => 'employees.edit', 'name' => 'Edit'],
+                    ['slug' => 'employees.edit', 'name' => 'Edit details'],
                     ['slug' => 'employees.delete', 'name' => 'Delete'],
+                    ['slug' => 'employees.credentials', 'name' => 'Edit ID, Photo & Password'],
+                    ['slug' => 'employees.biometrics', 'name' => 'Sync Biometrics & Doors'],
+                    ['slug' => 'employees.exits', 'name' => 'Record Exits'],
+                    ['slug' => 'employees.import_export', 'name' => 'Import & Export'],
+                ],
+            ],
+            [
+                'key' => 'documents',
+                'label' => 'Documents',
+                'description' => 'Uploaded files stay view-only (no inline edit). Delete requires Delete permission.',
+                'actions' => [
+                    ['slug' => 'documents.view', 'name' => 'View & Download'],
+                    ['slug' => 'documents.create', 'name' => 'Add'],
+                    ['slug' => 'documents.delete', 'name' => 'Delete'],
+                ],
+            ],
+            [
+                'key' => 'employee_bank',
+                'label' => 'Employee Bank Details',
+                'description' => 'Controls viewing, adding, and replacing active bank accounts on employee profiles.',
+                'actions' => [
+                    ['slug' => 'employee_bank.view', 'name' => 'View'],
+                    ['slug' => 'employee_bank.create', 'name' => 'Add'],
+                    ['slug' => 'employee_bank.edit', 'name' => 'Edit'],
                 ],
             ],
             [
@@ -43,6 +76,7 @@ class PermissionCatalog
                 'actions' => [
                     ['slug' => 'attendance.view', 'name' => 'View'],
                     ['slug' => 'attendance.edit', 'name' => 'Edit'],
+                    ['slug' => 'attendance.recalculate', 'name' => 'Recalculate'],
                 ],
             ],
             [
@@ -50,6 +84,7 @@ class PermissionCatalog
                 'label' => 'Leave Management',
                 'actions' => [
                     ['slug' => 'leave.view', 'name' => 'View'],
+                    ['slug' => 'leave.create', 'name' => 'Apply / Create'],
                     ['slug' => 'leave.decide', 'name' => 'Decide'],
                 ],
             ],
@@ -76,6 +111,8 @@ class PermissionCatalog
                 'label' => 'Employee Notes',
                 'actions' => [
                     ['slug' => 'employee_notes.view', 'name' => 'View'],
+                    ['slug' => 'employee_notes.create', 'name' => 'Send notes'],
+                    ['slug' => 'employee_notes.delete', 'name' => 'Delete'],
                 ],
             ],
             [
@@ -85,6 +122,14 @@ class PermissionCatalog
                     ['slug' => 'salary.view', 'name' => 'View'],
                     ['slug' => 'salary.manage', 'name' => 'Manage'],
                     ['slug' => 'salary.decide', 'name' => 'Decide'],
+                ],
+            ],
+            [
+                'key' => 'salary_slips',
+                'label' => 'Salary Slips',
+                'actions' => [
+                    ['slug' => 'salary_slips.view', 'name' => 'View'],
+                    ['slug' => 'salary_slips.export', 'name' => 'Download PDF / Excel / DOCX'],
                 ],
             ],
             [
@@ -116,8 +161,8 @@ class PermissionCatalog
                 'label' => 'Bank Transfers',
                 'actions' => [
                     ['slug' => 'bank.view', 'name' => 'View transfers'],
-                    ['slug' => 'bank_accounts.view', 'name' => 'View accounts'],
-                    ['slug' => 'bank_accounts.manage', 'name' => 'Manage accounts'],
+                    ['slug' => 'bank_accounts.view', 'name' => 'View company accounts'],
+                    ['slug' => 'bank_accounts.manage', 'name' => 'Manage company accounts'],
                     ['slug' => 'payments.release', 'name' => 'Release payments'],
                 ],
             ],
@@ -146,6 +191,7 @@ class PermissionCatalog
                     ['slug' => 'departments.create', 'name' => 'Create'],
                     ['slug' => 'departments.edit', 'name' => 'Edit'],
                     ['slug' => 'departments.delete', 'name' => 'Delete'],
+                    ['slug' => 'departments.settings', 'name' => 'Auto-assign & sync rules'],
                 ],
             ],
             [
@@ -227,12 +273,12 @@ class PermissionCatalog
         return [
             'employees.export' => 'employees.view',
             'employees.import' => 'employees.create',
-            'employee_documents.view' => 'employees.view',
-            'employee_documents.create' => 'employees.edit',
-            'employee_documents.delete' => 'employees.edit',
+            'employee_documents.view' => 'documents.view',
+            'employee_documents.create' => 'documents.create',
+            'employee_documents.delete' => 'documents.delete',
             'employee_exits.view' => 'employees.view',
-            'employee_exits.create' => 'employees.edit',
-            'employee_exits.edit' => 'employees.edit',
+            'employee_exits.create' => 'employees.exits',
+            'employee_exits.edit' => 'employees.exits',
             'employment_events.view' => 'employees.view',
             'employment_events.create' => 'employees.edit',
             'users.view' => 'employees.view',

@@ -35,22 +35,26 @@
                         </div>
                     </header>
                     <div class="cb">
+                        @php $lockedCredentials = (bool) ($employee && ! ($canEditCredentials ?? true)); @endphp
                         <div class="ef-code">
                             <div class="g c2">
                                 <div>
                                     <label class="form-label" for="employee_code">{{ __('Employee ID / Code') }}</label>
                                     <input
                                         type="text"
-                                        name="employee_code"
+                                        @unless($lockedCredentials) name="employee_code" @endunless
                                         id="employee_code"
                                         value="{{ old('employee_code', $employee->employee_code ?? '') }}"
                                         class="form-control @error('employee_code') is-invalid @enderror"
                                         maxlength="40"
                                         autocomplete="off"
+                                        @disabled($lockedCredentials)
                                         placeholder="{{ $employee ? __('Employee ID') : __('Auto-generated if left blank (e.g. AT0001)') }}"
                                     >
                                     <div id="employeeCodeStatus" class="form-text" aria-live="polite">
-                                        @if($employee)
+                                        @if($lockedCredentials)
+                                            {{ __('Locked — ID cannot be changed without ID/Password permission.') }}
+                                        @elseif($employee)
                                             {{ __('Editable — changing this also updates device IDs on save.') }}
                                         @else
                                             {{ __('Set a custom ID or leave blank to auto-generate.') }}
@@ -60,27 +64,32 @@
                                 </div>
                                 <div>
                                     <label class="form-label" for="login_password">{{ __('Login password') }}</label>
-                                    <div class="password-wrap">
-                                        <input
-                                            type="password"
-                                            name="login_password"
-                                            id="login_password"
-                                            value="{{ old('login_password', '') }}"
-                                            class="form-control @error('login_password') is-invalid @enderror"
-                                            maxlength="64"
-                                            autocomplete="new-password"
-                                            placeholder="{{ $employee && $employee->generated_password ? __('Leave blank to keep current password') : __('Auto-generated if left blank') }}"
-                                        >
-                                        <button type="button" class="toggle-password" data-toggle-pass="#login_password">{{ __('Show') }}</button>
-                                    </div>
-                                    <div class="form-text">
-                                        @if($employee && $employee->generated_password)
-                                            {{ __('Current:') }} <code>{{ \App\Models\Employee::maskCredential($employee->generated_password) }}</code> · {{ __('Enter a new password to change it.') }}
-                                        @else
-                                            {{ __('Set manually or leave blank to auto-generate (first name + last digits).') }}
-                                        @endif
-                                    </div>
-                                    @error('login_password')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                                    @if($lockedCredentials)
+                                        <input type="text" id="login_password" class="form-control" value="••••••" disabled aria-readonly="true">
+                                        <div class="form-text">{{ __('Locked — password cannot be changed without ID/Password permission.') }}</div>
+                                    @else
+                                        <div class="password-wrap">
+                                            <input
+                                                type="password"
+                                                name="login_password"
+                                                id="login_password"
+                                                value="{{ old('login_password', '') }}"
+                                                class="form-control @error('login_password') is-invalid @enderror"
+                                                maxlength="64"
+                                                autocomplete="new-password"
+                                                placeholder="{{ $employee && $employee->generated_password ? __('Leave blank to keep current password') : __('Auto-generated if left blank') }}"
+                                            >
+                                            <button type="button" class="toggle-password" data-toggle-pass="#login_password">{{ __('Show') }}</button>
+                                        </div>
+                                        <div class="form-text">
+                                            @if($employee && $employee->generated_password)
+                                                {{ __('Current:') }} <code>{{ \App\Models\Employee::maskCredential($employee->generated_password) }}</code> · {{ __('Enter a new password to change it.') }}
+                                            @else
+                                                {{ __('Set manually or leave blank to auto-generate (first name + last digits).') }}
+                                            @endif
+                                        </div>
+                                        @error('login_password')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                                    @endif
                                 </div>
                             </div>
                         </div>
@@ -256,9 +265,12 @@
                 </section>
 
                 @php
-                    $canBank = auth()->user()->hasPermission('bank_accounts.manage')
-                        || auth()->user()->hasPermission('employees.edit')
-                        || auth()->user()->hasPermission('employees.create');
+                    $canBank = auth()->user()->hasAnyPermission([
+                        'bank_accounts.manage',
+                        'employee_bank.edit',
+                        'employee_bank.create',
+                        'employees.create',
+                    ]) && (! $employee || auth()->user()->hasAnyPermission(['bank_accounts.manage', 'employee_bank.edit', 'employees.edit']) || (! $employee->activeBankAccount && auth()->user()->hasPermission('employee_bank.create')));
                     $activeBank = $employee?->activeBankAccount;
                 @endphp
                 @if($canBank)
@@ -332,7 +344,11 @@
                                 <p class="ed-empty">No photo uploaded yet.</p>
                             @endif
                             <div class="ef-photo-up">
-                                <x-text-field name="photograph" :label="__('Upload photo')" type="file" accept="image/jpeg,image/png,image/webp" />
+                                @if($employee && ! ($canEditCredentials ?? true))
+                                    <p class="form-text mb-0">{{ __('Photograph is view-only and cannot be changed for your role.') }}</p>
+                                @else
+                                    <x-text-field name="photograph" :label="__('Upload photo')" type="file" accept="image/jpeg,image/png,image/webp" />
+                                @endif
                             </div>
                         </div>
                         @if($employee && $terminals->isNotEmpty())

@@ -120,7 +120,7 @@ class LeaveController extends Controller
     public function store(Request $request, WorkCalendarResolver $calendar): RedirectResponse|JsonResponse
     {
         $user = $request->user();
-        $this->authorizeAny('leave.view', 'leave.decide');
+        $this->authorizeAny('leave.create', 'leave.decide');
         [$employee, $type, $start, $end, $days, $reason] = $this->requestData($request, $calendar);
 
         abort_unless(
@@ -282,7 +282,7 @@ class LeaveController extends Controller
             ],
             'canEdit' => $user->hasPermission('leave.decide'),
             'teamIds' => $user->employee?->managedEmployeeIds() ?? collect(),
-            'canApply' => $assignable->isNotEmpty(),
+            'canApply' => $user->hasAnyPermission(['leave.create', 'leave.decide']) && $assignable->isNotEmpty(),
             'ownEmployee' => $own,
             'actorId' => (int) $user->id,
         ];

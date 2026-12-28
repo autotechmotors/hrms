@@ -26,7 +26,7 @@ class SalarySlipController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        $this->authorizeAny('salary_slips.view', 'salary_slips.export', 'salary.manage', 'salary.decide');
         $user = $request->user();
         $selfOnly = PayAccess::selfSalary($user);
 
@@ -109,7 +109,7 @@ class SalarySlipController extends Controller
 
     public function people(Request $request): View
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        $this->authorizeAny('salary_slips.view', 'salary_slips.export', 'salary.manage', 'salary.decide');
         $user = $request->user();
         $selfOnly = PayAccess::selfSalary($user);
         if ($selfOnly) {
@@ -150,7 +150,7 @@ class SalarySlipController extends Controller
 
     public function preview(Request $request): JsonResponse
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        $this->authorizeAny('salary_slips.view', 'salary_slips.export', 'salary.manage', 'salary.decide');
         $input = $this->validatedInput($request);
         $payload = $this->builder->buildSlips($request->user(), $input);
         $company = Company::query()->find($this->companyId());
@@ -170,7 +170,7 @@ class SalarySlipController extends Controller
 
     public function pdf(Request $request): StreamedResponse|Response
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        $this->authorizeAny('salary_slips.export', 'salary.manage', 'salary.decide');
         $input = $this->validatedInput($request);
         $payload = $this->builder->buildSlips($request->user(), $input);
         abort_if($payload['slips'] === [], 422, 'Select at least one employee to generate salary slip.');
@@ -182,7 +182,7 @@ class SalarySlipController extends Controller
 
     public function excel(Request $request): StreamedResponse
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        $this->authorizeAny('salary_slips.export', 'salary.manage', 'salary.decide');
         $input = $this->validatedInput($request);
         $payload = $this->builder->buildSlips($request->user(), $input);
         abort_if($payload['slips'] === [], 422, 'Select at least one employee to export Excel.');
@@ -194,7 +194,7 @@ class SalarySlipController extends Controller
 
     public function docx(Request $request): StreamedResponse
     {
-        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        $this->authorizeAny('salary_slips.export', 'salary.manage', 'salary.decide');
         $input = $this->validatedInput($request);
         $payload = $this->builder->buildSlips($request->user(), $input);
         abort_if($payload['slips'] === [], 422, 'Select at least one employee to export Word.');

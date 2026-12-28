@@ -14,16 +14,24 @@
 
         <section class="more-hero">
             <div class="more-who">
-                <span class="av more-av">{{ $initials }}</span>
+                @if($employee)
+                    <x-employee-avatar :employee="$employee" :size="52" class="more-av" />
+                @else
+                    <span class="av more-av">{{ $initials }}</span>
+                @endif
                 <span>
-                    <b>{{ auth()->user()->name }}</b>
-                    <small>{{ $roleLabel }}</small>
+                    <b>{{ $employee?->full_name ?: auth()->user()->name }}</b>
+                    <small>
+                        {{ $roleLabel }}@if($employee?->employee_code) · {{ $employee->employee_code }}@endif
+                    </small>
                 </span>
             </div>
-            <a class="more-edit" href="{{ route('profile.edit') }}">
-                <x-i name="pen" :size="15" />
-                <span>{{ __('Edit profile') }}</span>
-            </a>
+            @if($canViewProfile ?? true)
+                <a class="more-edit" href="{{ route('profile.edit') }}">
+                    <x-i name="{{ ($canEditProfile ?? false) ? 'pen' : 'eye' }}" :size="15" />
+                    <span>{{ ($canEditProfile ?? false) ? __('My profile') : __('View profile') }}</span>
+                </a>
+            @endif
         </section>
 
         <button class="more-card more-install" type="button" data-pwa-install hidden>
