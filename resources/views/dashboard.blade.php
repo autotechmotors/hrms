@@ -8,6 +8,12 @@
 <script>
 (function ($) {
     let req = null;
+    let pollReq = null;
+
+    function currentStamp() {
+        const panel = document.getElementById('dashPanel');
+        return panel ? String(panel.getAttribute('data-since') || '') : '';
+    }
 
     function bindPicker() {
         const input = document.getElementById('dashDates');
@@ -36,7 +42,7 @@
         });
     }
 
-    function loadDash(overrides) {
+    function buildDashUrl(overrides) {
         const opts = overrides || {};
         const fromEl = document.getElementById('dashFrom');
         const toEl = document.getElementById('dashTo');
@@ -57,7 +63,14 @@
         if (dept) url.searchParams.set('department_id', dept);
         url.searchParams.set('partial', '1');
 
+        return url;
+    }
+
+    function loadDash(overrides) {
+        const url = buildDashUrl(overrides);
+
         if (req) req.abort();
+        if (pollReq) pollReq.abort();
         const panel = document.getElementById('dashPanel');
         if (panel) panel.classList.add('is-loading');
 
@@ -65,12 +78,10 @@
             url: url.toString(),
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).done(function (html) {
-            const activeTab = $('#dpMainChart').attr('data-mode') || 'wave';
             $('#dashPanel').replaceWith(html);
             const clean = new URL(url);
             clean.searchParams.delete('partial');
             history.replaceState(null, '', clean.pathname + clean.search);
-            setChartMode(activeTab);
             bindPicker();
         }).fail(function (xhr) {
             if (xhr.statusText === 'abort') return;
@@ -79,16 +90,28 @@
         });
     }
 
-    function setChartMode(mode) {
-        const chart = $('#dpMainChart');
-        if (!chart.length) return;
-        const target = chart.find('[data-mode-panel="' + mode + '"]').length ? mode : 'wave';
-        chart.attr('data-mode', target);
-        chart.find('[data-chart-mode]').each(function () {
-            $(this).toggleClass('on', $(this).data('chart-mode') === target);
-        });
-        chart.find('[data-mode-panel]').each(function () {
-            $(this).prop('hidden', $(this).data('mode-panel') !== target);
+    function pollLiveDash() {
+        if (document.hidden || (req && req.readyState !== 4) || (pollReq && pollReq.readyState !== 4)) return;
+        if (document.querySelector('.flatpickr-calendar.open')) return;
+
+        const url = buildDashUrl();
+        url.searchParams.set('since', currentStamp());
+
+        pollReq = $.ajax({
+            url: url.toString(),
+            dataType: 'json',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        }).done(function (res) {
+            if (!res) return;
+            if (res.unchanged) {
+                const fresh = document.getElementById('dashFresh');
+                if (fresh && res.refreshed_at) fresh.textContent = res.refreshed_at;
+                return;
+            }
+            if (res.html) {
+                $('#dashPanel').replaceWith(res.html);
+                bindPicker();
+            }
         });
     }
 
@@ -117,11 +140,8 @@
         loadDash({ department_id: nextDept });
     });
 
-    $(document).on('click', '#dashPanel [data-chart-mode]', function () {
-        setChartMode(String($(this).data('chart-mode') || 'stack'));
-    });
-
     bindPicker();
+    setInterval(pollLiveDash, 5000);
 })(jQuery);
 </script>
 @endpush
