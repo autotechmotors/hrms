@@ -8,27 +8,48 @@
         $selectedRoleId = old('role_id', $employee->role_id ?? $fallbackRoleId ?? '');
         $selectedRole = $roles->first(fn ($role) => (string) $role->id === (string) $selectedRoleId);
         $showParent = (bool) ($selectedRole?->has_parent);
+        $canBank = auth()->user()->hasAnyPermission([
+            'bank_accounts.manage',
+            'employee_bank.edit',
+            'employee_bank.create',
+            'employees.create',
+        ]) && (! $employee || auth()->user()->hasAnyPermission(['bank_accounts.manage', 'employee_bank.edit', 'employees.edit']) || (! $employee->activeBankAccount && auth()->user()->hasPermission('employee_bank.create')));
+        $activeBank = $employee?->activeBankAccount;
+        $hasHoursPay = (bool) ($employee && ! empty($hoursPayDetail));
+        $photoLocked = (bool) ($employee && ! ($canEditCredentials ?? true));
+
+        $sections = array_filter([
+            'identity' => ['label' => __('Identity'), 'hint' => __('Name, ID and login'), 'icon' => 'face'],
+            'contact' => ['label' => __('Contact & address'), 'hint' => __('Phone, email and home'), 'icon' => 'phone'],
+            'placement' => ['label' => __('Placement'), 'hint' => __('Department, role and status'), 'icon' => 'building'],
+            'terms' => ['label' => __('Employment terms'), 'hint' => __('Joining and salary type'), 'icon' => 'log'],
+            'pay' => $hasHoursPay ? ['label' => __('Working hours & salary'), 'hint' => __('Clocks, shifts and amount'), 'icon' => 'wallet'] : null,
+            'bank' => $canBank ? ['label' => __('Bank account'), 'hint' => __('Salary payout details'), 'icon' => 'bank'] : null,
+            'custom' => $customFields->isNotEmpty() ? ['label' => __('Custom fields'), 'hint' => __('Extra company details'), 'icon' => 'set'] : null,
+        ]);
+        $paneAttrs = fn (string $key) => 'id="ef-pane-'.$key.'" role="tabpanel" aria-labelledby="ef-tab-'.$key.'" data-ef-pane="'.$key.'"';
+        $paneClass = fn (string $key) => 'card ef-sec ef-pane'.($key === 'identity' ? ' is-on' : '');
     @endphp
-    <div class="ph">
+    <div class="ph ef-head">
         <div>
             <x-back :href="route('employees.index')" :label="__('Employees')" />
             <h1>{{ $employee ? __('Edit employee') : __('New employee') }}</h1>
             <p>{{ $employee ? $employee->full_name.' · '.$employee->employee_code : 'Add someone to your company roster' }}</p>
         </div>
-        <div class="ac">
-            <a class="btn" href="{{ $employee ? route('employees.show', $employee) : route('employees.index') }}">{{ __('Cancel') }}</a>
-            <button class="btn pr" type="submit" form="employeeForm">{{ $employee ? 'Save changes' : 'Save employee' }}</button>
-        </div>
     </div>
 
+    <div class="ef-studio" id="employeeStudio" data-ef-active="identity" data-ef-errors="{{ json_encode($errors->keys()) }}">
+        <noscript><style>.ef-pane{display:block!important}.ef-rail,.ef-step{display:none!important}.ef-studio{display:block!important}</style></noscript>
+
+        <div class="ef-stage">
     <form id="employeeForm" class="ef" method="post" enctype="multipart/form-data" action="{{ $employee ? route('employees.update', $employee) : route('employees.store') }}">
         @csrf
         @if($employee) @method('put') @endif
 
-        <div class="ef-grid">
             <div class="ef-main">
-                <section class="card ef-sec">
+                <section class="{{ $paneClass('identity') }}" {!! $paneAttrs('identity') !!}>
                     <header>
+                        <span class="ef-ico"><x-i name="face" :size="18" /></span>
                         <div>
                             <h3>{{ __('Identity') }}</h3>
                             <p>Name and how they appear on the roster</p>
@@ -108,32 +129,26 @@
                     </div>
                 </section>
 
-                <section class="card ef-sec">
+                <section class="{{ $paneClass('contact') }}" {!! $paneAttrs('contact') !!}>
                     <header>
+                        <span class="ef-ico"><x-i name="phone" :size="18" /></span>
                         <div>
-                            <h3>{{ __('Contact') }}</h3>
-                            <p>How you reach them at work</p>
+                            <h3>{{ __('Contact & address') }}</h3>
+                            <p>How you reach them and where they live</p>
                         </div>
                     </header>
                     <div class="cb">
-                        <div class="g c2">
+                        <h4 class="ef-group">{{ __('Contact') }}</h4>
+                        <div class="g c3">
                             <x-text-field name="email" :label="__('Email')" type="email" :value="$employee->email ?? ''" />
                             <x-text-field name="phone" :label="__('Phone')" :value="$employee->phone ?? ''" />
                             <x-text-field name="alternate_phone" :label="__('Alternate phone')" :value="$employee->alternate_phone ?? ''" />
                         </div>
-                    </div>
-                </section>
-
-                <section class="card ef-sec">
-                    <header>
-                        <div>
-                            <h3>{{ __('Address') }}</h3>
-                            <p>Where they live</p>
-                        </div>
-                    </header>
-                    <div class="cb">
-                        <div class="g c2">
-                            <x-text-field name="address" :label="__('Address')" :value="$employee->address ?? ''" />
+                        <h4 class="ef-group">{{ __('Address') }}</h4>
+                        <div class="g c3">
+                            <div class="ef-wide">
+                                <x-text-field name="address" :label="__('Address')" :value="$employee->address ?? ''" />
+                            </div>
                             <x-text-field name="city" :label="__('City')" :value="$employee->city ?? ''" />
                             <x-text-field name="state" :label="__('State')" :value="$employee->state ?? ''" />
                             <x-text-field name="postal_code" :label="__('Postal code')" :value="$employee->postal_code ?? ''" />
@@ -141,8 +156,9 @@
                     </div>
                 </section>
 
-                <section class="card ef-sec">
+                <section class="{{ $paneClass('placement') }}" {!! $paneAttrs('placement') !!}>
                     <header>
+                        <span class="ef-ico"><x-i name="building" :size="18" /></span>
                         <div>
                             <h3>{{ __('Placement') }}</h3>
                             <p>Where they sit in the organisation</p>
@@ -178,6 +194,7 @@
                                 @endforeach
                             </x-select-field>
                         </div>
+                        <div class="ef-pair">
                         <div class="ef-role">
                             <x-select-field name="role_id" :label="__('Role')" data-role-list data-search>
                                 <option value="" data-has-parent="0" data-has-child="0">No role</option>
@@ -198,7 +215,7 @@
                                     >{{ $role->name }}{{ $roleNote }}</option>
                                 @endforeach
                             </x-select-field>
-                            <p class="form-text">Role is assigned here on the employee. Employee ID and login password can be set in Identity above or left blank to auto-generate, and copied securely from the employees list.</p>
+                            <p class="form-text">Role is assigned here on the employee. Employee ID and login password can be set in Identity or left blank to auto-generate, and copied securely from the employees list.</p>
                         </div>
                         <div class="ef-parent" data-parent-wrap{!! $showParent ? '' : ' hidden' !!}>
                             <x-select-field name="reporting_manager_id" :label="__('Parent')" :required="$showParent" data-parent-list data-search>
@@ -220,6 +237,15 @@
                                 @endif
                             </p>
                         </div>
+                        </div>
+                        @if($employee)
+                            <div class="ef-note">
+                                <div class="g c2">
+                                    <x-text-field name="movement_reason" :label="__('Reason if placement or status changes')" />
+                                    <x-text-field name="movement_effective_date" :label="__('Movement effective date')" type="date" :value="now()->toDateString()" />
+                                </div>
+                            </div>
+                        @endif
                     </div>
                 </section>
 
@@ -232,8 +258,9 @@
                 ])
                 --}}
 
-                <section class="card ef-sec">
+                <section class="{{ $paneClass('terms') }}" {!! $paneAttrs('terms') !!}>
                     <header>
+                        <span class="ef-ico"><x-i name="log" :size="18" /></span>
                         <div>
                             <h3>{{ __('Employment terms') }}</h3>
                             <p>Joining, probation, notice, and how pay is counted</p>
@@ -252,37 +279,21 @@
                                 <option value="piece" @selected(old('salary_type', $employee->salary_type ?? '') === 'piece')>Piece based</option>
                             </x-select-field>
                         </div>
-                        <p class="ef-hint mt-2 mb-0">Hours based people go on salary sheets. Piece based people stay on attendance only — salary is not generated for them. Days without in / out, left blank, uses the company setting. When those days pass, Suspend turns on and the IN device blocks this person.</p>
-                        @if($employee)
-                            <div class="ef-note">
-                                <div class="g c2">
-                                    <x-text-field name="movement_reason" :label="__('Reason if placement or status changes')" />
-                                    <x-text-field name="movement_effective_date" :label="__('Movement effective date')" type="date" :value="now()->toDateString()" />
-                                </div>
-                            </div>
-                        @endif
+                        <p class="ef-hint mt-3 mb-0">Hours based people go on salary sheets. Piece based people stay on attendance only — salary is not generated for them. Days without in / out, left blank, uses the company setting. When those days pass, Suspend turns on and the IN device blocks this person.</p>
                     </div>
                 </section>
 
-                @php
-                    $canBank = auth()->user()->hasAnyPermission([
-                        'bank_accounts.manage',
-                        'employee_bank.edit',
-                        'employee_bank.create',
-                        'employees.create',
-                    ]) && (! $employee || auth()->user()->hasAnyPermission(['bank_accounts.manage', 'employee_bank.edit', 'employees.edit']) || (! $employee->activeBankAccount && auth()->user()->hasPermission('employee_bank.create')));
-                    $activeBank = $employee?->activeBankAccount;
-                @endphp
                 @if($canBank)
-                    <section class="card ef-sec" id="bank">
+                    <section class="{{ $paneClass('bank') }}" {!! $paneAttrs('bank') !!}>
                         <header>
+                            <span class="ef-ico"><x-i name="bank" :size="18" /></span>
                             <div>
                                 <h3>{{ __('Bank account') }}</h3>
                                 <p>Salary payout account for this person</p>
                             </div>
                         </header>
                         <div class="cb">
-                            <div class="g c2">
+                            <div class="g c3">
                                 <x-text-field name="beneficiary_name" :label="__('Beneficiary')" :value="old('beneficiary_name', $activeBank?->beneficiary_name ?? '')" :placeholder="$employee?->full_name ?: __('Account holder name')" />
                                 <x-text-field name="bank_name" :label="__('Bank')" :value="old('bank_name', $activeBank ? \App\Support\BankName::orFromIfsc($activeBank->bank_name, $activeBank->ifsc) : '')" :placeholder="__('Filled from IFSC when blank')" />
                                 <x-text-field name="account_number" :label="__('Account number')" :value="old('account_number', $activeBank?->account_number ?? '')" />
@@ -290,14 +301,15 @@
                                 <x-text-field name="branch_name" :label="__('Branch')" :value="old('branch_name', $activeBank?->branch_name ?? '')" />
                                 <x-text-field name="effective_from" :label="__('Effective from')" type="date" :value="old('effective_from', optional($activeBank?->effective_from)->toDateString() ?? '')" />
                             </div>
-                            <p class="form-text mb-0">Optional — leave blank to save without bank details. Saving a new account keeps the previous one as history.</p>
+                            <p class="ef-hint mt-3 mb-0">Optional — leave blank to save without bank details. Saving a new account keeps the previous one as history.</p>
                         </div>
                     </section>
                 @endif
 
                 @if($customFields->isNotEmpty())
-                    <section class="card ef-sec">
+                    <section class="{{ $paneClass('custom') }}" {!! $paneAttrs('custom') !!}>
                         <header>
+                            <span class="ef-ico"><x-i name="set" :size="18" /></span>
                             <div>
                                 <h3>{{ __('Custom fields') }}</h3>
                                 <p>Extra details for this company</p>
@@ -326,67 +338,99 @@
                 @endif
             </div>
 
-            <aside class="ef-side">
-                <section class="card ef-sec ef-photo">
-                    <header>
-                        <div>
-                            <h3>{{ __('Photograph') }}</h3>
-                            <p>Used on the attendance list and sent to the terminal</p>
-                        </div>
-                    </header>
-                    <div class="cb">
-                        <div class="ef-photo-row">
-                            @if($employee?->photograph_path)
-                                <button type="button" class="att-zoom ef-thumb" data-photo="{{ route('employees.photo', $employee) }}" title="View photo">
-                                    <img src="{{ route('employees.photo', $employee) }}" alt="{{ $employee->full_name }}">
-                                </button>
-                            @else
-                                <p class="ed-empty">No photo uploaded yet.</p>
-                            @endif
-                            <div class="ef-photo-up">
-                                @if($employee && ! ($canEditCredentials ?? true))
-                                    <p class="form-text mb-0">{{ __('Photograph is view-only and cannot be changed for your role.') }}</p>
-                                @else
-                                    <x-text-field name="photograph" :label="__('Upload photo')" type="file" accept="image/jpeg,image/png,image/webp" />
-                                @endif
-                            </div>
-                        </div>
-                        @if($employee && $terminals->isNotEmpty())
-                            <p class="ef-photo-note">Saving also sends this photo to {{ $terminals->pluck('name')->join(', ') }}.</p>
-                        @elseif($employee)
-                            <p class="ef-photo-note">Saving also sends this photo to the company terminal.</p>
-                        @endif
-                    </div>
-                </section>
+    </form>
 
-                <section class="card ef-sec ef-help">
-                    <header>
+        @if($hasHoursPay)
+            <section class="ef-hp-wrap ef-pane" id="hoursAndPaySection" role="tabpanel" aria-labelledby="ef-tab-pay" data-ef-pane="pay" data-hp="hours">
+                <div class="card ef-hp-head">
+                    <div class="ef-hp-title">
+                        <span class="ef-ico"><x-i name="wallet" :size="18" /></span>
                         <div>
-                            <h3>{{ __('Before you save') }}</h3>
+                            <h2 id="efHpHeading">{{ __('Working hours & salary') }}</h2>
+                            <p>{{ __('Each card below has its own save button.') }}</p>
                         </div>
-                    </header>
-                    <div class="cb">
-                        <ul>
-                            <li>Employee code is auto-generated and locked after save.</li>
-                            <li>Category is set here on the employee.</li>
-                            <li>Required fields are marked with a red star.</li>
-                            <li>Role is set on the employee. There is no separate Users page.</li>
-                        </ul>
                     </div>
-                </section>
-            </aside>
+                    <div class="ef-subtabs" role="tablist" aria-label="{{ __('Working hours & salary') }}">
+                        @foreach([['hours', __('Working hours'), 'clock'], ['shift', __('Day and night'), 'cal'], ['salary', __('Salary'), 'wallet']] as $sub)
+                            <button type="button" role="tab" class="ef-sub{{ $loop->first ? ' is-on' : '' }}" data-hp-tab="{{ $sub[0] }}" aria-selected="{{ $loop->first ? 'true' : 'false' }}">
+                                <x-i :name="$sub[2]" :size="14" />{{ $sub[1] }}
+                            </button>
+                        @endforeach
+                    </div>
+                </div>
+                <div class="hp" id="hpDetail">
+                    @include('operations.hours-pay._detail', $hoursPayDetail)
+                </div>
+            </section>
+        @endif
+
+        <div class="ef-bar">
+            <div class="ef-step">
+                <button type="button" class="btn" data-ef-step="-1" disabled><x-i name="back" :size="15" />{{ __('Previous') }}</button>
+                <span class="ef-count"><b data-ef-index>1</b> / {{ count($sections) }}</span>
+                <button type="button" class="btn" data-ef-step="1">{{ __('Next') }}<x-i name="right" :size="15" /></button>
+            </div>
+            <div class="ef-save">
+                <span class="ef-dirty" data-ef-dirty hidden>{{ __('Unsaved changes') }}</span>
+                <a class="btn" href="{{ $employee ? route('employees.show', $employee) : route('employees.index') }}">{{ __('Cancel') }}</a>
+                <button class="btn pr" type="submit" form="employeeForm"><x-i name="check" :size="15" />{{ $employee ? __('Save changes') : __('Save employee') }}</button>
+            </div>
         </div>
+        </div>
+
+        <aside class="card ef-rail">
+            <section class="ef-person">
+                <div class="ef-person-top">
+                    <button type="button" class="att-zoom ef-thumb" @if($employee?->photograph_path) data-photo="{{ route('employees.photo', $employee) }}" @endif data-ef-avatar title="{{ __('Photograph') }}">
+                        @if($employee)
+                            <x-employee-avatar :employee="$employee" :size="60" />
+                        @else
+                            <span class="ef-blank"><x-i name="face" :size="24" /></span>
+                        @endif
+                    </button>
+                    <div class="ef-person-copy">
+                        <b data-ef-name data-blank="{{ __('New employee') }}">{{ $employee?->full_name ?: __('New employee') }}</b>
+                        <small data-ef-code>{{ $employee?->employee_code }}</small>
+                        <small data-ef-dept></small>
+                    </div>
+                </div>
+                @if($photoLocked)
+                    <p class="ef-photo-note">{{ __('Photograph is view-only and cannot be changed for your role.') }}</p>
+                @else
+                    <label class="ef-upload" for="photograph">
+                        <x-i name="plus" :size="14" />
+                        <span data-ef-file>{{ $employee?->photograph_path ? __('Change photo') : __('Upload photo') }}</span>
+                        <input type="file" id="photograph" name="photograph" form="employeeForm" accept="image/jpeg,image/png,image/webp" data-plain-file>
+                    </label>
+                    @error('photograph')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                    @if($employee)
+                        <p class="ef-photo-note">Saving also sends this photo to {{ $terminals->isNotEmpty() ? $terminals->pluck('name')->join(', ') : 'the company terminal' }}.</p>
+                    @endif
+                @endif
+            </section>
+
+            <nav class="ef-tabs" role="tablist" aria-orientation="vertical" aria-label="{{ __('Sections') }}">
+                <small class="ef-tabs-cap">{{ __('Sections') }}</small>
+                @foreach($sections as $key => $section)
+                    <button type="button" role="tab" id="ef-tab-{{ $key }}" class="ef-tab{{ $loop->first ? ' is-on' : '' }}"
+                        data-ef-tab="{{ $key }}"
+                        aria-controls="{{ $key === 'pay' ? 'hoursAndPaySection' : 'ef-pane-'.$key }}"
+                        aria-selected="{{ $loop->first ? 'true' : 'false' }}"
+                        tabindex="{{ $loop->first ? '0' : '-1' }}">
+                        <span class="ef-tab-ico"><x-i :name="$section['icon']" :size="16" /></span>
+                        <span class="ef-tab-copy"><b>{{ $section['label'] }}</b><small>{{ $section['hint'] }}</small></span>
+                        <span class="ef-tab-state" data-ef-state aria-hidden="true"><x-i name="check" :size="11" /></span>
+                    </button>
+                @endforeach
+            </nav>
+            <p class="ef-rail-foot"><span><i class="is-done"></i>{{ __('Complete') }}</span><span><i class="is-missing"></i>{{ __('Needs input') }}</span></p>
+        </aside>
 
         <div id="attView" class="att-view" hidden>
             <button type="button" class="att-view-x btn" data-close>{{ __('Close') }}</button>
             <img id="attViewImg" alt="Employee photo">
         </div>
-
-        <div class="ef-bar">
-            <a class="btn" href="{{ $employee ? route('employees.show', $employee) : route('employees.index') }}">{{ __('Cancel') }}</a>
-            <button class="btn pr" type="submit">{{ $employee ? 'Save changes' : 'Save employee' }}</button>
-        </div>
-    </form>
+    </div>
 @endsection
 
 @push('scripts')
@@ -444,7 +488,7 @@
         if (event.target.matches('[data-kind]')) applyKind(root);
     });
 
-    $(document).on('click', '#employeeForm [data-photo]', function (event) {
+    $(document).on('click', '#employeeStudio [data-photo]', function (event) {
         event.preventDefault();
         const src = this.getAttribute('data-photo');
         if (!src) return;
@@ -669,11 +713,223 @@
         runCodeCheck();
     }
 
+    const studio = document.getElementById('employeeStudio');
+    const tabs = Array.from(studio.querySelectorAll('[data-ef-tab]'));
+    const order = tabs.map((tab) => tab.dataset.efTab);
+    const panes = {};
+    studio.querySelectorAll('[data-ef-pane]').forEach((pane) => { panes[pane.dataset.efPane] = pane; });
+    const tabFor = (key) => tabs[order.indexOf(key)];
+    const payPane = panes.pay || null;
+    const errorPanes = new Set();
+    const dirtyPanes = new Set();
+    let tracking = false;
+    let revealing = false;
+
+    function fieldsOf(pane) {
+        return Array.from(pane.querySelectorAll('input[name], select[name], textarea[name]'))
+            .filter((field) => field.type !== 'hidden' || field._flatpickr);
+    }
+
+    function isRequired(field) {
+        if (field.disabled) return false;
+        const alt = field._flatpickr && field._flatpickr.altInput;
+        return field.required || Boolean(alt && alt.required);
+    }
+
+    function paintState(key) {
+        const tab = tabFor(key);
+        const pane = panes[key];
+        if (!tab || !pane || key === 'pay') return;
+        const required = fieldsOf(pane).filter(isRequired);
+        const missing = required.some((field) => String(field.value || '').trim() === '');
+        const invalid = errorPanes.has(key) || Boolean(pane.querySelector('.is-invalid'));
+        tab.classList.toggle('has-error', invalid);
+        tab.classList.toggle('is-missing', !invalid && missing);
+        tab.classList.toggle('is-done', !invalid && !missing && required.length > 0);
+        tab.classList.toggle('is-dirty', dirtyPanes.has(key));
+    }
+
+    function paintPerson() {
+        const name = ['first_name', 'middle_name', 'last_name']
+            .map((id) => String(document.getElementById(id)?.value || '').trim())
+            .filter(Boolean).join(' ');
+        const nameBox = studio.querySelector('[data-ef-name]');
+        nameBox.textContent = name || nameBox.dataset.blank;
+        studio.querySelector('[data-ef-code]').textContent = String(codeInput.val() || '').trim();
+        const dept = deptSelect[0];
+        studio.querySelector('[data-ef-dept]').textContent = dept && dept.value ? dept.options[dept.selectedIndex].text : '';
+    }
+
+    function pickSub(sub) {
+        if (!payPane || !['hours', 'shift', 'salary'].includes(sub)) return;
+        payPane.dataset.hp = sub;
+        payPane.querySelectorAll('[data-hp-tab]').forEach((button) => {
+            const on = button.dataset.hpTab === sub;
+            button.classList.toggle('is-on', on);
+            button.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+    }
+
+    function remember(key) {
+        const hash = key === 'pay' && payPane && payPane.dataset.hp !== 'hours' ? 'pay-' + payPane.dataset.hp : key;
+        if (window.location.hash !== '#' + hash) {
+            window.history.replaceState(window.history.state, '', '#' + hash);
+        }
+    }
+
+    function showPane(key, options) {
+        if (!panes[key]) return;
+        const opts = options || {};
+        studio.dataset.efActive = key;
+        order.forEach((name) => {
+            const on = name === key;
+            panes[name].classList.toggle('is-on', on);
+            const tab = tabFor(name);
+            tab.classList.toggle('is-on', on);
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+            tab.tabIndex = on ? 0 : -1;
+        });
+        const index = order.indexOf(key);
+        studio.querySelector('[data-ef-index]').textContent = index + 1;
+        studio.querySelector('[data-ef-step="-1"]').disabled = index === 0;
+        studio.querySelector('[data-ef-step="1"]').disabled = index === order.length - 1;
+
+        const strip = tabFor(key).parentElement;
+        if (strip.scrollWidth > strip.clientWidth + 2) {
+            const tab = tabFor(key);
+            strip.scrollTo({ left: tab.offsetLeft - strip.offsetLeft - 12, behavior: opts.quiet ? 'auto' : 'smooth' });
+        }
+        if (opts.focus) tabFor(key).focus({ preventScroll: true });
+        if (!opts.quiet) {
+            remember(key);
+            const stage = studio.querySelector('.ef-stage');
+            const stripH = getComputedStyle(strip).position === 'sticky' ? strip.offsetHeight + 12 : 0;
+            const limit = topBarSpace() + stripH;
+            const top = stage.getBoundingClientRect().top;
+            if (top < limit - 4) window.scrollTo({ top: Math.max(0, window.scrollY + top - limit), behavior: 'smooth' });
+        }
+    }
+
+    (JSON.parse(studio.dataset.efErrors || '[]')).forEach((errorKey) => {
+        const bits = errorKey.split('.');
+        const name = bits[0] + bits.slice(1).map((bit) => '[' + bit + ']').join('');
+        const field = document.getElementById(name);
+        const pane = field && field.closest('[data-ef-pane]');
+        if (pane) {
+            errorPanes.add(pane.dataset.efPane);
+            field.classList.add('is-invalid');
+        }
+    });
+
+    function fromHash() {
+        const hash = window.location.hash.replace('#', '');
+        if (hash === 'hoursAndPaySection') return 'pay';
+        if (hash.indexOf('pay-') === 0) {
+            pickSub(hash.slice(4));
+            return 'pay';
+        }
+        return panes[hash] ? hash : null;
+    }
+
+    function topBarSpace() {
+        const bar = document.querySelector('.tb');
+        const style = bar && getComputedStyle(bar);
+        const stuck = style && (style.position === 'sticky' || style.position === 'fixed');
+        const space = (stuck ? (parseFloat(style.top) || 0) + bar.offsetHeight : 0) + 12;
+        studio.style.setProperty('--ef-top', space + 'px');
+        return space;
+    }
+    topBarSpace();
+    window.addEventListener('resize', topBarSpace);
+
+    showPane(order.find((key) => errorPanes.has(key)) || fromHash() || 'identity', { quiet: true });
+    window.addEventListener('hashchange', () => {
+        const key = fromHash();
+        if (key) showPane(key, { quiet: true });
+    });
+
+    studio.addEventListener('click', (event) => {
+        const tab = event.target.closest('[data-ef-tab]');
+        if (tab) showPane(tab.dataset.efTab);
+        const step = event.target.closest('[data-ef-step]');
+        if (step) showPane(order[order.indexOf(studio.dataset.efActive) + Number(step.dataset.efStep)]);
+        const sub = event.target.closest('[data-hp-tab]');
+        if (sub) {
+            pickSub(sub.dataset.hpTab);
+            remember('pay');
+        }
+    });
+
+    studio.querySelector('.ef-tabs').addEventListener('keydown', (event) => {
+        const index = order.indexOf(studio.dataset.efActive);
+        const moves = { ArrowDown: index + 1, ArrowRight: index + 1, ArrowUp: index - 1, ArrowLeft: index - 1, Home: 0, End: order.length - 1 };
+        if (!(event.key in moves)) return;
+        event.preventDefault();
+        showPane(order[(moves[event.key] + order.length) % order.length], { focus: true });
+    });
+
+    studio.addEventListener('invalid', (event) => {
+        const pane = event.target.closest && event.target.closest('[data-ef-pane]');
+        if (!pane || revealing) return;
+        revealing = true;
+        window.setTimeout(() => { revealing = false; }, 0);
+        showPane(pane.dataset.efPane, { quiet: true });
+        remember(pane.dataset.efPane);
+    }, true);
+
+    function onEdit(event) {
+        const pane = event.target.closest('[data-ef-pane]');
+        if (tracking && !suppressDeptChange) {
+            studio.querySelector('[data-ef-dirty]').hidden = false;
+            if (pane) dirtyPanes.add(pane.dataset.efPane);
+            if (event.target.classList.contains('is-invalid') && event.target.id !== 'employee_code') {
+                event.target.classList.remove('is-invalid');
+                if (event.target._flatpickr && event.target._flatpickr.altInput) event.target._flatpickr.altInput.classList.remove('is-invalid');
+            }
+            if (pane) errorPanes.delete(pane.dataset.efPane);
+        }
+        window.setTimeout(() => {
+            order.forEach(paintState);
+            paintPerson();
+        }, 0);
+    }
+    form.on('input change', onEdit);
+
+    const photoInput = document.getElementById('photograph');
+    if (photoInput) {
+        photoInput.addEventListener('change', () => {
+            const file = photoInput.files && photoInput.files[0];
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            const avatar = studio.querySelector('[data-ef-avatar]');
+            const img = document.createElement('img');
+            img.src = url;
+            img.alt = '';
+            avatar.replaceChildren(img);
+            avatar.setAttribute('data-photo', url);
+            studio.querySelector('[data-ef-file]').textContent = file.name;
+            studio.querySelector('[data-ef-dirty]').hidden = false;
+        });
+    }
+
+    $(function () {
+        window.setTimeout(() => {
+            studio.querySelectorAll('#employeeForm .is-invalid').forEach((field) => {
+                if (field._flatpickr && field._flatpickr.altInput) field._flatpickr.altInput.classList.add('is-invalid');
+            });
+            order.forEach(paintState);
+            paintPerson();
+            tracking = true;
+        }, 0);
+    });
+
     form.on('submit', function (e) {
         if (form.data('code-verified-submit')) return;
         const raw = String(codeInput.val() || '').trim();
         if (codeBlocked) {
             e.preventDefault();
+            showPane('identity', { quiet: true });
+            paintState('identity');
             codeInput.trigger('focus');
             if (window.toast) window.toast(codeStatus.text() || @json(__('Employee ID is already assigned to another employee.')), 'er');
             return;
@@ -683,6 +939,8 @@
             window.clearTimeout(codeTimer);
             runCodeCheck(function (ok) {
                 if (!ok) {
+                    showPane('identity', { quiet: true });
+                    paintState('identity');
                     codeInput.trigger('focus');
                     if (window.toast) window.toast(codeStatus.text() || @json(__('Employee ID is already assigned to another employee.')), 'er');
                     return;
@@ -694,4 +952,7 @@
     });
 })(jQuery);
 </script>
+@if($employee && ! empty($hoursPayDetail))
+    @include('operations.hours-pay._detail-script')
+@endif
 @endpush

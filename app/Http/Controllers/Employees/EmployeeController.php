@@ -2066,6 +2066,12 @@ class EmployeeController extends Controller
                     ->orderBy('name')
                     ->get()
                 : collect(),
+            'hoursPayDetail' => ($employee && $user->hasPermission('salary.view'))
+                ? app(\App\Http\Controllers\Operations\HoursPayController::class)->detailFor(
+                    request(),
+                    $employee->loadMissing(['department.workHour', 'workHour'])
+                )
+                : null,
         ];
     }
 }

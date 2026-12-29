@@ -37,6 +37,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `roles` | `PERMISSION-MODULES.md` | Role form modules: view / create / edit / delete |
 | `roles` | `STAFF-ROLES.md` | Self-service for every staff role, such as Worker |
 | `employees` | `PROFILE.md` | Employee profile fields and the attendance card |
+| `employees` | `FORM-LAYOUT.md` | Section menu and one-section view on the employee form |
 | `employees` | `SELF-SERVICE.md` | Employee login: own salary, advances, bank, and documents |
 | `employees` | `PARENT-ROLE.md` | Role on the employee form, and who appears as Parent |
 | `employees` | `ASSIGNABLE.md` | View scope vs create select: self plus people under you |

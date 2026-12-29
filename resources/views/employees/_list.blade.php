@@ -17,7 +17,7 @@
             return ['label' => __('Piece'), 'class' => 'is-piece', 'title' => __('Piece based salary')];
         }
         if ($employee->isHoursSalary()) {
-            return ['label' => __('Fixed'), 'class' => 'is-fixed', 'title' => __('Fixed (Hours based salary)')];
+            return ['label' => __('Salary'), 'class' => 'is-salary', 'title' => __('Salary (Hours based)')];
         }
 
         return ['label' => __('Unset'), 'class' => 'is-unset', 'title' => __('Salary type not set')];
@@ -48,9 +48,9 @@
                     <th>{{ __('Employee') }}</th>
                     <th>{{ __('Parent') }}</th>
                     <th class="el-assign-cell" title="{{ __('Assigned people under this parent') }}">{{ __('Assigned') }}</th>
-                    <th>{{ __('Employee ID') }}</th>
-                    <th>{{ __('Password') }}</th>
-                    <th title="{{ __('Status & Pay type') }}">{{ __('Status') }}</th>
+                    <th title="{{ __('Employee ID & Password') }}">{{ __('ID & Password') }}</th>
+                    <th>{{ __('Status') }}</th>
+                    <th title="{{ __('Salary type & Phone number') }}">{{ __('Pay & Phone') }}</th>
                     <th>{{ __('Checklist') }}</th>
                     @if($devSalary)
                         <th class="el-sal-h">{{ __('Salary info') }}</th>
@@ -90,16 +90,13 @@
                     <td>
                         <div class="who">
                             <a class="el-avatar-link" href="{{ route('employees.show', $employee) }}" aria-label="{{ $employee->full_name }}">
-                                <x-employee-avatar :employee="$employee" :size="32" />
+                                <x-employee-avatar :employee="$employee" :size="42" />
                             </a>
                             <div>
                                 <a class="el-link" href="{{ route('employees.show', $employee) }}">
                                     <span class="el-name"><b title="{{ $employee->full_name }}">{{ $employee->full_name }}</b></span>
                                 </a>
                                 <small>{{ $employee->department?->name ?? '—' }} · {{ $night ? __('Night') : __('Day') }}</small>
-                                @if(filled($employee->phone))
-                                    <small class="el-phone"><a href="tel:{{ preg_replace('/[^\d+]/', '', $employee->phone) }}" title="{{ $employee->phone }}">{{ $employee->phone }}</a></small>
-                                @endif
                             </div>
                         </div>
                     </td>
@@ -127,13 +124,22 @@
                             <span class="el-parent-empty">-</span>
                         @endif
                     </td>
-                    <td>@include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])</td>
-                    <td>@include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])</td>
-                    @php $payType = $resolvePayBadge($employee); @endphp
                     <td>
-                        <div class="el-status-stack">
-                            <span class="b {{ $badge }}">{{ $status }}</span>
+                        <div class="el-cred-stack">
+                            @include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])
+                            @include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])
+                        </div>
+                    </td>
+                    @php $payType = $resolvePayBadge($employee); @endphp
+                    <td><span class="b {{ $badge }}">{{ $status }}</span></td>
+                    <td>
+                        <div class="el-pay-phone">
                             <span class="el-pay-tag {{ $payType['class'] }}" title="{{ $payType['title'] }}">{{ $payType['label'] }}</span>
+                            @if(filled($employee->phone))
+                                <small class="el-phone"><a href="tel:{{ preg_replace('/[^\d+]/', '', $employee->phone) }}" title="{{ $employee->phone }}">{{ $employee->phone }}</a></small>
+                            @else
+                                <small class="el-phone el-phone-empty">—</small>
+                            @endif
                         </div>
                     </td>
                     <td>
@@ -214,9 +220,6 @@
                                 <button class="ib {{ ($rowParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($rowParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
                                 <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                             @endif
-                            @if($canSalary)
-                                <a class="ib" href="{{ route('hours-pay.show', $employee) }}" title="Salary" aria-label="{{ __('Salary') }}"><x-i name="wallet" :size="15" /></a>
-                            @endif
                             @if($canDelete)
                                 <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">
                                     @csrf @method('delete')
@@ -261,7 +264,7 @@
                     <label class="el-pick el-card-pick"><input type="checkbox" class="el-pick-row" value="{{ $employee->id }}" aria-label="{{ __('Select :name', ['name' => $employee->full_name]) }}"> {{ __('Select') }}</label>
                 @endif
                 <a class="el-card-main" href="{{ route('employees.show', $employee) }}">
-                    <x-employee-avatar :employee="$employee" :size="44" />
+                    <x-employee-avatar :employee="$employee" :size="48" />
                     <div class="el-card-copy">
                         @php $payType = $resolvePayBadge($employee); @endphp
                         <div class="el-card-title">
@@ -369,10 +372,7 @@
                         <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                         @if($canEdit)
                             <button class="ib {{ ($cardParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($cardParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
-                            <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
-                        @endif
-                        @if($canSalary)
-                            <a class="ib" href="{{ route('hours-pay.show', $employee) }}" title="Salary" aria-label="{{ __('Salary') }}"><x-i name="wallet" :size="15" /></a>
+                            <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></button>
                         @endif
                         @if($canDelete)
                             <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">

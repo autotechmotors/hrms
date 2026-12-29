@@ -102,7 +102,7 @@ class HoursPayController extends Controller
         abort_if(\App\Support\PayAccess::selfSalary($request->user()), 403);
         $employee = $this->visibleEmployee($request, $employee);
 
-        return view('operations.hours-pay.show', $this->detail($request, $employee));
+        return view('operations.hours-pay.show', $this->detailFor($request, $employee));
     }
 
     public function storeDepartment(Request $request, Department $department): JsonResponse|RedirectResponse
@@ -171,7 +171,7 @@ class HoursPayController extends Controller
 
         return response()->json([
             'message' => $message,
-            'html' => view('operations.hours-pay._detail', $this->detail($request, $employee))->render(),
+            'html' => view('operations.hours-pay._detail', $this->detailFor($request, $employee))->render(),
         ]);
     }
 
@@ -228,7 +228,7 @@ class HoursPayController extends Controller
 
         return response()->json([
             'message' => $message,
-            'html' => view('operations.hours-pay._detail', $this->detail($request, $employee->fresh()))->render(),
+            'html' => view('operations.hours-pay._detail', $this->detailFor($request, $employee->fresh()))->render(),
         ]);
     }
 
@@ -306,7 +306,7 @@ class HoursPayController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function detail(Request $request, Employee $employee): array
+    public function detailFor(Request $request, Employee $employee): array
     {
         $resolved = $this->hours->resolve($employee->department?->workHour, $employee->workHour);
         $history = EmployeeSalary::query()

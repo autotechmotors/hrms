@@ -385,16 +385,43 @@ class EmployeeSearchAndCredentialsTest extends TestCase
             ->post(route('employees.credentials.export'), ['scope' => 'all'])
             ->assertForbidden();
 
-        // HR Admin sees popup controls and employee mobile number + Fixed/Piece pay badges.
+        // HR Admin sees popup controls, combined ID & Password and Pay & Phone columns, and Working hours & salary inside Edit.
         $this->actingAsScoped($hr)
             ->get(route('employees.index'))
             ->assertOk()
+            ->assertSee('ID &amp; Password', false)
+            ->assertSee('el-cred-stack', false)
+            ->assertSee('Pay &amp; Phone', false)
+            ->assertSee('el-pay-phone', false)
             ->assertSee('9876500001')
             ->assertSee('tel:9876500001', false)
-            ->assertSee('el-pay-tag is-fixed', false)
+            ->assertSee('el-pay-tag is-salary', false)
             ->assertSee('el-pay-tag is-piece', false)
+            ->assertSee('>Salary<', false)
+            ->assertDontSee('aria-label="Salary"', false)
             ->assertSee('id="elShareCredentialsBtn"', false)
             ->assertSee('id="shareCredentialsModal"', false);
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.edit', $empDeptA))
+            ->assertOk()
+            ->assertSee('id="hoursAndPaySection"', false)
+            ->assertSee('id="hpDetail"', false)
+            ->assertSee(route('hours-pay.employees.hours', $empDeptA), false)
+            ->assertSee(route('hours-pay.employees.salary', $empDeptA), false);
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('hours-pay.employees.salary', $empDeptA), [
+                'gross_monthly' => 24000,
+                'effective_from' => '2026-12-01',
+            ])
+            ->assertOk()
+            ->assertJsonStructure(['message', 'html']);
+
+        $this->assertDatabaseHas('employee_salaries', [
+            'employee_id' => $empDeptA->id,
+            'gross_monthly' => 24000,
+        ]);
 
         // Live preview counts (all active vs single department).
         $this->actingAsScoped($hr)
@@ -489,5 +516,65 @@ class EmployeeSearchAndCredentialsTest extends TestCase
         $this->assertArrayNotHasKey('OTH001', $rows);
         $this->assertSame('Aarav Patel', $rows['EXP001']['name']);
         $this->assertSame('Pass@111', $rows['EXP001']['password']);
+    }
+
+    public function test_employee_profile_uses_studio_right_rail_with_advance_above_attendance_and_toggleable_attendance_log(): void
+    {
+        $org = $this->makeCompany('PRO');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $emp = Employee::query()->create([
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'employee_code' => 'AT7D101',
+            'first_name' => 'Amina',
+            'last_name' => 'Khan',
+            'phone' => '9876501122',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+        ]);
+
+        Advance::query()->create([
+            'employee_id' => $emp->id,
+            'created_by' => $hr->id,
+            'title' => 'Tool advance',
+            'amount' => 1500,
+            'emi' => 500,
+            'balance' => 1500,
+            'starts_on' => now()->toDateString(),
+            'status' => 'approved',
+        ]);
+
+        $response = $this->actingAsScoped($hr)
+            ->get(route('employees.show', $emp))
+            ->assertOk()
+            ->assertSee('id="employeeProfileStudio"', false)
+            ->assertSee('ef-studio ed-studio', false)
+            ->assertSee('class="card ef-rail"', false)
+            ->assertSee('class="ef-person"', false)
+            ->assertSee('class="ef-tabs"', false)
+            ->assertSee('id="edViewAllBtn"', false)
+            ->assertSee('data-ef-step="-1"', false)
+            ->assertSee('data-ef-step="1"', false)
+            ->assertSee('class="ed-att-summary"', false)
+            ->assertSee('id="edAttToggleBtn"', false)
+            ->assertSee('aria-expanded="false"', false)
+            ->assertSee('<div id="edAttListWrap" hidden>', false);
+
+        $html = $response->getContent();
+
+        $advTabPos = strpos($html, 'id="ef-tab-advances"');
+        $attTabPos = strpos($html, 'id="ef-tab-attendance"');
+        $this->assertNotFalse($advTabPos);
+        $this->assertNotFalse($attTabPos);
+        $this->assertLessThan($attTabPos, $advTabPos);
+
+        $advPanePos = strpos($html, 'id="ef-pane-advances"');
+        $attPanePos = strpos($html, 'id="ef-pane-attendance"');
+        $this->assertNotFalse($advPanePos);
+        $this->assertNotFalse($attPanePos);
+        $this->assertLessThan($attPanePos, $advPanePos);
     }
 }

@@ -29,14 +29,20 @@ class PeopleAccessTest extends TestCase
             ->assertOk()
             ->assertSee('CHD')
             ->assertDontSee('EXT')
+            ->assertDontSee('aria-label="Edit"', false)
             ->assertDontSee('aria-label="Salary"', false);
         $this->actingAsScoped($parentUser)->get(route('employees.edit', $child))->assertForbidden();
-        $this->actingAsScoped($hr)->get(route('employees.edit', $child))->assertOk();
+        $this->actingAsScoped($hr)->get(route('employees.edit', $child))
+            ->assertOk()
+            ->assertSee('id="hoursAndPaySection"', false)
+            ->assertSee(route('hours-pay.employees.hours', $child), false)
+            ->assertSee(route('hours-pay.employees.salary', $child), false);
         $this->actingAsScoped($hr)->get(route('employees.index'))
             ->assertOk()
             ->assertSee('EXT')
-            ->assertSee('aria-label="Salary"', false)
-            ->assertSee(route('hours-pay.show', $child), false);
+            ->assertSee('aria-label="Edit"', false)
+            ->assertDontSee('aria-label="Salary"', false)
+            ->assertDontSee(route('hours-pay.show', $child), false);
 
         $type = LeaveType::query()->create([
             'company_id' => $org['company']->id,
