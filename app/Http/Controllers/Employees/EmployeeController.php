@@ -1574,6 +1574,7 @@ class EmployeeController extends Controller
             ->when($request->filled('department_id'), fn ($query) => $query->where('department_id', $request->integer('department_id')))
             ->when(in_array((string) $request->input('blocked'), ['0', '1'], true), fn ($query) => $query->where('is_blocked', $request->input('blocked') === '1'))
             ->when($request->filled('employment_status_id'), fn ($query) => $query->where('employment_status_id', $request->integer('employment_status_id')))
+            ->when(in_array($request->input('salary_type'), [Employee::SALARY_HOURS, Employee::SALARY_PIECE], true), fn ($query) => $query->where('employees.salary_type', $request->input('salary_type')))
             ->when($request->filled('q'), fn ($query) => $query->search((string) $request->input('q')));
     }
 

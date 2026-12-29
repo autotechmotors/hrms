@@ -56,6 +56,11 @@
                         <option value="{{ $status->id }}" @selected(request('employment_status_id') == $status->id)>{{ $status->name }}</option>
                     @endforeach
                 </select>
+                <select class="in" name="salary_type" data-filter form="employeeFilters" aria-label="{{ __('Salary type') }}">
+                    <option value="">{{ __('All salary types') }}</option>
+                    <option value="{{ \App\Models\Employee::SALARY_HOURS }}" @selected(request('salary_type') === \App\Models\Employee::SALARY_HOURS)>{{ __('Salary') }}</option>
+                    <option value="{{ \App\Models\Employee::SALARY_PIECE }}" @selected(request('salary_type') === \App\Models\Employee::SALARY_PIECE)>{{ __('Piece') }}</option>
+                </select>
                 <select class="in" name="biometric_sync" data-filter form="employeeFilters">
                     <option value="">{{ __('All IN/OUT sync') }}</option>
                     <option value="mismatch" @selected(request('biometric_sync') === 'mismatch')>{{ __('IN ≠ OUT (Needs sync)') }}</option>
@@ -1311,6 +1316,7 @@
             sheetSnapshot = {
                 department_id: $(els.department_id).val(),
                 employment_status_id: $(els.employment_status_id).val(),
+                salary_type: $(els.salary_type).val(),
                 biometric_sync: els.biometric_sync ? String(els.biometric_sync.value || '') : '',
                 salary_sort: els.salary_sort ? String(els.salary_sort.value || '') : '',
                 salary_min: els.salary_min ? String(els.salary_min.value || '') : '',
@@ -1325,6 +1331,7 @@
         if (!sheetSnapshot) return;
         $(form.get(0).elements.department_id).val(sheetSnapshot.department_id).trigger('change.select2');
         $(form.get(0).elements.employment_status_id).val(sheetSnapshot.employment_status_id).trigger('change.select2');
+        $(form.get(0).elements.salary_type).val(sheetSnapshot.salary_type).trigger('change.select2');
         if (form.get(0).elements.biometric_sync) {
             $(form.get(0).elements.biometric_sync).val(sheetSnapshot.biometric_sync);
         }
@@ -1352,6 +1359,7 @@
         const active = String(els.role_id?.value || '') !== ''
             || String(els.department_id?.value || '') !== ''
             || String(els.employment_status_id?.value || '') !== ''
+            || String(els.salary_type?.value || '') !== ''
             || String(els.biometric_sync?.value || '') !== ''
             || String(els.salary_sort?.value || '') !== ''
             || String(els.salary_min?.value || '') !== ''

@@ -1902,6 +1902,25 @@ body {
   width: min(280px, 100%)
 }
 
+@media (min-width: 1201px) {
+  #employeeFilters .el-search {
+    flex: 1 1 200px;
+    width: auto;
+    min-width: 180px
+  }
+
+  #employeeFilters .el-sheet>select+.select2-container {
+    flex: 1 1 140px;
+    width: auto !important;
+    min-width: 130px;
+    max-width: 220px
+  }
+
+  #employeeFilters .sp {
+    display: none
+  }
+}
+
 .el-reset {
   height: 40px
 }
