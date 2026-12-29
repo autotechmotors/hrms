@@ -232,7 +232,7 @@
                                 <div class="att-ampm" data-clock="in">
                                     <label>
                                         <span>{{ __('Hour') }}</span>
-                                        <input class="in" type="number" data-part="hour" min="1" max="12" inputmode="numeric" placeholder="—" aria-label="{{ __('In hour') }}">
+                                        <input class="in" type="number" data-part="hour" min="0" max="12" inputmode="numeric" placeholder="—" aria-label="{{ __('In hour') }}">
                                     </label>
                                     <span class="att-ampm-colon">:</span>
                                     <label>
@@ -253,7 +253,7 @@
                                 <div class="att-ampm" data-clock="out">
                                     <label>
                                         <span>{{ __('Hour') }}</span>
-                                        <input class="in" type="number" data-part="hour" min="1" max="12" inputmode="numeric" placeholder="—" aria-label="{{ __('Out hour') }}">
+                                        <input class="in" type="number" data-part="hour" min="0" max="12" inputmode="numeric" placeholder="—" aria-label="{{ __('Out hour') }}">
                                     </label>
                                     <span class="att-ampm-colon">:</span>
                                     <label>
@@ -512,10 +512,13 @@
                 if (!box) return '';
                 const hourRaw = String(box.querySelector('[data-part="hour"]').value || '').trim();
                 const minuteRaw = String(box.querySelector('[data-part="minute"]').value || '').trim();
-                if (!hourRaw) return '';
-                const hour = parseInt(hourRaw, 10);
                 const minute = minuteRaw === '' ? 0 : parseInt(minuteRaw, 10);
-                if (!(hour >= 1 && hour <= 12) || !(minute >= 0 && minute <= 59)) return null;
+                if (hourRaw === '') {
+                    return (minuteRaw === '' || minute === 0) ? '' : null;
+                }
+                const hour = parseInt(hourRaw, 10);
+                if (Number.isNaN(hour) || Number.isNaN(minute) || !(hour >= 0 && hour <= 12) || !(minute >= 0 && minute <= 59)) return null;
+                if (hour === 0 && minute === 0) return '';
                 const ampm = box.querySelector('[data-part="ampm"]').value;
                 let hour24 = hour % 12;
                 if (ampm === 'PM') hour24 += 12;
@@ -576,7 +579,7 @@
                 const punchIn = clockValue('in');
                 const punchOut = clockValue('out');
                 if (punchIn === null || punchOut === null) {
-                    if (window.toast) window.toast(@json(__('Enter a time from 1:00 to 12:59, then pick AM or PM.')), 'er');
+                    if (window.toast) window.toast(@json(__('Enter a time from 0:00 to 12:59, then pick AM or PM.')), 'er');
                     return;
                 }
                 document.getElementById('attDayIn').value = punchIn;

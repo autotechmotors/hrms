@@ -28,7 +28,9 @@ A stack of cards, not a squeezed table. Each card:
 - Photo zoom when a punch image exists
 - Edit only with the edit permission
 
-One person’s attendance record has no Edit button. With `attendance.edit`, double-click In or Out. The popup fills the current hour, minute, and AM/PM. Save uses AJAX and the page stays put.
+One person’s attendance record has no Edit button. With `attendance.edit`, double-click In or Out. The popup fills the current hour, minute, and AM/PM, allows `0` / `00` hour values (saving `0:00` as blank/cleared so In-only edits save without error, while keeping `0:MM` / `12:MM` valid), and saves via AJAX on the same page.
+
+Only active employees appear in the attendance register list, live feed, and recalculate scope (`is_blocked = false`, active non-exit employment status, and active linked user account when a login is linked).
 
 The signed-in person sees their own attendance and every person below them in the parent line, including people whose direct parent is a manager further down. Super Admin and HR Admin see the company. "All employees" means that `visibleTo` set. The tree is `docs/employees/PARENT-ROLE.md`.
 

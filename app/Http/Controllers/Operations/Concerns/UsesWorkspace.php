@@ -23,7 +23,13 @@ trait UsesWorkspace
             ->visibleTo(request()->user())
             ->where('company_id', $this->companyId())
             ->where('is_blocked', false)
-            ->whereHas('employmentStatus', fn (Builder $query) => $query->where('is_exit', false))
+            ->whereHas('employmentStatus', fn (Builder $query) => $query
+                ->where('is_exit', false)
+                ->where('is_active', true))
+            ->where(function (Builder $query): void {
+                $query->whereNull('user_id')
+                    ->orWhereHas('user', fn (Builder $user) => $user->where('is_active', true));
+            })
             ->orderBy('first_name');
     }
 

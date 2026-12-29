@@ -205,4 +205,99 @@ class AttendancePageLoadTest extends TestCase
             ->assertOk()
             ->assertJsonPath('ok', true);
     }
+
+    public function test_attendance_register_lists_only_active_employees_and_active_linked_users(): void
+    {
+        $org = $this->makeCompany('ACT');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $activeNoLogin = $this->makeEmployee($org, 'ACT1');
+        $activeNoLogin->update(['first_name' => 'ActiveWorker']);
+
+        $activeWithUser = $this->makeEmployee($org, 'ACT2');
+        $activeUser = $this->makeUser('employee', $org['company']);
+        $activeWithUser->update(['first_name' => 'ActiveUser', 'user_id' => $activeUser->id]);
+
+        $blocked = $this->makeEmployee($org, 'BLK1');
+        $blocked->update(['first_name' => 'BlockedWorker', 'is_blocked' => true]);
+
+        $inactiveUserEmp = $this->makeEmployee($org, 'INU1');
+        $inactiveUser = $this->makeUser('employee', $org['company']);
+        $inactiveUser->update(['is_active' => false]);
+        $inactiveUserEmp->update(['first_name' => 'DeactivatedUser', 'user_id' => $inactiveUser->id]);
+
+        $exitStatus = \App\Models\EmploymentStatus::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Resigned',
+            'code' => 'RES',
+            'is_exit' => true,
+            'is_active' => true,
+        ]);
+        $exited = $this->makeEmployee($org, 'EXT1');
+        $exited->update(['first_name' => 'ExitedWorker', 'employment_status_id' => $exitStatus->id]);
+
+        $inactiveStatus = \App\Models\EmploymentStatus::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Hold',
+            'code' => 'HOLD',
+            'is_exit' => false,
+            'is_active' => false,
+        ]);
+        $onHold = $this->makeEmployee($org, 'HLD1');
+        $onHold->update(['first_name' => 'InactiveStatusWorker', 'employment_status_id' => $inactiveStatus->id]);
+
+        $response = $this->actingAsScoped($hr)
+            ->get(route('attendance.index', ['date' => '2026-12-29', 'per_page' => 30]))
+            ->assertOk()
+            ->assertSee('ActiveWorker')
+            ->assertSee('ActiveUser')
+            ->assertDontSee('BlockedWorker')
+            ->assertDontSee('DeactivatedUser')
+            ->assertDontSee('ExitedWorker')
+            ->assertDontSee('InactiveStatusWorker');
+
+        $this->assertStringContainsString('2 people', $response->getContent());
+
+        $feed = $this->actingAsScoped($hr)
+            ->getJson(route('attendance.feed', ['date' => '2026-12-29']))
+            ->assertOk()
+            ->json('rows');
+
+        $this->assertArrayHasKey((string) $activeNoLogin->id, $feed);
+        $this->assertArrayHasKey((string) $activeWithUser->id, $feed);
+        $this->assertArrayNotHasKey((string) $blocked->id, $feed);
+        $this->assertArrayNotHasKey((string) $inactiveUserEmp->id, $feed);
+        $this->assertArrayNotHasKey((string) $exited->id, $feed);
+        $this->assertArrayNotHasKey((string) $onHold->id, $feed);
+    }
+
+    public function test_attendance_day_modal_allows_zero_hour_and_saves_zeroed_out_cleanly(): void
+    {
+        $org = $this->makeCompany('ZER');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'ZER1');
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.show', ['employee' => $employee, 'date' => '2026-12-29']))
+            ->assertOk()
+            ->assertSee('data-part="hour" min="0" max="12"', false)
+            ->assertDontSee('data-part="hour" min="1" max="12"', false);
+
+        // Saving In-only (e.g. when 00:0 in Out submits as blank) succeeds for Day shift.
+        $this->actingAsScoped($hr)
+            ->postJson(route('attendance.day.update', $employee), [
+                'work_date' => '2026-12-29',
+                'punch_in' => '08:55',
+                'punch_out' => '',
+            ])
+            ->assertOk()
+            ->assertJson(['message' => 'Attendance updated.']);
+
+        $day = AttendanceDay::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', '2026-12-29')
+            ->firstOrFail();
+        $this->assertSame('08:55:00', (string) $day->punch_in);
+        $this->assertNull($day->punch_out);
+    }
 }
