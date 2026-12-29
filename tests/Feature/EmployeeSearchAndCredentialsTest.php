@@ -358,6 +358,7 @@ class EmployeeSearchAndCredentialsTest extends TestCase
             'first_name' => 'Rohan',
             'last_name' => 'Shah',
             'phone' => '9876500002',
+            'salary_type' => 'piece',
         ]);
 
         $blockedSevenD = $this->makeEmployee($org, 'AT7D099');
@@ -384,10 +385,14 @@ class EmployeeSearchAndCredentialsTest extends TestCase
             ->post(route('employees.credentials.export'), ['scope' => 'all'])
             ->assertForbidden();
 
-        // HR Admin sees popup controls.
+        // HR Admin sees popup controls and employee mobile number + Fixed/Piece pay badges.
         $this->actingAsScoped($hr)
             ->get(route('employees.index'))
             ->assertOk()
+            ->assertSee('9876500001')
+            ->assertSee('tel:9876500001', false)
+            ->assertSee('el-pay-tag is-fixed', false)
+            ->assertSee('el-pay-tag is-piece', false)
             ->assertSee('id="elShareCredentialsBtn"', false)
             ->assertSee('id="shareCredentialsModal"', false);
 

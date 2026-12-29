@@ -12,6 +12,16 @@
     $salTotal = (float) ($salaryAnalytics['total_salary'] ?? 0);
     $salCount = (int) ($salaryAnalytics['salary_employees'] ?? 0);
     $salAvg = (float) ($salaryAnalytics['avg_salary'] ?? 0);
+    $resolvePayBadge = function (\App\Models\Employee $employee): array {
+        if ($employee->isPieceSalary()) {
+            return ['label' => __('Piece'), 'class' => 'is-piece', 'title' => __('Piece based salary')];
+        }
+        if ($employee->isHoursSalary()) {
+            return ['label' => __('Fixed'), 'class' => 'is-fixed', 'title' => __('Fixed (Hours based salary)')];
+        }
+
+        return ['label' => __('Unset'), 'class' => 'is-unset', 'title' => __('Salary type not set')];
+    };
 @endphp
 <div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($devSalary) data-dev-salary="1" @if($salaryAnalytics !== null) data-sal-total="{{ $salTotal }}" data-sal-count="{{ $salCount }}" data-sal-avg="{{ $salAvg }}" @endif @endif @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
     @if($canBlock)
@@ -40,7 +50,7 @@
                     <th class="el-assign-cell" title="{{ __('Assigned people under this parent') }}">{{ __('Assigned') }}</th>
                     <th>{{ __('Employee ID') }}</th>
                     <th>{{ __('Password') }}</th>
-                    <th>{{ __('Status') }}</th>
+                    <th title="{{ __('Status & Pay type') }}">{{ __('Status') }}</th>
                     <th>{{ __('Checklist') }}</th>
                     @if($devSalary)
                         <th class="el-sal-h">{{ __('Salary info') }}</th>
@@ -78,13 +88,20 @@
                         <td class="el-pick"><input type="checkbox" class="el-pick-row" value="{{ $employee->id }}" aria-label="{{ __('Select :name', ['name' => $employee->full_name]) }}"></td>
                     @endif
                     <td>
-                        <a class="who el-link" href="{{ route('employees.show', $employee) }}">
-                            <x-employee-avatar :employee="$employee" :size="32" />
+                        <div class="who">
+                            <a class="el-avatar-link" href="{{ route('employees.show', $employee) }}" aria-label="{{ $employee->full_name }}">
+                                <x-employee-avatar :employee="$employee" :size="32" />
+                            </a>
                             <div>
-                                <span class="el-name"><b title="{{ $employee->full_name }}">{{ $employee->full_name }}</b></span>
+                                <a class="el-link" href="{{ route('employees.show', $employee) }}">
+                                    <span class="el-name"><b title="{{ $employee->full_name }}">{{ $employee->full_name }}</b></span>
+                                </a>
                                 <small>{{ $employee->department?->name ?? '—' }} · {{ $night ? __('Night') : __('Day') }}</small>
+                                @if(filled($employee->phone))
+                                    <small class="el-phone"><a href="tel:{{ preg_replace('/[^\d+]/', '', $employee->phone) }}" title="{{ $employee->phone }}">{{ $employee->phone }}</a></small>
+                                @endif
                             </div>
-                        </a>
+                        </div>
                     </td>
                     <td>
                         @if($parentEmp)
@@ -112,7 +129,13 @@
                     </td>
                     <td>@include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])</td>
                     <td>@include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])</td>
-                    <td><span class="b {{ $badge }}">{{ $status }}</span></td>
+                    @php $payType = $resolvePayBadge($employee); @endphp
+                    <td>
+                        <div class="el-status-stack">
+                            <span class="b {{ $badge }}">{{ $status }}</span>
+                            <span class="el-pay-tag {{ $payType['class'] }}" title="{{ $payType['title'] }}">{{ $payType['label'] }}</span>
+                        </div>
+                    </td>
                     <td>
                         <div class="el-check">
                             <a class="el-pill {{ $hasDocs ? 'ok' : 'wn' }}" href="{{ route('employees.show', $employee) }}#documents" title="{{ $hasDocs ? 'Documents added' : 'Documents pending' }}">
@@ -240,12 +263,17 @@
                 <a class="el-card-main" href="{{ route('employees.show', $employee) }}">
                     <x-employee-avatar :employee="$employee" :size="44" />
                     <div class="el-card-copy">
+                        @php $payType = $resolvePayBadge($employee); @endphp
                         <div class="el-card-title">
                             <b>{{ $employee->full_name }}</b>
                             <span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? __('Night') : __('Day') }}</span>
                             <span class="b {{ $badge }}">{{ $status }}</span>
+                            <span class="el-pay-tag {{ $payType['class'] }}" title="{{ $payType['title'] }}">{{ $payType['label'] }}</span>
                         </div>
                         <small>{{ $employee->department?->name ?? '—' }}@if($employee->role) · {{ $employee->role->name }}@endif</small>
+                        @if(filled($employee->phone))
+                            <small class="el-phone">{{ $employee->phone }}</small>
+                        @endif
                         <small>
                             {{ __('Parent:') }}
                             @if($parentEmp)
