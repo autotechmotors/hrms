@@ -135,8 +135,8 @@ class HoursPayController extends Controller
 
     public function storeEmployeeHours(Request $request, Employee $employee): JsonResponse|RedirectResponse
     {
-        $this->authorizeAny('salary.manage');
         $employee = $this->visibleEmployee($request, $employee);
+        abort_unless($this->canEditHours($request->user(), $employee), 403);
         $kind = $request->validate([
             'mode' => ['required', Rule::in(['department', 'own'])],
             'shift_kind' => ['required', Rule::in(['day', 'night'])],
@@ -166,7 +166,11 @@ class HoursPayController extends Controller
 
         $message = 'Working hours saved for '.$employee->full_name.'.';
         if (! $request->expectsJson() && ! $request->ajax()) {
-            return redirect()->route('hours-pay.show', $employee)->with('success', $message);
+            $target = $request->user()->hasPermission('salary.view')
+                ? route('hours-pay.show', $employee)
+                : route('employees.show', $employee).'#hours_pay';
+
+            return redirect()->to($target)->with('success', $message);
         }
 
         return response()->json([
@@ -292,11 +296,19 @@ class HoursPayController extends Controller
             ->whereHas('employmentStatus', fn (Builder $query) => $query->where('is_exit', false));
     }
 
+    private function canEditHours(\App\Models\User $user, Employee $employee): bool
+    {
+        if ($user->hasPermission('salary.manage')) {
+            return app(\App\Services\AccessScope::class)->canAccessEmployee($user, $employee);
+        }
+
+        return app(\App\Services\Operations\ShiftSchedule::class)->canAssign($user, $employee);
+    }
+
     private function visibleEmployee(Request $request, Employee $employee): Employee
     {
-        abort_unless($employee->company_id === $this->companyId(), 404);
         abort_unless(
-            Employee::query()->visibleTo($request->user())->whereKey($employee->id)->exists(),
+            app(\App\Services\AccessScope::class)->canAccessEmployee($request->user(), $employee),
             404
         );
 
@@ -317,6 +329,8 @@ class HoursPayController extends Controller
             ->get();
         $current = $history->first(fn (EmployeeSalary $row) => $row->effective_from->lte(today()));
         $departmentName = $employee->department?->name ?? 'their department';
+        $canEditSalary = $request->user()->hasPermission('salary.manage');
+        $canEditHours = $this->canEditHours($request->user(), $employee);
 
         $sentence = match ($resolved['source']) {
             'own' => $employee->full_name.' works '.$this->hours->label($resolved['hours']).' a day. '.$departmentName.' is '.$this->hours->label($resolved['department_hours']).'.',
@@ -333,7 +347,9 @@ class HoursPayController extends Controller
             'sentence' => $sentence,
             'current' => $current,
             'history' => $history,
-            'canEdit' => $request->user()->hasPermission('salary.manage'),
+            'canEdit' => $canEditSalary,
+            'canEditSalary' => $canEditSalary,
+            'canEditHours' => $canEditHours,
             'mode' => $employee->workHour && ! $employee->workHour->uses_department ? 'own' : 'department',
             'ownHours' => $employee->workHour && ! $employee->workHour->uses_department
                 ? rtrim(rtrim(number_format((float) $employee->workHour->hours_per_day, 2, '.', ''), '0'), '.')

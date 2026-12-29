@@ -37,11 +37,16 @@
             }
         }
 
+        $hoursPayDetail = $hoursPayDetail ?? null;
+        $assignedSummary = $assignedSummary ?? ['direct' => 0, 'total' => 0];
+        $currentSalaryAmt = $hoursPayDetail['current']?->gross_monthly ?? null;
+
         // Advance history intentionally sits above Attendance in both the right menu and stage flow.
         $sections = array_filter([
             'identity' => ['label' => __('Identity & login'), 'hint' => __('Name, ID and password'), 'icon' => 'face', 'count' => null],
             'contact' => ['label' => __('Contact & address'), 'hint' => __('Phone, email and home'), 'icon' => 'phone', 'count' => null],
-            'placement' => ['label' => __('Placement & terms'), 'hint' => __('Dept, role, joining and pay'), 'icon' => 'building', 'count' => null],
+            'placement' => ['label' => __('Placement & terms'), 'hint' => __('Dept, role, joining and team'), 'icon' => 'building', 'count' => $assignedSummary['total'] > 0 ? (string) $assignedSummary['total'] : null],
+            'hours_pay' => ! empty($hoursPayDetail) ? ['label' => __('Hours, shift & salary'), 'hint' => $employee->isPieceSalary() ? __('Clocks, shift & pay type') : __('Working hours, shift & salary history'), 'icon' => 'wallet', 'count' => ! $employee->isPieceSalary() && $currentSalaryAmt ? '₹'.number_format((float) $currentSalaryAmt, 0) : null] : null,
             'advances' => ! empty($advanceHistory) ? ['label' => __('Advance history'), 'hint' => __('Advances and recoveries'), 'icon' => 'wallet', 'count' => (string) $advanceHistory['taken']] : null,
             'attendance' => $attendanceRows !== null ? ['label' => __('Attendance'), 'hint' => __('Summary and view log'), 'icon' => 'clock', 'count' => $attStats['total'].'d'] : null,
             'documents' => $hasDocumentSection ? ['label' => __('Documents'), 'hint' => __('Files and ID proofs'), 'icon' => 'file', 'count' => (string) $employee->documents->count()] : null,
@@ -200,6 +205,10 @@
                                     @endif
                                 </b>
                             </div>
+                            <div>
+                                <span>{{ __('Assigned team') }}</span>
+                                <b>{{ $assignedSummary['total'] > 0 ? __(':total assigned (:direct direct)', ['total' => $assignedSummary['total'], 'direct' => $assignedSummary['direct']]) : '—' }}</b>
+                            </div>
                         </div>
 
                         <h4 class="ef-group mt-4">{{ __('Employment terms') }}</h4>
@@ -209,12 +218,37 @@
                             <div><span>{{ __('Probation period') }}</span><b>{{ $employee->probation_days !== null ? $employee->probation_days.' '.__('days') : '—' }}</b></div>
                             <div><span>{{ __('Notice period') }}</span><b>{{ $employee->notice_period_days !== null ? $employee->notice_period_days.' '.__('days') : '—' }}</b></div>
                             <div><span>{{ __('Salary type') }}</span><b>{{ $employee->salaryTypeLabel() }}</b></div>
+                            <div><span>{{ __('Shift today') }}</span><b>{{ $shiftToday === 'night' ? __('Night') : __('Day') }}</b></div>
                         </div>
                         @if($employee->isPieceSalary())
                             <p class="ef-hint mt-2 mb-0">{{ __('Piece based — attendance only. This person is not included on salary sheets.') }}</p>
                         @endif
                     </div>
                 </section>
+
+                @if(! empty($hoursPayDetail))
+                    <section class="ef-hp-wrap ef-pane" id="ef-pane-hours_pay" role="tabpanel" aria-labelledby="ef-tab-hours_pay" data-ef-pane="hours_pay" data-hp="all">
+                        <div class="card ef-hp-head">
+                            <div class="ef-hp-title">
+                                <span class="ef-ico"><x-i name="wallet" :size="18" /></span>
+                                <div>
+                                    <h2>{{ __('Working hours, shift & salary') }}</h2>
+                                    <p>{{ ($hoursPayDetail['canEditSalary'] ?? false) ? __('Edit clocks, day/night shift schedule, and salary history below.') : (($hoursPayDetail['canEditHours'] ?? false) ? __('Edit working hours and day/night shift schedule. Salary & history stay view-only.') : __('Full working hours, day/night shift schedule, and salary history.')) }}</p>
+                                </div>
+                            </div>
+                            <div class="ef-subtabs" role="tablist" aria-label="{{ __('Working hours & salary') }}">
+                                @foreach([['all', __('All'), 'list'], ['hours', __('Working hours'), 'clock'], ['shift', __('Day and night'), 'cal'], ['salary', __('Salary & history'), 'wallet']] as $sub)
+                                    <button type="button" role="tab" class="ef-sub{{ $loop->first ? ' is-on' : '' }}" data-hp-tab="{{ $sub[0] }}" aria-selected="{{ $loop->first ? 'true' : 'false' }}">
+                                        <x-i :name="$sub[2]" :size="14" />{{ $sub[1] }}
+                                    </button>
+                                @endforeach
+                            </div>
+                        </div>
+                        <div class="hp" id="hpDetail">
+                            @include('operations.hours-pay._detail', $hoursPayDetail)
+                        </div>
+                    </section>
+                @endif
 
                 @if(!empty($advanceHistory))
                     <div class="ef-pane ed-pane-wrap" {!! $paneAttrs('advances') !!}>
@@ -798,7 +832,19 @@
         function fromHash() {
             const hash = window.location.hash.replace('#', '').toLowerCase();
             if (hash === 'exit') return 'history';
+            if (hash === 'hoursandpaysection' || hash === 'hours' || hash === 'salary') return 'hours_pay';
             return panes[hash] ? hash : null;
+        }
+
+        function pickHpSub(name) {
+            const wrap = panes.hours_pay;
+            if (!wrap) return;
+            wrap.dataset.hp = name || 'all';
+            wrap.querySelectorAll('[data-hp-tab]').forEach((b) => {
+                const on = b.dataset.hpTab === wrap.dataset.hp;
+                b.classList.toggle('is-on', on);
+                b.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
         }
 
         function topBarSpace() {
@@ -826,6 +872,10 @@
             if (step) {
                 const nextKey = order[order.indexOf(studio.dataset.efActive) + Number(step.dataset.efStep)];
                 if (nextKey) showPane(nextKey);
+            }
+            const sub = event.target.closest('[data-hp-tab]');
+            if (sub) {
+                pickHpSub(sub.dataset.hpTab);
             }
         });
 
@@ -976,4 +1026,7 @@
     }
 })(jQuery);
 </script>
+@if(! empty($hoursPayDetail))
+    @include('operations.hours-pay._detail-script')
+@endif
 @endpush

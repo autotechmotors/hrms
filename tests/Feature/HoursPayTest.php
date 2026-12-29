@@ -344,4 +344,105 @@ class HoursPayTest extends TestCase
             ->assertSee('Day · Sunday')
             ->assertSee('Off. Paid Sunday, no punch and no cutoff.');
     }
+
+    public function test_manager_edits_hours_and_shift_and_views_salary_history_on_employee_profile(): void
+    {
+        $org = $this->makeCompany('MPRF');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $managerRoleId = \App\Models\Role::query()->where('slug', 'manager')->value('id');
+
+        $manager = $this->makeEmployee($org, 'MGR10');
+        $manager->forceFill(['role_id' => $managerRoleId])->save();
+        $managerUser = $this->makeUser('manager', $org['company']);
+        $manager->forceFill(['user_id' => $managerUser->id])->save();
+
+        $sub = $this->makeEmployee($org, 'SUB10', $manager->id);
+        $outsider = $this->makeEmployee($org, 'EXT10');
+
+        EmployeeSalary::query()->create([
+            'employee_id' => $sub->id,
+            'gross_monthly' => 18000,
+            'effective_from' => '2026-01-01',
+        ]);
+        EmployeeSalary::query()->create([
+            'employee_id' => $sub->id,
+            'gross_monthly' => 24000,
+            'effective_from' => '2026-06-01',
+        ]);
+
+        // Manager can view the employee detail page with Hours, shift & salary + Salary history, but NO Save salary button.
+        $this->actingAsScoped($managerUser->fresh())
+            ->get(route('employees.show', $sub))
+            ->assertOk()
+            ->assertSee('Hours, shift &amp; salary', false)
+            ->assertSee('id="hpDetail"', false)
+            ->assertSee('Save hours')
+            ->assertSee('Save this month')
+            ->assertSee('Salary history')
+            ->assertSee('24,000.00')
+            ->assertSee('18,000.00')
+            ->assertSee('View only')
+            ->assertDontSee('Save salary');
+
+        // Manager CAN update working hours and shift schedule for their direct/indirect subordinate.
+        $this->actingAsScoped($managerUser->fresh())
+            ->postJson(route('hours-pay.employees.hours', $sub), [
+                'mode' => 'own',
+                'shift_kind' => 'day',
+                'weekday_start' => '09:30',
+                'weekday_end' => '18:30',
+                'night_weekday_start' => '21:00',
+                'night_weekday_end' => '06:00',
+                'day_works_sunday' => '0',
+                'works_sunday' => '0',
+            ])
+            ->assertOk()
+            ->assertJsonStructure(['message', 'html']);
+
+        $this->assertDatabaseHas('employee_work_hours', [
+            'employee_id' => $sub->id,
+            'uses_department' => false,
+            'weekday_start' => '09:30',
+        ]);
+
+        $this->actingAsScoped($managerUser->fresh())
+            ->postJson(route('employees.shifts.update', $sub), [
+                'year' => 2026,
+                'month' => 12,
+                'continuous' => 'night',
+            ])
+            ->assertOk()
+            ->assertJsonStructure(['message', 'html']);
+
+        // Manager CANNOT change monthly salary, and CANNOT edit hours on self or outside team.
+        $this->actingAsScoped($managerUser->fresh())
+            ->postJson(route('hours-pay.employees.salary', $sub), [
+                'gross_monthly' => 30000,
+                'effective_from' => '2026-12-01',
+            ])
+            ->assertForbidden();
+
+        $this->actingAsScoped($managerUser->fresh())
+            ->postJson(route('hours-pay.employees.hours', $manager), [
+                'mode' => 'department',
+                'shift_kind' => 'day',
+            ])
+            ->assertForbidden();
+
+        $this->actingAsScoped($managerUser->fresh())
+            ->postJson(route('hours-pay.employees.hours', $outsider), [
+                'mode' => 'department',
+                'shift_kind' => 'day',
+            ])
+            ->assertNotFound();
+
+        // HR Admin sees Save salary alongside Hours & Shift on the same profile.
+        $this->actingAsScoped($hr)
+            ->get(route('employees.show', $sub))
+            ->assertOk()
+            ->assertSee('Save hours')
+            ->assertSee('Save this month')
+            ->assertSee('Save salary')
+            ->assertSee('24,000.00');
+    }
 }

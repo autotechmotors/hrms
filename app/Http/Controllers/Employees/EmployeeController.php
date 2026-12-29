@@ -199,6 +199,7 @@ class EmployeeController extends Controller
             'department.workHour', 'workHour', 'employeeType', 'role',
             'employmentStatus', 'manager.role', 'documents', 'events', 'exits.employmentStatus',
             'bankAccounts', 'activeBankAccount', 'latestExit.employmentStatus', 'customValues.field',
+            'salaries.structure',
         ]);
 
         $attendanceRows = null;
@@ -236,6 +237,14 @@ class EmployeeController extends Controller
             }
         }
 
+        $showHoursPay = $user->hasAnyPermission(['salary.view', 'salary.manage', 'employees.edit', 'attendance.view'])
+            || app(\App\Services\Operations\ShiftSchedule::class)->canAssign($user, $employee)
+            || (int) ($user->employee?->id ?? 0) === (int) $employee->id;
+        $hoursPayDetail = $showHoursPay
+            ? app(\App\Http\Controllers\Operations\HoursPayController::class)->detailFor(request(), $employee)
+            : null;
+        $assignedSummary = $this->assignedCounts($user, collect([$employee]))[$employee->id] ?? ['direct' => 0, 'total' => 0];
+
         return view('employees.show', [
             'employee' => $employee,
             'customFields' => EmployeeCustomField::query()->where('company_id', $employee->company_id)->where('is_active', true)->orderBy('sort_order')->get(),
@@ -252,6 +261,8 @@ class EmployeeController extends Controller
             'canExits' => $user->hasPermission('employees.exits'),
             'activeBank' => $employee->activeBankAccount,
             'attendanceRows' => $attendanceRows,
+            'hoursPayDetail' => $hoursPayDetail,
+            'assignedSummary' => $assignedSummary,
             'advanceHistory' => (
                 $user->hasAnyPermission(['advances.view', 'advances.manage', 'advances.decide', 'salary.view', 'salary.manage'])
                 && (
