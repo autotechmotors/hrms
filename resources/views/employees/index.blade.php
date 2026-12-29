@@ -551,6 +551,21 @@
     }
 
     function bindRowActions() {
+        results.find('a[data-edit-link]').off('click.elEditReturn').on('click.elEditReturn', function () {
+            const linkUrl = new URL(this.href, window.location.origin);
+            const current = new URL(window.location.href);
+            ['partial', 'refresh_devices', 'salary_analytics', 'devmode', 'append', '_'].forEach((k) => current.searchParams.delete(k));
+            const cleanQuery = current.searchParams.toString();
+            const cleanReturn = current.pathname + (cleanQuery ? '?' + cleanQuery : '');
+            const basePath = new URL(url, window.location.origin).pathname;
+            if (cleanReturn !== basePath) {
+                linkUrl.searchParams.set('return_to', cleanReturn);
+            } else {
+                linkUrl.searchParams.delete('return_to');
+            }
+            this.href = linkUrl.pathname + linkUrl.search;
+        });
+
         results.find('form[data-confirm]').off('submit.el').on('submit.el', function (event) {
             const formEl = this;
             if (formEl.dataset.confirmed === '1') {

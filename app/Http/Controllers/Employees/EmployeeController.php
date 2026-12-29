@@ -61,6 +61,7 @@ class EmployeeController extends Controller
     {
         $this->authorize('viewAny', Employee::class);
 
+        $listReturnUrl = $this->storeEmployeesReturnUrl($request);
         $isPartial = $request->ajax() || $request->boolean('partial');
         // Full page load always clears unlock — refresh / new visit must enter the code again.
         if (! $isPartial) {
@@ -84,6 +85,7 @@ class EmployeeController extends Controller
         if ($isPartial) {
             return view('employees._list', [
                 'employees' => $employees,
+                'listReturnUrl' => $listReturnUrl,
                 'canEdit' => $canEdit,
                 'canDelete' => $canDelete,
                 'canBlock' => $canBlock,
@@ -104,6 +106,7 @@ class EmployeeController extends Controller
 
         return view('employees.index', [
             'employees' => $employees,
+            'listReturnUrl' => $listReturnUrl,
             'canEdit' => $canEdit,
             'canDelete' => $canDelete,
             'canBlock' => $canBlock,
@@ -409,10 +412,19 @@ class EmployeeController extends Controller
     {
         $this->authorize('update', $employee);
 
-        return view('employees.form', $this->formData($employee));
+        $request = request();
+        $returnTo = $this->resolveEmployeesReturnUrl($request);
+        if ($request->has('return_to')) {
+            $explicit = $this->sanitizeEmployeesReturnUrl((string) $request->query('return_to'), $request);
+            if ($explicit !== null) {
+                $request->session()->put($this->listReturnSessionKey(), $explicit);
+            }
+        }
+
+        return view('employees.form', $this->formData($employee, $returnTo));
     }
 
-    public function update(EmployeeRequest $request, Employee $employee): RedirectResponse
+    public function update(EmployeeRequest $request, Employee $employee): RedirectResponse|JsonResponse
     {
         $this->authorize('update', $employee);
         $times = $this->validateTimes($request);
@@ -423,12 +435,26 @@ class EmployeeController extends Controller
             unset($payload['employee_code'], $payload['login_password']);
         }
         $photo = $canEditCreds ? $request->file('photograph') : null;
-        $this->employees->update(
-            $employee,
-            $payload,
-            $request->user(),
-            $photo,
-        );
+        $payChanges = $request->validate([
+            'pay_changes' => ['sometimes', 'array'],
+            'pay_changes.hours' => ['sometimes', 'string', 'max:4000'],
+            'pay_changes.salary' => ['sometimes', 'string', 'max:1000'],
+            'pay_changes.shift' => ['sometimes', 'array', 'max:24'],
+            'pay_changes.shift.*' => ['string', 'max:8000'],
+        ])['pay_changes'] ?? [];
+        if ($payChanges === []) {
+            $this->employees->update(
+                $employee,
+                $payload,
+                $request->user(),
+                $photo,
+            );
+        } else {
+            DB::transaction(function () use ($employee, $payload, $request, $photo, $payChanges): void {
+                $this->employees->update($employee, $payload, $request->user(), $photo);
+                $this->savePayChanges($request, $employee, $payChanges);
+            });
+        }
         $employee->refresh();
         if ($oldCode !== '' && strcasecmp($oldCode, (string) $employee->employee_code) !== 0) {
             $push = app(EmployeePush::class);
@@ -444,8 +470,68 @@ class EmployeeController extends Controller
         }
 
         [$flash, $message] = $this->terminalMessage($employee, true);
+        $returnTo = $this->resolveEmployeesReturnUrl($request, $request->input('return_to'));
 
-        return redirect()->route('employees.show', $employee)->with($flash, $message);
+        if ($request->expectsJson() || $request->ajax()) {
+            $request->session()->flash($flash, $message);
+
+            return response()->json([
+                'message' => $message,
+                'toast' => $flash,
+                'redirect' => $returnTo,
+            ]);
+        }
+
+        return redirect()->to($returnTo)->with($flash, $message);
+    }
+
+    /**
+     * Save the edited Hours & pay cards through their own actions and permissions.
+     *
+     * @param  array{hours?: string, salary?: string, shift?: list<string>}  $changes
+     */
+    private function savePayChanges(Request $request, Employee $employee, array $changes): void
+    {
+        abort_unless($request->user()->hasPermission('salary.view'), 403);
+
+        $sub = function (string $query) use ($request): Request {
+            parse_str($query, $input);
+            unset($input['_token'], $input['_method']);
+            $input = \Illuminate\Support\Arr::map($input, fn ($value) => $value === '' ? null : $value);
+            $copy = Request::create($request->url(), 'POST', $input);
+            $copy->headers->set('Accept', 'application/json');
+            $copy->headers->set('X-Requested-With', 'XMLHttpRequest');
+            $copy->setUserResolver($request->getUserResolver());
+            $copy->setRouteResolver($request->getRouteResolver());
+            if ($request->hasSession()) {
+                $copy->setLaravelSession($request->session());
+            }
+
+            return $copy;
+        };
+
+        $hours = app(\App\Http\Controllers\Operations\HoursPayController::class);
+        try {
+            if (isset($changes['hours'])) {
+                $hours->storeEmployeeHours($sub($changes['hours']), $employee->fresh());
+            }
+            $months = collect($changes['shift'] ?? [])
+                ->map($sub)
+                ->sortBy(fn (Request $month) => ((int) $month->input('year')) * 100 + (int) $month->input('month'));
+            foreach ($months as $month) {
+                app(EmployeeShiftController::class)->update($month, $employee->fresh());
+            }
+            if (isset($changes['salary'])) {
+                $response = $hours->storeEmployeeSalary($sub($changes['salary']), $employee->fresh());
+                if ($response->getStatusCode() >= 400) {
+                    throw ValidationException::withMessages(['pay' => $response->getData(true)['message'] ?? 'Could not save salary.']);
+                }
+            }
+        } catch (ValidationException $exception) {
+            throw ValidationException::withMessages([
+                'pay' => collect($exception->errors())->flatten()->first() ?? 'Could not save working hours and salary.',
+            ]);
+        }
     }
 
     public function checkCode(Request $request): JsonResponse
@@ -2029,12 +2115,24 @@ class EmployeeController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function formData(?Employee $employee): array
+    private function formData(?Employee $employee, ?string $returnTo = null): array
     {
         $user = request()->user();
+        $returnTo ??= $this->resolveEmployeesReturnUrl(request());
         $employee?->load(['customValues', 'role', 'user.roles', 'activeBankAccount']);
         if ($employee?->activeBankAccount) {
             $employee->activeBankAccount->makeVisible('account_number');
+        }
+        $canViewDocuments = $employee && \App\Support\PayAccess::canViewDocuments($user, $employee);
+        $canAddDocuments = $employee && \App\Support\PayAccess::canAddDocuments($user, $employee);
+        $canViewBank = $employee && (\App\Support\PayAccess::canViewBank($user, $employee)
+            || \App\Support\PayAccess::canAddBank($user, $employee)
+            || \App\Support\PayAccess::canEditBank($user, $employee));
+        if ($canViewDocuments || $canAddDocuments) {
+            $employee->load('documents');
+        }
+        if ($canViewBank) {
+            $employee->load('bankAccounts');
         }
         $companyId = $employee?->company_id ?? app(Workspace::class)->company($user)?->id;
 
@@ -2056,7 +2154,12 @@ class EmployeeController extends Controller
 
         return [
             'employee' => $employee,
+            'returnTo' => $returnTo,
             'canEditCredentials' => ! $employee || \App\Support\PayAccess::canEditEmployeeCredentials($user),
+            'canViewAccount' => (bool) $canViewBank,
+            'canViewDocuments' => (bool) $canViewDocuments,
+            'canAddDocuments' => (bool) $canAddDocuments,
+            'canDeleteDocuments' => (bool) ($employee && \App\Support\PayAccess::canDeleteDocuments($user, $employee)),
             'needsReportingManager' => (bool) $employee?->needsReportingManager(),
             'departments' => Department::query()->visibleTo($user)->when($companyId, fn ($query) => $query->where('company_id', $companyId))->orderBy('name')->get(),
             'types' => EmployeeType::query()->visibleTo($user)->when($companyId, fn ($query) => $query->where('company_id', $companyId))->orderBy('name')->get(),
@@ -2131,5 +2234,124 @@ class EmployeeController extends Controller
                 )
                 : null,
         ];
+    }
+
+    private function listReturnSessionKey(): string
+    {
+        return 'employees.list_return_url';
+    }
+
+    private function employeesIndexPath(): string
+    {
+        return '/'.ltrim((string) (parse_url(route('employees.index'), PHP_URL_PATH) ?: 'employees'), '/');
+    }
+
+    /**
+     * Only internal /employees list URLs may be stored or redirected to.
+     */
+    private function sanitizeEmployeesReturnUrl(mixed $raw, Request $request): ?string
+    {
+        if (! is_string($raw)) {
+            return null;
+        }
+
+        $candidate = trim($raw);
+        if ($candidate === '' || strlen($candidate) > 2000 || preg_match('/[\r\n\0\\\\]/', $candidate)) {
+            return null;
+        }
+
+        $parsed = parse_url($candidate);
+        if ($parsed === false) {
+            return null;
+        }
+
+        if (isset($parsed['user']) || isset($parsed['pass'])) {
+            return null;
+        }
+
+        if (isset($parsed['scheme']) || isset($parsed['host'])) {
+            $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+            $host = strtolower((string) ($parsed['host'] ?? ''));
+            if (! in_array($scheme, ['http', 'https'], true) || $host !== strtolower($request->getHost())) {
+                return null;
+            }
+            if (isset($parsed['port']) && (int) $parsed['port'] !== (int) $request->getPort()) {
+                return null;
+            }
+        } elseif (! str_starts_with($candidate, '/') || str_starts_with($candidate, '//')) {
+            return null;
+        }
+
+        $indexPath = $this->employeesIndexPath();
+        $path = '/'.ltrim((string) ($parsed['path'] ?? ''), '/');
+        if ($path !== $indexPath) {
+            return null;
+        }
+
+        $query = [];
+        if (isset($parsed['query']) && $parsed['query'] !== '') {
+            parse_str($parsed['query'], $query);
+        }
+
+        return $this->formatEmployeesReturnUrl($indexPath, $query);
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     */
+    private function formatEmployeesReturnUrl(string $indexPath, array $query): string
+    {
+        $ignored = ['partial', 'refresh_devices', 'salary_analytics', 'devmode', 'append', '_', 'return_to'];
+        $clean = [];
+
+        foreach ($query as $key => $value) {
+            if (! is_string($key) || in_array($key, $ignored, true) || is_array($value)) {
+                continue;
+            }
+            $str = is_scalar($value) ? (string) $value : '';
+            if ($str !== '') {
+                $clean[$key] = $str;
+            }
+        }
+
+        $encoded = http_build_query($clean);
+
+        return $encoded !== '' ? $indexPath.'?'.$encoded : $indexPath;
+    }
+
+    private function storeEmployeesReturnUrl(Request $request): string
+    {
+        $url = $this->formatEmployeesReturnUrl($this->employeesIndexPath(), $request->query());
+
+        if (! $request->boolean('append')) {
+            $request->session()->put($this->listReturnSessionKey(), $url);
+        }
+
+        return $url;
+    }
+
+    private function resolveEmployeesReturnUrl(Request $request, mixed $candidate = null): string
+    {
+        $explicit = $this->sanitizeEmployeesReturnUrl($candidate, $request);
+        if ($explicit !== null) {
+            return $explicit;
+        }
+
+        $fromQuery = $this->sanitizeEmployeesReturnUrl($request->query('return_to'), $request);
+        if ($fromQuery !== null) {
+            return $fromQuery;
+        }
+
+        $fromReferer = $this->sanitizeEmployeesReturnUrl($request->headers->get('referer'), $request);
+        if ($fromReferer !== null) {
+            return $fromReferer;
+        }
+
+        $fromSession = $this->sanitizeEmployeesReturnUrl($request->session()->get($this->listReturnSessionKey()), $request);
+        if ($fromSession !== null) {
+            return $fromSession;
+        }
+
+        return $this->employeesIndexPath();
     }
 }

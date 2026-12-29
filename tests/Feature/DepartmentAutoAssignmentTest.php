@@ -220,7 +220,7 @@ class DepartmentAutoAssignmentTest extends TestCase
             'employment_status_id' => $org['status']->id,
             'joining_date' => '2026-04-01',
             'salary_type' => 'hours',
-        ])->assertRedirect(route('employees.show', $created));
+        ])->assertRedirect(route('employees.index'));
 
         $created->refresh();
         $this->assertSame($lamination->id, $created->department_id);
@@ -239,7 +239,7 @@ class DepartmentAutoAssignmentTest extends TestCase
             'joining_date' => '2026-04-01',
             'salary_type' => 'hours',
             'movement_reason' => 'Transferred manually to Office',
-        ])->assertRedirect(route('employees.show', $created));
+        ])->assertRedirect(route('employees.index'));
 
         $created->refresh();
         $this->assertSame($office->id, $created->department_id);

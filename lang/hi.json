@@ -944,5 +944,15 @@
     "Complete": "पूर्ण",
     "Needs input": "भरना बाकी",
     "All salary types": "सभी वेतन प्रकार",
-    "Piece": "पीस"
+    "Piece": "पीस",
+    "Edit any card below. Save changes stores all of them together.": "नीचे कोई भी कार्ड बदलें। बदलाव सहेजें सब कुछ एक साथ सहेजता है।",
+    "Fill every date in Day and night before saving.": "सहेजने से पहले दिन और रात में हर तारीख भरें।",
+    "Salary payout account": "वेतन जमा होने वाला खाता",
+    "Optional. Saving a new account keeps the previous one as history.": "वैकल्पिक। नया खाता सहेजने पर पुराना खाता इतिहास में रहता है।",
+    "Previous accounts": "पिछले खाते",
+    "Files and ID proofs": "फ़ाइलें और पहचान प्रमाण",
+    "Choose a file": "फ़ाइल चुनें",
+    "PDF, image or Word, up to 5 MB": "PDF, छवि या Word, 5 MB तक",
+    "Document uploaded.": "दस्तावेज़ अपलोड हुआ।",
+    "Document deleted.": "दस्तावेज़ हटाया गया।"
 }

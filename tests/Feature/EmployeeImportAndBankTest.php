@@ -84,7 +84,7 @@ class EmployeeImportAndBankTest extends TestCase
                 'ifsc' => 'DEMO0001122',
                 'effective_from' => '2026-04-01',
             ])
-            ->assertRedirect(route('employees.show', $employee));
+            ->assertRedirect(route('employees.index'));
 
         $this->assertDatabaseHas('employee_bank_accounts', [
             'employee_id' => $employee->id,
@@ -129,7 +129,7 @@ class EmployeeImportAndBankTest extends TestCase
             'account_number' => '',
             'ifsc' => '',
             'effective_from' => '2026-12-16',
-        ])->assertRedirect(route('employees.show', $noBank));
+        ])->assertRedirect(route('employees.index'));
 
         $this->assertSame('Edited', $noBank->fresh()->last_name);
         $this->assertSame(0, $noBank->bankAccounts()->count());
@@ -148,7 +148,7 @@ class EmployeeImportAndBankTest extends TestCase
             'account_number' => '1234',
             'ifsc' => 'COOP01',
             'effective_from' => '',
-        ])->assertRedirect(route('employees.show', $noBank));
+        ])->assertRedirect(route('employees.index'));
 
         $this->assertDatabaseHas('employee_bank_accounts', [
             'employee_id' => $noBank->id,
@@ -536,7 +536,7 @@ class EmployeeImportAndBankTest extends TestCase
             'bank_name' => 'Kotak',
             'account_number' => '5234567891',
             'ifsc' => '',
-        ])->assertSessionHasNoErrors()->assertRedirect(route('employees.show', $ravi));
+        ])->assertSessionHasNoErrors()->assertRedirect(route('employees.index'));
         $this->assertSame('5234567891', $ravi->activeBankAccount()->first()->account_number);
 
         $this->actingAsScoped($hr)->post(route('employees.bank-accounts.store', $ravi), [

@@ -944,5 +944,15 @@
     "Complete": "પૂર્ણ",
     "Needs input": "માહિતી બાકી",
     "All salary types": "બધા પગાર પ્રકાર",
-    "Piece": "પીસ"
+    "Piece": "પીસ",
+    "Edit any card below. Save changes stores all of them together.": "નીચેનું કોઈપણ કાર્ડ બદલો. ફેરફાર સાચવો બધું એકસાથે સાચવે છે.",
+    "Fill every date in Day and night before saving.": "સાચવતા પહેલાં દિવસ અને રાતમાં દરેક તારીખ ભરો.",
+    "Salary payout account": "પગાર જમા થવાનું ખાતું",
+    "Optional. Saving a new account keeps the previous one as history.": "વૈકલ્પિક. નવું ખાતું સાચવવાથી જૂનું ખાતું ઇતિહાસમાં રહે છે.",
+    "Previous accounts": "જૂનાં ખાતાં",
+    "Files and ID proofs": "ફાઇલો અને ઓળખના પુરાવા",
+    "Choose a file": "ફાઇલ પસંદ કરો",
+    "PDF, image or Word, up to 5 MB": "PDF, છબી અથવા Word, 5 MB સુધી",
+    "Document uploaded.": "દસ્તાવેજ અપલોડ થયો.",
+    "Document deleted.": "દસ્તાવેજ કાઢી નાખ્યો."
 }

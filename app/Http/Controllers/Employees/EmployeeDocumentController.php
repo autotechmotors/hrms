@@ -7,6 +7,7 @@ use App\Http\Requests\EmployeeDocumentRequest;
 use App\Models\Employee;
 use App\Models\EmployeeDocument;
 use App\Support\PayAccess;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
@@ -14,7 +15,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class EmployeeDocumentController extends Controller
 {
-    public function store(EmployeeDocumentRequest $request, Employee $employee): RedirectResponse
+    public function store(EmployeeDocumentRequest $request, Employee $employee): RedirectResponse|JsonResponse
     {
         $this->authorize('view', $employee);
         abort_unless(PayAccess::canAddDocuments($request->user(), $employee), 403);
@@ -30,6 +31,10 @@ class EmployeeDocumentController extends Controller
             'size' => $file->getSize(),
             'uploaded_by' => $request->user()->id,
         ]);
+
+        if ($request->expectsJson()) {
+            return $this->listResponse($employee, 'Document uploaded.');
+        }
 
         return back()->with('success', 'Document uploaded.');
     }
@@ -57,7 +62,7 @@ class EmployeeDocumentController extends Controller
         return Storage::disk('local')->download($document->file_path, $document->original_name);
     }
 
-    public function destroy(Employee $employee, EmployeeDocument $document): RedirectResponse
+    public function destroy(Employee $employee, EmployeeDocument $document): RedirectResponse|JsonResponse
     {
         $this->authorize('view', $employee);
         abort_unless(PayAccess::canDeleteDocuments(request()->user(), $employee), 403);
@@ -65,6 +70,27 @@ class EmployeeDocumentController extends Controller
         Storage::disk('local')->delete($document->file_path);
         $document->delete();
 
+        if (request()->expectsJson()) {
+            return $this->listResponse($employee, 'Document deleted.');
+        }
+
         return back()->with('success', 'Document deleted.');
+    }
+
+    private function listResponse(Employee $employee, string $message): JsonResponse
+    {
+        $user = request()->user();
+        $documents = $employee->documents()->get();
+
+        return response()->json([
+            'message' => __($message),
+            'count' => $documents->count(),
+            'html' => view('employees._form-documents', [
+                'employee' => $employee,
+                'documents' => $documents,
+                'canViewDocuments' => PayAccess::canViewDocuments($user, $employee),
+                'canDeleteDocuments' => PayAccess::canDeleteDocuments($user, $employee),
+            ])->render(),
+        ]);
     }
 }

@@ -263,7 +263,7 @@
                                 <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                                 @if($canEdit)
                                     <button class="ib {{ ($rowParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($rowParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
-                                    <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
+                                    <a class="ib" href="{{ isset($listReturnUrl) && $listReturnUrl !== '' && $listReturnUrl !== route('employees.index', [], false) ? route('employees.edit', ['employee' => $employee, 'return_to' => $listReturnUrl]) : route('employees.edit', $employee) }}" data-edit-link title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                                 @endif
                                 @if($canDelete)
                                     <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">
@@ -453,7 +453,7 @@
                             <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
                             @if($canEdit)
                                 <button class="ib {{ ($cardParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($cardParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
-                                <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
+                                <a class="ib" href="{{ isset($listReturnUrl) && $listReturnUrl !== '' && $listReturnUrl !== route('employees.index', [], false) ? route('employees.edit', ['employee' => $employee, 'return_to' => $listReturnUrl]) : route('employees.edit', $employee) }}" data-edit-link title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
                             @endif
                             @if($canDelete)
                                 <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">

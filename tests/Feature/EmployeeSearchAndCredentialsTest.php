@@ -296,7 +296,7 @@ class EmployeeSearchAndCredentialsTest extends TestCase
             'last_name' => 'Person',
             'joining_date' => '2026-04-01',
             'salary_type' => 'hours',
-        ])->assertRedirect(route('employees.show', $created));
+        ])->assertRedirect(route('employees.index'));
 
         $created->refresh()->load('user');
         $terminalRow->refresh();
@@ -673,6 +673,95 @@ class EmployeeSearchAndCredentialsTest extends TestCase
                 ->assertSee('9898112233')
                 ->assertSee('₹22,500')
                 ->assertDontSee('19,000');
+        }
+    }
+
+    public function test_employee_edit_save_redirects_to_filtered_list_with_ajax_and_safe_return_to(): void
+    {
+        $org = $this->makeCompany('RET');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'RET001');
+        $employee->update(['first_name' => 'Rohan', 'last_name' => 'Patel']);
+
+        // 1. AJAX partial list filter stores sanitized return URL (ignoring internal partial/devmode/analytics params) and links Edit with return_to.
+        $filteredUrl = '/employees?q=Rohan&department_id='.$org['department']->id.'&blocked=0&per_page=25&page=1';
+        $listHtml = $this->actingAsScoped($hr)
+            ->get(route('employees.index', [
+                'q' => 'Rohan',
+                'department_id' => $org['department']->id,
+                'blocked' => '0',
+                'per_page' => 25,
+                'page' => 1,
+                'partial' => 1,
+                'devmode' => 1,
+                'salary_analytics' => 1,
+            ]))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('return_to='.urlencode($filteredUrl), $listHtml);
+
+        // 2. Opening Edit without repeating ?return_to= falls back to session's active filtered list URL.
+        $editResponse = $this->actingAsScoped($hr)
+            ->get(route('employees.edit', $employee))
+            ->assertOk()
+            ->assertSee('data-ajax-save="1"', false)
+            ->assertSee('name="return_to" value="'.e($filteredUrl).'"', false)
+            ->assertSee('href="'.e($filteredUrl).'"', false);
+        $this->assertStringNotContainsString('href="'.route('employees.show', $employee).'"', $editResponse->getContent());
+
+        // 3. AJAX 422 validation failure returns field errors as JSON without page redirect.
+        $this->actingAsScoped($hr)
+            ->putJson(route('employees.update', $employee), [
+                'company_id' => $org['company']->id,
+                'department_id' => $org['department']->id,
+                'employee_type_id' => $org['type']->id,
+                'employment_status_id' => $org['status']->id,
+                'first_name' => '',
+                'last_name' => 'Patel',
+                'joining_date' => '2026-04-01',
+                'salary_type' => 'hours',
+                'return_to' => $filteredUrl,
+            ], ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['first_name']);
+
+        // 4. AJAX Save changes succeeds with JSON redirect URL preserving all active filters + flashes session toast.
+        $this->actingAsScoped($hr)
+            ->putJson(route('employees.update', $employee), [
+                'company_id' => $org['company']->id,
+                'department_id' => $org['department']->id,
+                'employee_type_id' => $org['type']->id,
+                'employment_status_id' => $org['status']->id,
+                'first_name' => 'Rohan Updated',
+                'last_name' => 'Patel',
+                'joining_date' => '2026-04-01',
+                'salary_type' => 'hours',
+                'return_to' => $filteredUrl,
+            ], ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk()
+            ->assertJsonPath('redirect', $filteredUrl)
+            ->assertSessionHas('success');
+
+        $this->assertSame('Rohan Updated', $employee->fresh()->first_name);
+
+        // 5. Standard POST save with tampered external or non-list return_to ignores unsafe targets cleanly.
+        $this->actingAsScoped($hr)->get(route('employees.index'))->assertOk();
+
+        foreach (['https://evil.example/employees?blocked=0', '//evil.example/employees', '/settings', '/employees/'.$employee->id] as $unsafe) {
+            $this->actingAsScoped($hr)
+                ->put(route('employees.update', $employee), [
+                    'company_id' => $org['company']->id,
+                    'department_id' => $org['department']->id,
+                    'employee_type_id' => $org['type']->id,
+                    'employment_status_id' => $org['status']->id,
+                    'first_name' => 'Rohan Safe',
+                    'last_name' => 'Patel',
+                    'joining_date' => '2026-04-01',
+                    'salary_type' => 'hours',
+                    'return_to' => $unsafe,
+                ])
+                ->assertRedirect(route('employees.index'));
         }
     }
 }
