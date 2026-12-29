@@ -4,8 +4,10 @@ namespace App\Services\Employees;
 
 use App\Models\Employee;
 use App\Models\EmployeeCustomFieldValue;
+use App\Models\User;
 use App\Support\BankName;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
@@ -130,6 +132,94 @@ class EmployeeExporter
         return response()->streamDownload(function () use ($writer): void {
             $writer->save('php://output');
         }, 'employees.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    public function downloadCredentials(
+        Builder $query,
+        string $scopeLabel = 'All Departments',
+        ?User $actor = null,
+        bool $autoGenerateMissing = true,
+        ?EmployeeLoginService $logins = null,
+    ): StreamedResponse {
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('ID & Password');
+
+        $headers = ['Employee Name', 'Employee ID', 'Password'];
+        foreach ($headers as $index => $header) {
+            $sheet->setCellValue([$index + 1, 1], $header);
+        }
+
+        $lastCol = $this->columnLetter(count($headers));
+        $sheet->getStyle('A1:'.$lastCol.'1')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E10613']],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getRowDimension(1)->setRowHeight(24);
+        $sheet->freezePane('A2');
+
+        $employees = $query
+            ->with([
+                'department:id,code,name',
+            ])
+            ->get()
+            ->sort(function (Employee $a, Employee $b): int {
+                $deptCmp = strnatcasecmp((string) ($a->department?->name ?? 'zzzzzz'), (string) ($b->department?->name ?? 'zzzzzz'));
+                if ($deptCmp !== 0) {
+                    return $deptCmp;
+                }
+
+                return strnatcasecmp((string) $a->employee_code, (string) $b->employee_code);
+            })
+            ->values();
+
+        $loginService = $autoGenerateMissing ? ($logins ?? app(EmployeeLoginService::class)) : null;
+        $row = 2;
+
+        foreach ($employees as $employee) {
+            /** @var Employee $employee */
+            $password = (string) ($employee->generated_password ?? '');
+            if ($loginService && ($employee->user_id === null || trim($password) === '')) {
+                $generated = $loginService->ensure($employee, false, $actor);
+                $password = (string) ($generated['password'] ?? '');
+            }
+
+            $sheet->setCellValueExplicit('A'.$row, (string) $employee->full_name, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('B'.$row, (string) $employee->employee_code, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('C'.$row, $password, DataType::TYPE_STRING);
+
+            if ($row % 2 === 1) {
+                $sheet->getStyle('A'.$row.':'.$lastCol.$row)->getFill()
+                    ->setFillType(Fill::FILL_SOLID)
+                    ->getStartColor()
+                    ->setRGB('FAFAFC');
+            }
+            $sheet->getStyle('B'.$row.':C'.$row)->getFont()->setBold(true);
+
+            $row++;
+        }
+
+        if ($row > 2) {
+            $sheet->getStyle('A1:'.$lastCol.($row - 1))->applyFromArray([
+                'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'E4E4EE']]],
+            ]);
+        }
+
+        for ($i = 1; $i <= count($headers); $i++) {
+            $sheet->getColumnDimension($this->columnLetter($i))->setAutoSize(true);
+        }
+
+        $writer = new Xlsx($spreadsheet);
+        $slug = Str::slug($scopeLabel ?: 'all-departments') ?: 'all-departments';
+        $filename = 'employee-id-password-'.$slug.'-'.now()->format('Y-m-d').'.xlsx';
+
+        return response()->streamDownload(function () use ($writer): void {
+            $writer->save('php://output');
+        }, $filename, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
     }

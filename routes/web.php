@@ -259,6 +259,8 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::post('employees/dev-mode/lock', [EmployeeController::class, 'lockDevMode'])->name('employees.dev-mode.lock');
     Route::get('employees/resolve-department', [EmployeeController::class, 'resolveDepartment'])->name('employees.resolve-department');
     Route::get('employees/export', [EmployeeController::class, 'export'])->name('employees.export');
+    Route::get('employees/credentials-export/preview', [EmployeeController::class, 'credentialsExportPreview'])->name('employees.credentials.export.preview');
+    Route::post('employees/credentials-export', [EmployeeController::class, 'exportCredentials'])->name('employees.credentials.export');
     Route::get('employees/import', [EmployeeController::class, 'importForm'])->name('employees.import');
     Route::post('employees/import', [EmployeeController::class, 'import'])->name('employees.import.store');
     Route::get('employees/import/template', [EmployeeController::class, 'template'])->name('employees.import.template');

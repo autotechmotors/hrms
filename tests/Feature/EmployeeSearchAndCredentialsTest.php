@@ -336,4 +336,153 @@ class EmployeeSearchAndCredentialsTest extends TestCase
         $this->assertNotEmpty($missing->generated_password);
         $this->assertSame('KeepMe123', $already->generated_password);
     }
+
+    public function test_export_id_and_password_popup_supports_all_and_single_department_with_scope_and_auto_generate(): void
+    {
+        $org = $this->makeCompany('EXP');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $deptSevenD = \App\Models\Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => '7D',
+            'code' => '7D',
+            'is_active' => true,
+        ]);
+
+        $empDeptA = $this->makeEmployee($org, 'EXP001');
+        $empDeptA->update(['first_name' => 'Aarav', 'last_name' => 'Patel', 'phone' => '9876500001']);
+        app(EmployeeLoginService::class)->ensure($empDeptA, false, $hr, null, 'Pass@111');
+
+        $empSevenD = $this->makeEmployee($org, 'AT7D001');
+        $empSevenD->update([
+            'department_id' => $deptSevenD->id,
+            'first_name' => 'Rohan',
+            'last_name' => 'Shah',
+            'phone' => '9876500002',
+        ]);
+
+        $blockedSevenD = $this->makeEmployee($org, 'AT7D099');
+        $blockedSevenD->update([
+            'department_id' => $deptSevenD->id,
+            'first_name' => 'Blocked',
+            'last_name' => 'Worker',
+            'is_blocked' => true,
+        ]);
+
+        $otherOrg = $this->makeCompany('OTH');
+        $otherEmp = $this->makeEmployee($otherOrg, 'OTH001');
+
+        // Unauthorized employee cannot access the popup export or preview.
+        $plainEmployee = $this->makeUser('employee', $org['company']);
+        $this->actingAsScoped($plainEmployee)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertDontSee('id="shareCredentialsModal"', false);
+        $this->actingAsScoped($plainEmployee)
+            ->getJson(route('employees.credentials.export.preview', ['scope' => 'all']))
+            ->assertForbidden();
+        $this->actingAsScoped($plainEmployee)
+            ->post(route('employees.credentials.export'), ['scope' => 'all'])
+            ->assertForbidden();
+
+        // HR Admin sees popup controls.
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index'))
+            ->assertOk()
+            ->assertSee('id="elShareCredentialsBtn"', false)
+            ->assertSee('id="shareCredentialsModal"', false);
+
+        // Live preview counts (all active vs single department).
+        $this->actingAsScoped($hr)
+            ->getJson(route('employees.credentials.export.preview', ['scope' => 'all', 'status' => 'active']))
+            ->assertOk()
+            ->assertJson([
+                'total' => 2,
+                'with_password' => 1,
+                'missing_password' => 1,
+                'department_name' => null,
+            ]);
+
+        $this->actingAsScoped($hr)
+            ->getJson(route('employees.credentials.export.preview', [
+                'scope' => 'single',
+                'department_id' => $deptSevenD->id,
+                'status' => 'active',
+            ]))
+            ->assertOk()
+            ->assertJson([
+                'total' => 1,
+                'with_password' => 0,
+                'missing_password' => 1,
+                'department_name' => '7D',
+            ]);
+
+        // Single scope without a department is rejected cleanly.
+        $this->actingAsScoped($hr)
+            ->post(route('employees.credentials.export'), [
+                'scope' => 'single',
+                'status' => 'active',
+            ])
+            ->assertSessionHasErrors('department_id');
+
+        // Export Single Department (7D) with auto_generate=1.
+        $singleResponse = $this->actingAsScoped($hr)
+            ->post(route('employees.credentials.export'), [
+                'scope' => 'single',
+                'department_id' => $deptSevenD->id,
+                'status' => 'active',
+                'auto_generate' => '1',
+            ])
+            ->assertOk();
+
+        $disposition = (string) $singleResponse->headers->get('content-disposition');
+        $this->assertStringContainsString('employee-id-password-7d', $disposition);
+
+        $tmpSingle = tempnam(sys_get_temp_dir(), 'cred_single_').'.xlsx';
+        file_put_contents($tmpSingle, $singleResponse->streamedContent());
+        $sheetSingle = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmpSingle)->getActiveSheet();
+        @unlink($tmpSingle);
+
+        $this->assertSame(['Employee Name', 'Employee ID', 'Password'], [
+            $sheetSingle->getCell('A1')->getValue(),
+            $sheetSingle->getCell('B1')->getValue(),
+            $sheetSingle->getCell('C1')->getValue(),
+        ]);
+        $this->assertSame('C', $sheetSingle->getHighestColumn());
+        $this->assertSame(2, $sheetSingle->getHighestRow());
+        $empSevenD->refresh();
+        $this->assertNotEmpty($empSevenD->generated_password);
+        $this->assertSame('Rohan Shah', (string) $sheetSingle->getCell('A2')->getValue());
+        $this->assertSame('AT7D001', (string) $sheetSingle->getCell('B2')->getValue());
+        $this->assertSame($empSevenD->generated_password, (string) $sheetSingle->getCell('C2')->getValue());
+
+        // Export All Departments (Active + Blocked) keeps existing password & stays inside company scope.
+        $allResponse = $this->actingAsScoped($hr)
+            ->post(route('employees.credentials.export'), [
+                'scope' => 'all',
+                'status' => 'all',
+                'auto_generate' => '0',
+            ])
+            ->assertOk();
+
+        $tmpAll = tempnam(sys_get_temp_dir(), 'cred_all_').'.xlsx';
+        file_put_contents($tmpAll, $allResponse->streamedContent());
+        $sheetAll = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmpAll)->getActiveSheet();
+        @unlink($tmpAll);
+
+        $this->assertSame('C', $sheetAll->getHighestColumn());
+        $this->assertSame(4, $sheetAll->getHighestRow());
+        $rows = [];
+        for ($r = 2; $r <= 4; $r++) {
+            $rows[(string) $sheetAll->getCell('B'.$r)->getValue()] = [
+                'name' => (string) $sheetAll->getCell('A'.$r)->getValue(),
+                'password' => (string) $sheetAll->getCell('C'.$r)->getValue(),
+            ];
+        }
+        $this->assertArrayHasKey('EXP001', $rows);
+        $this->assertArrayHasKey('AT7D001', $rows);
+        $this->assertArrayHasKey('AT7D099', $rows);
+        $this->assertArrayNotHasKey('OTH001', $rows);
+        $this->assertSame('Aarav Patel', $rows['EXP001']['name']);
+        $this->assertSame('Pass@111', $rows['EXP001']['password']);
+    }
 }

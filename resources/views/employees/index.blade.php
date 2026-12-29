@@ -13,6 +13,7 @@
             @permission('employees.import_export')
                 <a class="btn" href="{{ route('employees.import') }}"><x-i name="dl" :size="14" />{{ __('Import') }}</a>
                 <a class="btn" id="elExportBtn" href="{{ route('employees.export') }}"><x-i name="dl" :size="14" />{{ __('Export') }}</a>
+                <button class="btn" type="button" id="elShareCredentialsBtn" data-bs-toggle="modal" data-bs-target="#shareCredentialsModal"><x-i name="lock" :size="14" />{{ __('Export ID & Password') }}</button>
             @endpermission
             @permission('employees.create')
                 <a class="btn pr" href="{{ route('employees.create') }}"><x-i name="plus" :size="14" />{{ __('Add employee') }}</a>
@@ -228,6 +229,92 @@
             </div>
         </div>
     </div>
+
+    @if($canImportExport)
+        @php
+            $canSeeCredBlocked = app(\App\Services\AccessScope::class)->seesBlocked(auth()->user());
+        @endphp
+        <div class="modal fade" id="shareCredentialsModal" tabindex="-1" aria-labelledby="shareCredentialsTitle" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <form
+                    class="modal-content"
+                    method="post"
+                    action="{{ route('employees.credentials.export') }}"
+                    id="shareCredentialsForm"
+                    data-preview-url="{{ route('employees.credentials.export.preview') }}"
+                >
+                    @csrf
+                    <div class="modal-header">
+                        <div>
+                            <h5 class="modal-title" id="shareCredentialsTitle">{{ __('Export Employee ID & Password') }}</h5>
+                            <small class="text-muted">{{ __('Download an Excel (.xlsx) sheet to share login credentials.') }}</small>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                    </div>
+                    <div class="modal-body sc-form">
+                        <div class="sc-field">
+                            <label>{{ __('Department scope') }}</label>
+                            <div class="sc-scope-grid">
+                                <label class="sc-scope-card is-on" data-scope-card="all">
+                                    <input type="radio" name="scope" value="all" checked>
+                                    <span>
+                                        <b>{{ __('All departments') }}</b>
+                                        <small>{{ __('Export everyone across all departments in one Excel file.') }}</small>
+                                    </span>
+                                </label>
+                                <label class="sc-scope-card" data-scope-card="single">
+                                    <input type="radio" name="scope" value="single">
+                                    <span>
+                                        <b>{{ __('Single department') }}</b>
+                                        <small>{{ __('Choose one specific department to export its staff only.') }}</small>
+                                    </span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="sc-field" id="shareCredDeptWrap" hidden>
+                            <label for="shareCredDept">{{ __('Select department') }} *</label>
+                            <select name="department_id" id="shareCredDept" class="form-select w-100" data-native>
+                                <option value="">{{ __('Choose a department...') }}</option>
+                                @foreach($departments as $department)
+                                    <option value="{{ $department->id }}">{{ $department->name }}@if($department->code) ({{ $department->code }})@endif</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        @if($canSeeCredBlocked)
+                            <div class="sc-field">
+                                <label for="shareCredStatus">{{ __('Employees to include') }}</label>
+                                <select name="status" id="shareCredStatus" class="in w-100" data-native>
+                                    <option value="active" selected>{{ __('Active employees only') }}</option>
+                                    <option value="all">{{ __('All employees (Active + Blocked)') }}</option>
+                                    <option value="blocked">{{ __('Blocked employees only') }}</option>
+                                </select>
+                            </div>
+                        @else
+                            <input type="hidden" name="status" value="active" id="shareCredStatus">
+                        @endif
+
+                        <label class="sc-check">
+                            <input type="checkbox" name="auto_generate" id="shareCredAutoGen" value="1" checked>
+                            <span>{{ __('Auto-generate login & password for employees missing one') }}</span>
+                        </label>
+
+                        <div class="sc-summary" id="shareCredSummary">
+                            <span id="shareCredSummaryText">{{ __('Checking matching employees...') }}</span>
+                            <div class="sc-summary-badges" id="shareCredSummaryBadges"></div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
+                        <button type="submit" class="btn pr" id="shareCredSubmit">
+                            <x-i name="dl" :size="14" />{{ __('Export Excel') }}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
 
     <div class="el-devgate" id="elDevGate" hidden>
         <div class="el-devgate-box" role="dialog" aria-modal="true" aria-labelledby="elDevGateTitle">
@@ -1621,6 +1708,162 @@
         btn.attr('aria-expanded', open ? 'false' : 'true');
         kids.prop('hidden', open);
     });
+
+    const shareCredModalEl = document.getElementById('shareCredentialsModal');
+    if (shareCredModalEl) {
+        const shareCredForm = $('#shareCredentialsForm');
+        const shareCredDeptWrap = $('#shareCredDeptWrap');
+        const shareCredDept = $('#shareCredDept');
+        const shareCredStatus = $('#shareCredStatus');
+        const shareCredAutoGen = $('#shareCredAutoGen');
+        const shareCredSummary = $('#shareCredSummary');
+        const shareCredSummaryText = $('#shareCredSummaryText');
+        const shareCredBadges = $('#shareCredSummaryBadges');
+        const shareCredSubmit = $('#shareCredSubmit');
+        const previewUrl = shareCredForm.attr('data-preview-url');
+        let sharePreviewReq = null;
+        let shareCredTotal = 0;
+
+        function currentShareScope() {
+            return String(shareCredForm.find('input[name="scope"]:checked').val() || 'all');
+        }
+
+        function initShareDeptSelect2() {
+            if (!shareCredDept.length || !$.fn.select2) return;
+            if (shareCredDept.hasClass('select2-hidden-accessible')) return;
+            shareCredDept.select2({
+                width: '100%',
+                dropdownParent: $('#shareCredentialsModal'),
+                minimumResultsForSearch: 0,
+                placeholder: @json(__('Choose a department...')),
+                scrollAfterSelect: false,
+            });
+        }
+
+        function syncShareCredScopeUi() {
+            const scope = currentShareScope();
+            shareCredForm.find('[data-scope-card]').each(function () {
+                const card = $(this);
+                card.toggleClass('is-on', card.attr('data-scope-card') === scope);
+            });
+            shareCredDeptWrap.prop('hidden', scope !== 'single');
+            shareCredDept.prop('required', scope === 'single');
+            if (scope === 'single' && shareCredModalEl.classList.contains('show')) {
+                initShareDeptSelect2();
+            }
+        }
+
+        function refreshShareCredPreview() {
+            if (!previewUrl) return;
+            const scope = currentShareScope();
+            const deptId = String(shareCredDept.val() || '');
+            const status = String(shareCredStatus.val() || 'active');
+
+            if (scope === 'single' && !deptId) {
+                shareCredTotal = 0;
+                shareCredSummary.removeClass('is-empty');
+                shareCredSummaryText.text(@json(__('Select a department above to preview matching employees.')));
+                shareCredBadges.empty();
+                shareCredSubmit.prop('disabled', false);
+                return;
+            }
+
+            if (sharePreviewReq) sharePreviewReq.abort();
+            shareCredSummary.removeClass('is-empty');
+            shareCredSummaryText.text(@json(__('Checking matching employees...')));
+            shareCredBadges.empty();
+
+            sharePreviewReq = $.getJSON(previewUrl, {
+                scope: scope,
+                department_id: scope === 'single' ? deptId : '',
+                status: status,
+            }).done(function (res) {
+                const total = Number(res.total || 0);
+                const ready = Number(res.with_password || 0);
+                const missing = Number(res.missing_password || 0);
+                shareCredTotal = total;
+
+                if (total === 0) {
+                    shareCredSummary.addClass('is-empty');
+                    shareCredSummaryText.text(@json(__('No employees match the selected filters.')));
+                    shareCredBadges.empty();
+                    shareCredSubmit.prop('disabled', true);
+                    return;
+                }
+
+                const targetLabel = res.department_name
+                    ? res.department_name
+                    : @json(__('All departments'));
+                shareCredSummary.removeClass('is-empty');
+                shareCredSummaryText.text(total + ' ' + (total === 1 ? @json(__('employee')) : @json(__('employees'))) + ' · ' + targetLabel);
+                let badges = '<span class="b ok">' + ready + ' ' + @json(__('ready')) + '</span>';
+                if (missing > 0) {
+                    const willGen = shareCredAutoGen.is(':checked');
+                    badges += '<span class="b wn">' + missing + ' ' + (willGen ? @json(__('auto-generate')) : @json(__('no password'))) + '</span>';
+                }
+                shareCredBadges.html(badges);
+                shareCredSubmit.prop('disabled', false);
+            }).fail(function (xhr) {
+                if (xhr.statusText === 'abort') return;
+                shareCredTotal = -1;
+                shareCredSummary.addClass('is-empty');
+                shareCredSummaryText.text(@json(__('Could not preview count right now.')));
+                shareCredBadges.empty();
+                shareCredSubmit.prop('disabled', false);
+            });
+        }
+
+        shareCredModalEl.addEventListener('show.bs.modal', function () {
+            const activeDept = String(form.find('[name="department_id"]').val() || '');
+            const activeBlocked = String(form.find('[name="blocked"]').val() || '');
+            if (activeDept) {
+                shareCredForm.find('input[name="scope"][value="single"]').prop('checked', true);
+                shareCredDept.val(activeDept).trigger('change.select2');
+            } else {
+                shareCredForm.find('input[name="scope"][value="all"]').prop('checked', true);
+            }
+            if (shareCredStatus.is('select')) {
+                const targetStatus = activeBlocked === '1' ? 'blocked' : (activeBlocked === '0' ? 'active' : 'active');
+                shareCredStatus.val(targetStatus);
+            }
+            syncShareCredScopeUi();
+        });
+
+        shareCredModalEl.addEventListener('shown.bs.modal', function () {
+            if (currentShareScope() === 'single') {
+                initShareDeptSelect2();
+            }
+            refreshShareCredPreview();
+        });
+
+        shareCredForm.on('change', 'input[name="scope"]', function () {
+            syncShareCredScopeUi();
+            refreshShareCredPreview();
+        });
+        shareCredDept.on('change', refreshShareCredPreview);
+        shareCredStatus.on('change', refreshShareCredPreview);
+        shareCredAutoGen.on('change', refreshShareCredPreview);
+
+        shareCredForm.on('submit', function (event) {
+            const scope = currentShareScope();
+            const deptId = String(shareCredDept.val() || '');
+            if (scope === 'single' && !deptId) {
+                event.preventDefault();
+                if (window.toast) toast(@json(__('Please select a department first.')), 'er');
+                return;
+            }
+            if (shareCredTotal === 0) {
+                event.preventDefault();
+                if (window.toast) toast(@json(__('No employees match the selected department and status.')), 'er');
+                return;
+            }
+            if (window.toast) toast(@json(__('Downloading ID & Password Excel...')), 'ok');
+            const modal = window.bootstrap ? bootstrap.Modal.getInstance(shareCredModalEl) : null;
+            if (modal) {
+                setTimeout(function () { modal.hide(); }, 180);
+            }
+        });
+    }
 
     // Hidden list salary column: ?devmode=1 → 6-char A–Z/0–9 boxes → unlock until tab hide / refresh.
     // Stay unlocked across list pagination, filters, and per-page changes (partial ajax).

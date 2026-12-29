@@ -25,6 +25,7 @@ use App\Services\Employees\DepartmentAssignmentService;
 use App\Services\Employees\EmployeeBlocker;
 use App\Services\Employees\EmployeeExporter;
 use App\Services\Employees\EmployeeImporter;
+use App\Services\Employees\EmployeeLoginService;
 use App\Services\Employees\EmployeeRemover;
 use App\Services\Employees\EmployeeService;
 use App\Services\Operations\WorkHourResolver;
@@ -903,6 +904,96 @@ class EmployeeController extends Controller
             || $user->hasPermission('bank_accounts.manage');
 
         return $this->exporter->download($this->employeeListQuery($request), $includeBank);
+    }
+
+    public function credentialsExportPreview(Request $request): JsonResponse
+    {
+        abort_unless($request->user()->hasPermission('employees.import_export'), 403);
+
+        [$query, $department] = $this->credentialsExportScope($request);
+        $total = (clone $query)->count();
+        $missing = (clone $query)
+            ->where(function ($inner): void {
+                $inner->whereNull('user_id')
+                    ->orWhereNull('generated_password')
+                    ->orWhere('generated_password', '');
+            })
+            ->count();
+
+        return response()->json([
+            'total' => $total,
+            'with_password' => max(0, $total - $missing),
+            'missing_password' => $missing,
+            'department_name' => $department?->name,
+        ]);
+    }
+
+    public function exportCredentials(Request $request, EmployeeLoginService $logins): StreamedResponse|RedirectResponse
+    {
+        abort_unless($request->user()->hasPermission('employees.import_export'), 403);
+
+        [$query, $department] = $this->credentialsExportScope($request, true);
+        if ((clone $query)->count() === 0) {
+            return back()->with('error', __('No employees match the selected department and status.'));
+        }
+
+        $scopeLabel = $department ? $department->name : 'all-departments';
+
+        return $this->exporter->downloadCredentials(
+            $query,
+            $scopeLabel,
+            $request->user(),
+            $request->boolean('auto_generate', true),
+            $logins,
+        );
+    }
+
+    /**
+     * @return array{0: \Illuminate\Database\Eloquent\Builder<Employee>, 1: ?Department}
+     */
+    private function credentialsExportScope(Request $request, bool $strict = false): array
+    {
+        $user = $request->user();
+        $data = $request->validate([
+            'scope' => ['nullable', 'in:all,single'],
+            'department_id' => ['nullable', 'integer'],
+            'status' => ['nullable', 'in:active,all,blocked'],
+        ]);
+
+        $scope = $data['scope'] ?? 'all';
+        $department = null;
+        if ($scope === 'single') {
+            $deptId = (int) ($data['department_id'] ?? 0);
+            if ($deptId <= 0) {
+                if ($strict) {
+                    throw ValidationException::withMessages([
+                        'department_id' => __('Please select a department.'),
+                    ]);
+                }
+
+                return [Employee::query()->whereRaw('1 = 0'), null];
+            }
+
+            $department = Department::query()->visibleTo($user)->find($deptId);
+            if (! $department) {
+                throw ValidationException::withMessages([
+                    'department_id' => __('Select a department in your scope.'),
+                ]);
+            }
+        }
+
+        $status = $data['status'] ?? 'active';
+        if ($status !== 'active' && ! app(AccessScope::class)->seesBlocked($user)) {
+            $status = 'active';
+        }
+
+        $query = Employee::query()
+            ->visibleTo($user)
+            ->when($scope === 'single' && $department, fn ($q) => $q->where('department_id', $department->id))
+            ->when($status === 'active', fn ($q) => $q->where('is_blocked', false))
+            ->when($status === 'blocked', fn ($q) => $q->where('is_blocked', true));
+
+        return [$query, $department];
     }
 
     public function importForm(): View

@@ -20137,3 +20137,122 @@ html[data-theme="dark"] .pf-lock-item {
     justify-content: center
   }
 }
+
+/* Export ID & Password Modal */
+.sc-form {
+  display: grid;
+  gap: 14px
+}
+
+.sc-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px
+}
+
+.sc-scope-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border: 1.5px solid var(--bd);
+  border-radius: 12px;
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease
+}
+
+.sc-scope-card input[type="radio"] {
+  margin-top: 2px;
+  accent-color: var(--ac);
+  flex: 0 0 auto
+}
+
+.sc-scope-card span {
+  display: grid;
+  gap: 2px
+}
+
+.sc-scope-card b {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--tx)
+}
+
+.sc-scope-card small {
+  font-size: 11.5px;
+  color: var(--mu);
+  line-height: 1.35
+}
+
+.sc-scope-card.is-on {
+  border-color: var(--ac);
+  background: var(--as);
+  box-shadow: 0 0 0 1px rgba(225, 6, 19, .12)
+}
+
+.sc-field {
+  display: grid;
+  gap: 6px
+}
+
+.sc-field[hidden] {
+  display: none
+}
+
+.sc-field label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--mu);
+  text-transform: uppercase;
+  letter-spacing: .04em
+}
+
+.sc-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--tx);
+  cursor: pointer
+}
+
+.sc-check input[type="checkbox"] {
+  accent-color: var(--ac);
+  width: 15px;
+  height: 15px
+}
+
+.sc-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--bd);
+  background: var(--bg);
+  font-size: 12.5px;
+  color: var(--tx)
+}
+
+.sc-summary.is-empty {
+  border-color: #f5d0d6;
+  background: var(--ers);
+  color: var(--er)
+}
+
+.sc-summary-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap
+}
+
+@media (max-width: 540px) {
+  .sc-scope-grid {
+    grid-template-columns: 1fr
+  }
+}
