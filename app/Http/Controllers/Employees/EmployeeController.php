@@ -76,8 +76,10 @@ class EmployeeController extends Controller
         $canSalary = $request->user()->hasPermission('salary.view');
         $canBiometrics = $request->user()->hasPermission('employees.biometrics');
         $canImportExport = $request->user()->hasPermission('employees.import_export');
+        $isManagerView = $this->isManagerEmployeeListView($request->user());
         $credentialSlots = $this->credentialSlots($employees->getCollection());
         $assignedCounts = $this->assignedCounts($request->user(), $employees->getCollection());
+        $visibleParentIds = $this->visibleParentIds($request->user(), $employees->getCollection());
 
         if ($isPartial) {
             return view('employees._list', [
@@ -87,12 +89,14 @@ class EmployeeController extends Controller
                 'canBlock' => $canBlock,
                 'canBiometrics' => $canBiometrics,
                 'canSalary' => $canSalary,
+                'isManagerView' => $isManagerView,
                 'devSalary' => $devSalary,
                 'salaryAnalytics' => $salaryAnalytics,
                 'credentialCounts' => $credentialCounts,
                 'credentialSlots' => $credentialSlots,
                 'deviceParity' => $deviceParity,
                 'assignedCounts' => $assignedCounts,
+                'visibleParentIds' => $visibleParentIds,
             ]);
         }
 
@@ -106,6 +110,7 @@ class EmployeeController extends Controller
             'canBiometrics' => $canBiometrics,
             'canImportExport' => $canImportExport,
             'canSalary' => $canSalary,
+            'isManagerView' => $isManagerView,
             'devSalary' => false,
             'salaryAnalytics' => null,
             'departments' => Department::query()->visibleTo($request->user())->orderBy('name')->get(),
@@ -121,6 +126,7 @@ class EmployeeController extends Controller
             'credentialSlots' => $credentialSlots,
             'deviceParity' => $deviceParity,
             'assignedCounts' => $assignedCounts,
+            'visibleParentIds' => $visibleParentIds,
             'terminals' => Device::query()->visibleTo($request->user())->orderBy('name')->get()->filter->isHikvision()->values(),
         ]);
     }
@@ -1672,7 +1678,7 @@ class EmployeeController extends Controller
             : null;
 
         $employees = $this->applyEmployeeListOrder($query, $request, $withSalary)
-            ->with($this->employeeRowRelations($withSalary))
+            ->with($this->employeeRowRelations(true))
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',
@@ -1718,7 +1724,7 @@ class EmployeeController extends Controller
             : null;
 
         $employees = $this->applyEmployeeListOrder($query, $request, $withSalary)
-            ->with($this->employeeRowRelations($withSalary))
+            ->with($this->employeeRowRelations(true))
             ->withCount([
                 'documents',
                 'activeBankAccount as active_bank_accounts_count',
@@ -1739,6 +1745,46 @@ class EmployeeController extends Controller
         }
 
         return [$employees, $pageParity, $pageCounts, $analytics];
+    }
+
+    /**
+     * @param  Collection<int, Employee>  $employees
+     * @return array<int, true>
+     */
+    private function visibleParentIds(\App\Models\User $actor, Collection $employees): array
+    {
+        $managerIds = $employees
+            ->pluck('reporting_manager_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($managerIds === []) {
+            return [];
+        }
+
+        return Employee::query()
+            ->visibleTo($actor)
+            ->whereIn('id', $managerIds)
+            ->pluck('id')
+            ->mapWithKeys(fn ($id) => [(int) $id => true])
+            ->all();
+    }
+
+    private function isManagerEmployeeListView(\App\Models\User $user): bool
+    {
+        if ($user->isSuperAdmin()
+            || $user->hasRole('hr-admin')
+            || $user->hasAnyPermission(['employees.edit', 'employees.delete', 'employees.biometrics'])) {
+            return false;
+        }
+
+        $user->loadMissing('roles', 'employee.role');
+
+        return $user->roles->contains(fn (Role $role) => $role->slug === 'manager')
+            || $user->employee?->role?->slug === 'manager';
     }
 
     /**

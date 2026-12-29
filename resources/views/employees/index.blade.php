@@ -170,7 +170,7 @@
         @endif
 
         <div class="el-wrap" id="employeeResults" data-view="list">
-            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'canSalary' => $canSalary, 'devSalary' => $devSalary ?? false, 'salaryAnalytics' => $salaryAnalytics ?? null, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? []])
+            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'canSalary' => $canSalary, 'isManagerView' => $isManagerView ?? false, 'devSalary' => $devSalary ?? false, 'salaryAnalytics' => $salaryAnalytics ?? null, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? [], 'visibleParentIds' => $visibleParentIds ?? []])
         </div>
     </section>
 

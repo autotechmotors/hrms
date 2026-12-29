@@ -385,14 +385,16 @@ class EmployeeSearchAndCredentialsTest extends TestCase
             ->post(route('employees.credentials.export'), ['scope' => 'all'])
             ->assertForbidden();
 
-        // HR Admin sees popup controls, combined ID & Password and Pay & Phone columns, and Working hours & salary inside Edit.
+        // HR Admin sees popup controls, stacked ID & Password, separate Phone & Salary type columns, and Working hours & salary inside Edit.
         $this->actingAsScoped($hr)
             ->get(route('employees.index'))
             ->assertOk()
             ->assertSee('ID &amp; Password', false)
             ->assertSee('el-cred-stack', false)
-            ->assertSee('Pay &amp; Phone', false)
-            ->assertSee('el-pay-phone', false)
+            ->assertSee('>Phone</th>', false)
+            ->assertSee('>Salary type</th>', false)
+            ->assertSee('el-phone-link', false)
+            ->assertSee('el-salary-type', false)
             ->assertSee('9876500001')
             ->assertSee('tel:9876500001', false)
             ->assertSee('el-pay-tag is-salary', false)
@@ -576,5 +578,101 @@ class EmployeeSearchAndCredentialsTest extends TestCase
         $this->assertNotFalse($advPanePos);
         $this->assertNotFalse($attPanePos);
         $this->assertLessThan($attPanePos, $advPanePos);
+    }
+
+    public function test_manager_and_other_logins_render_separated_phone_and_salary_type_with_manager_hidden_columns(): void
+    {
+        $org = $this->makeCompany('MGRV');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $headUser = $this->makeUser('head', $org['company']);
+        $managerUser = $this->makeUser('manager', $org['company']);
+
+        $headRole = Role::query()->where('slug', 'head')->firstOrFail();
+        $managerRole = Role::query()->where('slug', 'manager')->firstOrFail();
+        $empRole = Role::query()->where('slug', 'employee')->firstOrFail();
+
+        $headEmp = $this->makeEmployee($org, 'HD101');
+        $headEmp->forceFill(['user_id' => $headUser->id, 'role_id' => $headRole->id, 'phone' => '9898001100'])->save();
+
+        $managerEmp = $this->makeEmployee($org, 'MG101', $headEmp->id);
+        $managerEmp->forceFill(['user_id' => $managerUser->id, 'role_id' => $managerRole->id, 'phone' => '9898002200', 'salary_type' => 'hours'])->save();
+        app(EmployeeLoginService::class)->ensure($managerEmp, false, $hr, null, 'MgrPass1');
+
+        $hoursWorker = $this->makeEmployee($org, 'WRK201', $managerEmp->id);
+        $hoursWorker->forceFill([
+            'role_id' => $empRole->id,
+            'first_name' => 'Kiran',
+            'last_name' => 'Parmar',
+            'phone' => '9898112233',
+            'salary_type' => 'hours',
+        ])->save();
+        app(EmployeeLoginService::class)->ensure($hoursWorker, false, $hr, null, 'WrkPass1');
+        \App\Models\EmployeeSalary::query()->create([
+            'employee_id' => $hoursWorker->id,
+            'gross_monthly' => 22500,
+            'effective_from' => '2026-04-01',
+        ]);
+
+        $pieceWorker = $this->makeEmployee($org, 'WRK202', $managerEmp->id);
+        $pieceWorker->forceFill([
+            'role_id' => $empRole->id,
+            'first_name' => 'Raju',
+            'last_name' => 'Rathod',
+            'phone' => '9898445566',
+            'salary_type' => 'piece',
+        ])->save();
+        app(EmployeeLoginService::class)->ensure($pieceWorker, false, $hr, null, 'PcePass1');
+        // Piece worker must keep salary amount blank even if an old salary row exists.
+        \App\Models\EmployeeSalary::query()->create([
+            'employee_id' => $pieceWorker->id,
+            'gross_monthly' => 19000,
+            'effective_from' => '2026-04-01',
+        ]);
+
+        // Manager login on /employees?blocked=0: hides Status, Access, Block, and Actions; shows crisp Phone, Salary type + amount (blank for piece), Checklist, IN, OUT.
+        $this->actingAsScoped($managerUser->fresh())
+            ->get(route('employees.index', ['blocked' => 0]))
+            ->assertOk()
+            ->assertSee('data-manager-view="1"', false)
+            ->assertSee('el-table tw is-manager', false)
+            ->assertSee('<th>Employee</th>', false)
+            ->assertSee('<th>Parent</th>', false)
+            ->assertSee('>Assigned</th>', false)
+            ->assertSee('ID &amp; Password', false)
+            ->assertSee('>Phone</th>', false)
+            ->assertSee('>Salary type</th>', false)
+            ->assertSee('<th>Checklist</th>', false)
+            ->assertSee('>IN</th>', false)
+            ->assertSee('>OUT</th>', false)
+            ->assertSee('el-phone-link', false)
+            ->assertSee('9898112233')
+            ->assertSee('tel:9898112233', false)
+            ->assertSee('₹22,500')
+            ->assertSee('el-pay-tag is-piece', false)
+            ->assertDontSee('19,000')
+            ->assertDontSee('<th>Status</th>', false)
+            ->assertDontSee('>Access</th>', false)
+            ->assertDontSee('>Block</th>', false)
+            ->assertDontSee('>Actions</th>', false)
+            ->assertDontSee('class="ac-cred"', false)
+            ->assertDontSee('aria-label="Edit"', false);
+
+        // Other logins (Head & HR Admin) keep Status, Access, Block, Actions while using the same Phone + Salary type column structure.
+        foreach ([$headUser->fresh(), $hr->fresh()] as $otherActor) {
+            $this->actingAsScoped($otherActor)
+                ->get(route('employees.index', ['blocked' => 0]))
+                ->assertOk()
+                ->assertDontSee('data-manager-view="1"', false)
+                ->assertSee('<th>Status</th>', false)
+                ->assertSee('>Phone</th>', false)
+                ->assertSee('>Salary type</th>', false)
+                ->assertSee('<th>Checklist</th>', false)
+                ->assertSee('>Access</th>', false)
+                ->assertSee('>Block</th>', false)
+                ->assertSee('>Actions</th>', false)
+                ->assertSee('9898112233')
+                ->assertSee('₹22,500')
+                ->assertDontSee('19,000');
+        }
     }
 }

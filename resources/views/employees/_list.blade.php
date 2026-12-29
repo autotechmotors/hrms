@@ -3,12 +3,14 @@
     $canDelete = $canDelete ?? false;
     $canBlock = $canBlock ?? false;
     $canSalary = $canSalary ?? false;
+    $isManagerView = $isManagerView ?? false;
     $devSalary = $devSalary ?? false;
     $salaryAnalytics = $salaryAnalytics ?? null;
     $credentialSlots = $credentialSlots ?? [];
     $assignedCounts = $assignedCounts ?? [];
+    $visibleParentIds = $visibleParentIds ?? null;
     $seesBlocked = app(\App\Services\AccessScope::class)->seesBlocked(auth()->user());
-    $colSpan = ($canBlock ? 13 : 12) + ($devSalary ? 1 : 0);
+    $colSpan = 9 + ($canBlock ? 1 : 0) + ($isManagerView ? 0 : 4) + ($devSalary ? 1 : 0);
     $salTotal = (float) ($salaryAnalytics['total_salary'] ?? 0);
     $salCount = (int) ($salaryAnalytics['salary_employees'] ?? 0);
     $salAvg = (float) ($salaryAnalytics['avg_salary'] ?? 0);
@@ -22,8 +24,31 @@
 
         return ['label' => __('Unset'), 'class' => 'is-unset', 'title' => __('Salary type not set')];
     };
+    $formatSalaryAmount = function (\App\Models\Employee $employee): ?string {
+        if (! $employee->isHoursSalary()) {
+            return null;
+        }
+        $amount = $employee->currentSalary?->gross_monthly;
+        if ($amount === null || (float) $amount <= 0) {
+            return null;
+        }
+        $floatVal = (float) $amount;
+
+        return '₹'.number_format($floatVal, fmod($floatVal, 1) !== 0.0 ? 2 : 0);
+    };
+    $resolveParent = function (\App\Models\Employee $employee) use ($seesBlocked, $visibleParentIds): ?\App\Models\Employee {
+        $manager = $employee->manager;
+        if (! $manager || ($manager->is_blocked && ! $seesBlocked)) {
+            return null;
+        }
+        if ($visibleParentIds !== null && ! isset($visibleParentIds[(int) $manager->id])) {
+            return null;
+        }
+
+        return $manager;
+    };
 @endphp
-<div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($devSalary) data-dev-salary="1" @if($salaryAnalytics !== null) data-sal-total="{{ $salTotal }}" data-sal-count="{{ $salCount }}" data-sal-avg="{{ $salAvg }}" @endif @endif @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
+<div class="el-body" data-live-list="employees" data-total="{{ $employees->total() }}" data-count="{{ $employees->count() }}" data-page="{{ $employees->currentPage() }}" data-last="{{ $employees->lastPage() }}" @if($isManagerView) data-manager-view="1" @endif @if($devSalary) data-dev-salary="1" @if($salaryAnalytics !== null) data-sal-total="{{ $salTotal }}" data-sal-count="{{ $salCount }}" data-sal-avg="{{ $salAvg }}" @endif @endif @if($canBlock) data-doors="{{ route('employees.doors') }}" data-biometrics="{{ route('employees.biometrics.bulk') }}" @endif>
     @if($canBlock)
         <div class="el-bulk">
             <label class="el-bulk-check"><input type="checkbox" class="el-pick-all"> {{ __('This page') }}</label>
@@ -38,7 +63,7 @@
             <span class="el-bulk-progress"></span>
         </div>
     @endif
-    <div class="el-table tw">
+    <div class="el-table tw {{ $isManagerView ? 'is-manager' : '' }}">
         <table>
             <thead>
                 <tr>
@@ -49,17 +74,24 @@
                     <th>{{ __('Parent') }}</th>
                     <th class="el-assign-cell" title="{{ __('Assigned people under this parent') }}">{{ __('Assigned') }}</th>
                     <th title="{{ __('Employee ID & Password') }}">{{ __('ID & Password') }}</th>
-                    <th>{{ __('Status') }}</th>
-                    <th title="{{ __('Salary type & Phone number') }}">{{ __('Pay & Phone') }}</th>
+                    @if(! $isManagerView)
+                        <th>{{ __('Status') }}</th>
+                    @endif
+                    <th title="{{ __('Phone number') }}">{{ __('Phone') }}</th>
+                    <th title="{{ __('Salary type & monthly salary') }}">{{ __('Salary type') }}</th>
                     <th>{{ __('Checklist') }}</th>
                     @if($devSalary)
                         <th class="el-sal-h">{{ __('Salary info') }}</th>
                     @endif
-                    <th title="{{ __('Access Credentials') }}">{{ __('Access') }}</th>
-                    <th title="{{ __('Blocked') }}">{{ __('Block') }}</th>
+                    @if(! $isManagerView)
+                        <th title="{{ __('Access Credentials') }}">{{ __('Access') }}</th>
+                        <th title="{{ __('Blocked') }}">{{ __('Block') }}</th>
+                    @endif
                     <th title="{{ __('IN Door (On = Open, Off = Suspended)') }}">{{ __('IN') }}</th>
                     <th title="{{ __('OUT Door (On = Open, Off = Closed)') }}">{{ __('OUT') }}</th>
-                    <th class="el-act">{{ __('Actions') }}</th>
+                    @if(! $isManagerView)
+                        <th class="el-act">{{ __('Actions') }}</th>
+                    @endif
                 </tr>
             </thead>
             <tbody data-list-rows>
@@ -79,7 +111,7 @@
                             && ($span->ends_on === null || $span->ends_on->toDateString() >= $today);
                     })?->kind;
                     $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
-                    $parentEmp = $employee->manager?->is_blocked && ! $seesBlocked ? null : $employee->manager;
+                    $parentEmp = $resolveParent($employee);
                     $assignInfo = $assignedCounts[$employee->id] ?? ['direct' => 0, 'total' => 0];
                     $rowHasChild = (bool) (($employee->role ?? $employee->user?->roles?->first())?->appearsInManagerList());
                 @endphp
@@ -130,15 +162,25 @@
                             @include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])
                         </div>
                     </td>
-                    @php $payType = $resolvePayBadge($employee); @endphp
-                    <td><span class="b {{ $badge }}">{{ $status }}</span></td>
-                    <td>
-                        <div class="el-pay-phone">
+                    @php
+                        $payType = $resolvePayBadge($employee);
+                        $salDisplay = $formatSalaryAmount($employee);
+                    @endphp
+                    @if(! $isManagerView)
+                        <td><span class="b {{ $badge }}">{{ $status }}</span></td>
+                    @endif
+                    <td class="el-phone-cell">
+                        @if(filled($employee->phone))
+                            <a class="el-phone-link" href="tel:{{ preg_replace('/[^\d+]/', '', $employee->phone) }}" title="{{ $employee->phone }}">{{ $employee->phone }}</a>
+                        @else
+                            <span class="el-phone-empty">—</span>
+                        @endif
+                    </td>
+                    <td class="el-salary-type-cell">
+                        <div class="el-salary-type">
                             <span class="el-pay-tag {{ $payType['class'] }}" title="{{ $payType['title'] }}">{{ $payType['label'] }}</span>
-                            @if(filled($employee->phone))
-                                <small class="el-phone"><a href="tel:{{ preg_replace('/[^\d+]/', '', $employee->phone) }}" title="{{ $employee->phone }}">{{ $employee->phone }}</a></small>
-                            @else
-                                <small class="el-phone el-phone-empty">—</small>
+                            @if($salDisplay !== null)
+                                <b class="el-salary-amt">{{ $salDisplay }}</b>
                             @endif
                         </div>
                     </td>
@@ -169,24 +211,26 @@
                             <small>{{ $salMoney }}</small>
                         </td>
                     @endif
-                    <td>
-                        @php
-                            $rowParity = $deviceParity[$employee->id] ?? null;
-                        @endphp
-                        @include('employees._credentials', ['employee' => $employee, 'counts' => $credentialCounts[$employee->id] ?? [], 'slots' => ($credentialSlots[$employee->id] ?? []), 'canAdd' => $canBlock])
-                        @include('employees._parity', ['parity' => $rowParity])
-                    </td>
-                    <td>
-                        @if($canBlock)
-                            <label class="el-block-switch" title="{{ $blocked ? 'Blocked — click to unblock' : 'Active — click to block' }}">
-                                <input type="checkbox" class="el-block-toggle" data-url="{{ route('employees.blocked', $employee) }}" @checked($blocked)>
-                                <span class="el-switch-ui" aria-hidden="true"></span>
-                            <span class="el-block-label">{{ $blocked ? __('Blocked') : __('Active') }}</span>
-                        </label>
-                        @else
-                            <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? __('Blocked') : __('Active') }}</span>
-                        @endif
-                    </td>
+                    @if(! $isManagerView)
+                        <td>
+                            @php
+                                $rowParity = $deviceParity[$employee->id] ?? null;
+                            @endphp
+                            @include('employees._credentials', ['employee' => $employee, 'counts' => $credentialCounts[$employee->id] ?? [], 'slots' => ($credentialSlots[$employee->id] ?? []), 'canAdd' => $canBlock])
+                            @include('employees._parity', ['parity' => $rowParity])
+                        </td>
+                        <td>
+                            @if($canBlock)
+                                <label class="el-block-switch" title="{{ $blocked ? 'Blocked — click to unblock' : 'Active — click to block' }}">
+                                    <input type="checkbox" class="el-block-toggle" data-url="{{ route('employees.blocked', $employee) }}" @checked($blocked)>
+                                    <span class="el-switch-ui" aria-hidden="true"></span>
+                                    <span class="el-block-label">{{ $blocked ? __('Blocked') : __('Active') }}</span>
+                                </label>
+                            @else
+                                <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? __('Blocked') : __('Active') }}</span>
+                            @endif
+                        </td>
+                    @endif
                     <td class="el-door">
                         @include('employees._door-switch', [
                             'isDoor' => true,
@@ -213,21 +257,23 @@
                             'titleOff' => __('OUT closed (Off) — click to turn On and follow the shift again'),
                         ])
                     </td>
-                    <td class="el-act">
-                        <div class="el-ops">
-                            <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
-                            @if($canEdit)
-                                <button class="ib {{ ($rowParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($rowParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
-                                <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
-                            @endif
-                            @if($canDelete)
-                                <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">
-                                    @csrf @method('delete')
-                                    <button class="ib er" type="submit" title="Delete" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
-                                </form>
-                            @endif
-                        </div>
-                    </td>
+                    @if(! $isManagerView)
+                        <td class="el-act">
+                            <div class="el-ops">
+                                <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
+                                @if($canEdit)
+                                    <button class="ib {{ ($rowParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($rowParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
+                                    <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
+                                @endif
+                                @if($canDelete)
+                                    <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">
+                                        @csrf @method('delete')
+                                        <button class="ib er" type="submit" title="Delete" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
+                                    </form>
+                                @endif
+                            </div>
+                        </td>
+                    @endif
                 </tr>
             @empty
                 <tr data-list-empty>
@@ -255,7 +301,7 @@
                         && ($span->ends_on === null || $span->ends_on->toDateString() >= $today);
                 })?->kind;
                 $night = ($spanKind ?? $employee->workHour?->shift_kind) === 'night';
-                $parentEmp = $employee->manager?->is_blocked && ! $seesBlocked ? null : $employee->manager;
+                $parentEmp = $resolveParent($employee);
                 $assignInfo = $assignedCounts[$employee->id] ?? ['direct' => 0, 'total' => 0];
                 $rowHasChild = (bool) (($employee->role ?? $employee->user?->roles?->first())?->appearsInManagerList());
             @endphp
@@ -266,16 +312,24 @@
                 <a class="el-card-main" href="{{ route('employees.show', $employee) }}">
                     <x-employee-avatar :employee="$employee" :size="48" />
                     <div class="el-card-copy">
-                        @php $payType = $resolvePayBadge($employee); @endphp
+                        @php
+                            $payType = $resolvePayBadge($employee);
+                            $cardSalaryDisplay = $formatSalaryAmount($employee);
+                        @endphp
                         <div class="el-card-title">
                             <b>{{ $employee->full_name }}</b>
                             <span class="et-badge {{ $night ? 'is-night' : 'is-day' }}">{{ $night ? __('Night') : __('Day') }}</span>
-                            <span class="b {{ $badge }}">{{ $status }}</span>
+                            @if(! $isManagerView)
+                                <span class="b {{ $badge }}">{{ $status }}</span>
+                            @endif
                             <span class="el-pay-tag {{ $payType['class'] }}" title="{{ $payType['title'] }}">{{ $payType['label'] }}</span>
+                            @if($cardSalaryDisplay !== null)
+                                <b class="el-salary-amt is-card">{{ $cardSalaryDisplay }}</b>
+                            @endif
                         </div>
                         <small>{{ $employee->department?->name ?? '—' }}@if($employee->role) · {{ $employee->role->name }}@endif</small>
                         @if(filled($employee->phone))
-                            <small class="el-phone">{{ $employee->phone }}</small>
+                            <small class="el-phone el-phone-card">{{ $employee->phone }}</small>
                         @endif
                         <small>
                             {{ __('Parent:') }}
@@ -327,14 +381,16 @@
                             <small>{{ $cardSalMoney }}</small>
                         </div>
                     @endif
-                    <div class="el-card-access">
-                        <span>{{ __('Access') }}</span>
-                        @php
-                            $cardParity = $deviceParity[$employee->id] ?? null;
-                        @endphp
-                        @include('employees._credentials', ['employee' => $employee, 'counts' => $credentialCounts[$employee->id] ?? [], 'slots' => ($credentialSlots[$employee->id] ?? []), 'canAdd' => $canBlock])
-                        @include('employees._parity', ['parity' => $cardParity])
-                    </div>
+                    @if(! $isManagerView)
+                        <div class="el-card-access">
+                            <span>{{ __('Access') }}</span>
+                            @php
+                                $cardParity = $deviceParity[$employee->id] ?? null;
+                            @endphp
+                            @include('employees._credentials', ['employee' => $employee, 'counts' => $credentialCounts[$employee->id] ?? [], 'slots' => ($credentialSlots[$employee->id] ?? []), 'canAdd' => $canBlock])
+                            @include('employees._parity', ['parity' => $cardParity])
+                        </div>
+                    @endif
                 </div>
                 <footer class="el-card-foot">
                     @if($canBlock)
@@ -366,21 +422,47 @@
                             'titleOff' => __('OUT closed (Off) — click to turn On and follow the shift again'),
                         ])
                     @else
-                        <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? __('Blocked') : __('Active') }}</span>
+                        @if(! $isManagerView)
+                            <span class="b {{ $blocked ? 'er' : 'ok' }}">{{ $blocked ? __('Blocked') : __('Active') }}</span>
+                        @endif
+                        @include('employees._door-switch', [
+                            'isDoor' => true,
+                            'invert' => true,
+                            'checked' => $inOpen,
+                            'field' => 'in_suspended',
+                            'url' => route('employees.suspended', $employee),
+                            'on' => __('IN Open'),
+                            'off' => __('IN Suspended'),
+                            'titleOn' => __('IN open (On)'),
+                            'titleOff' => __('IN suspended (Off)'),
+                        ])
+                        @include('employees._door-switch', [
+                            'isDoor' => true,
+                            'invert' => true,
+                            'checked' => $outOpen,
+                            'field' => 'out_door_closed',
+                            'url' => route('employees.out-door', $employee),
+                            'on' => __('OUT Open'),
+                            'off' => __('OUT Closed'),
+                            'titleOn' => __('OUT open (On)'),
+                            'titleOff' => __('OUT closed (Off)'),
+                        ])
                     @endif
-                    <div class="el-ops">
-                        <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
-                        @if($canEdit)
-                            <button class="ib {{ ($cardParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($cardParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
-                            <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></button>
-                        @endif
-                        @if($canDelete)
-                            <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">
-                                @csrf @method('delete')
-                                <button class="ib er" type="submit" title="Delete" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
-                            </form>
-                        @endif
-                    </div>
+                    @if(! $isManagerView)
+                        <div class="el-ops">
+                            <a class="ib" href="{{ route('employees.show', $employee) }}" title="View" aria-label="{{ __('View') }}"><x-i name="eye" :size="15" /></a>
+                            @if($canEdit)
+                                <button class="ib {{ ($cardParity['status'] ?? '') === 'mismatch' ? 'er' : '' }}" type="button" data-sync="{{ route('employees.biometrics.sync', $employee) }}" title="{{ ($cardParity['status'] ?? '') === 'mismatch' ? __('Mismatch on IN/OUT — Click to sync both') : __('Sync face & finger') }}" aria-label="{{ __('Sync face & finger') }}"><x-i name="reset" :size="15" /></button>
+                                <a class="ib" href="{{ route('employees.edit', $employee) }}" title="{{ __('Edit') }}" aria-label="{{ __('Edit') }}"><x-i name="pen" :size="15" /></a>
+                            @endif
+                            @if($canDelete)
+                                <form class="el-del" method="post" action="{{ route('employees.destroy', $employee) }}" data-confirm="{{ __('Delete :name? This cannot be undone.', ['name' => $employee->full_name]) }}">
+                                    @csrf @method('delete')
+                                    <button class="ib er" type="submit" title="Delete" aria-label="{{ __('Delete') }}"><x-i name="trash" :size="15" /></button>
+                                </form>
+                            @endif
+                        </div>
+                    @endif
                 </footer>
             </article>
         @empty

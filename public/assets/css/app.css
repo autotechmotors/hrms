@@ -16919,11 +16919,66 @@ html[data-theme="dark"] .nv-node-cnt {
   justify-content: space-between
 }
 
-.el-pay-phone {
+.el-phone-cell {
+  white-space: nowrap
+}
+
+.el-phone-link {
+  display: inline-flex;
+  align-items: center;
+  color: var(--tx);
+  font-size: 13.5px;
+  font-weight: 650;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  text-decoration: none;
+  line-height: 1.25
+}
+
+.el-phone-link:hover {
+  color: var(--ac);
+  text-decoration: underline
+}
+
+.el-table.is-manager th,
+.el-table.is-manager td {
+  padding: 9px 10px
+}
+
+.el-table.is-manager .el-name b,
+.el-table.is-manager .who small {
+  max-width: 190px
+}
+
+.el-table.is-manager .el-phone-link {
+  font-size: 14px
+}
+
+.el-salary-type-cell {
+  white-space: nowrap
+}
+
+.el-salary-type {
   display: inline-grid;
   gap: 3px;
   justify-items: start;
   white-space: nowrap
+}
+
+.el-salary-amt {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--tx);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .01em;
+  line-height: 1.2
+}
+
+.el-salary-amt.is-card {
+  display: inline-block;
+  font-size: 12px
 }
 
 .el-phone-empty {
@@ -16937,6 +16992,13 @@ html[data-theme="dark"] .nv-node-cnt {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   letter-spacing: .01em;
   text-decoration: none
+}
+
+.el-phone.el-phone-card {
+  color: var(--tx);
+  font-size: 13px;
+  font-weight: 650;
+  margin-top: 2px
 }
 
 .el-phone a:hover {
