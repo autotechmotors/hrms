@@ -406,7 +406,7 @@ class BankController extends Controller
             $bank = $employee?->activeBankAccount;
             if ($this->exporter->lineReady($bank)) {
                 $ready++;
-                if ($this->exporter->isKotakIfsc($bank->ifsc)) {
+                if ($this->exporter->isKotakAccount($bank)) {
                     $kotak++;
                 } else {
                     $other++;

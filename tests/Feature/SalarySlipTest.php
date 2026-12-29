@@ -172,6 +172,13 @@ class SalarySlipTest extends TestCase
         $active = $workbook->getActiveSheet();
         $this->assertSame('Payslip for the Month of  FEB-2026', $active->getCell('A1')->getValue());
         $this->assertStringNotContainsString('AUTOTECH UNIQUE LEGAL', (string) $active->getCell('A1')->getValue());
+        $this->assertSame(15930, (int) $active->getCell('B11')->getValue());
+        $this->assertSame(11948, (int) $active->getCell('B12')->getValue());
+        $this->assertSame(11947, (int) $active->getCell('B13')->getValue());
+        $this->assertSame('Other Deduction', $active->getCell('D13')->getValue());
+        $this->assertSame(39825, (int) $active->getCell('B14')->getValue());
+        $this->assertStringContainsString('IFSC: HDFC0000123', (string) $active->getCell('D7')->getValue());
+        $this->assertStringContainsString('A/C No: 123456789012', (string) $active->getCell('D7')->getValue());
         $this->assertSame('Bank', $active->getCell('D16')->getValue());
         $this->assertSame(39825, (int) $active->getCell('E16')->getValue()); // Bank row
         @unlink($tmpXls);

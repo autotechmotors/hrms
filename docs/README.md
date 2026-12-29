@@ -25,6 +25,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `docs/prompts/HRMS-OUT-OVERTIME.md` | Gate pass column, OUT face window, and overtime after shift end |
 | `docs/prompts/HRMS-LOCALE.md` | English, Hindi, and Gujarati for static words |
 | `docs/prompts/HRMS-ERRORS.md` | Error pages for every HTTP code |
+| `docs/prompts/HRMS-DATE-PICKER.md` | Seven-column Flatpickr calendar |
 
 ## Module notes
 
@@ -34,6 +35,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `auth` | `PASSWORD-RESET.md` | Forgot password email and new password |
 | `roles` | `NAV-PERMISSIONS.md` | Which role sees which module |
 | `roles` | `PERMISSION-MODULES.md` | Role form modules: view / create / edit / delete |
+| `roles` | `STAFF-ROLES.md` | Self-service for every staff role, such as Worker |
 | `employees` | `PROFILE.md` | Employee profile fields and the attendance card |
 | `employees` | `SELF-SERVICE.md` | Employee login: own salary, advances, bank, and documents |
 | `employees` | `PARENT-ROLE.md` | Role on the employee form, and who appears as Parent |
@@ -73,6 +75,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `devices` | `MISSING-PUNCH-SYNC.md` | Settings sync: machine scans missing in HRMS, date range |
 | `reports` | `ANALYTICS.md` | Reports |
 | `bank` | `TRANSFERS.md` | Bank accounts and transfer batches |
+| `bank` | `EMPLOYEE-ACCOUNTS.md` | How an employee bank account is saved and shown |
 | `users` | `ACCOUNTS.md` | Logins are created from the employee |
 | `roles` | `SEPARATION.md` | Permission plus AccessScope; what must not leak |
 | `organization` | `DEPARTMENTS.md` | Departments |

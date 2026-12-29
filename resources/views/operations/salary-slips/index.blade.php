@@ -222,6 +222,12 @@
         var data = {};
         panel.find('[data-ov]').each(function () {
             var key = $(this).attr('data-ov');
+            // Bank and Cash follow the new net unless they were changed by hand.
+            if ((key === 'bank_amount' || key === 'cash_amount')
+                && String($(this).val()) === String(this.defaultValue)
+                && !(currentOverrides && currentOverrides[key] !== undefined)) {
+                return;
+            }
             data[key] = $(this).val();
         });
         var rows = {};
@@ -428,6 +434,16 @@
         var open = panel.hidden;
         panel.hidden = !open;
         $(this).attr('aria-expanded', open ? 'true' : 'false');
+    });
+
+    $(document).on('input change', '#ssGrossInput', function () {
+        var gross = Math.max(0, Math.round(Number(this.value) || 0));
+        var basic = Math.round(gross * {{ \App\Support\SalarySlipRatio::BASIC }} / 100);
+        var allowances = Math.round(gross * {{ \App\Support\SalarySlipRatio::ALLOWANCES }} / 100);
+        var panel = $('#ssAdjustPanel');
+        panel.find('[data-ov="basic"]').val(basic);
+        panel.find('[data-ov="allowances"]').val(allowances);
+        panel.find('[data-ov="other_benefits"]').val(gross - basic - allowances);
     });
 
     $(document).on('click', '#ssApplyAdjust', function () {

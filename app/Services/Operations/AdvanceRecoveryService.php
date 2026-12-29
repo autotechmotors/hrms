@@ -78,6 +78,41 @@ class AdvanceRecoveryService
             });
     }
 
+    /**
+     * Bring one pending sheet line's advance plan up to date without recounting the whole sheet.
+     */
+    public function replanLine(SalarySheet $sheet, SalarySheetLine $line, ?int $userId = null): void
+    {
+        $line->loadMissing('employee');
+        if (! $sheet->isPending() || ! $line->employee) {
+            return;
+        }
+
+        $breakdown = is_array($line->breakdown) ? $line->breakdown : [];
+        $payable = round((float) $line->earned + (float) ($breakdown['overtime_pay'] ?? 0), 2);
+        $rows = $this->plan($line->employee, (int) $sheet->id, Carbon::parse($sheet->ends_on)->startOfDay(), $payable);
+        $total = round(array_sum(array_column($rows, 'amount')), 2);
+        $before = collect((array) ($breakdown['advances'] ?? []))->map(fn ($row) => [(int) ($row['advance_id'] ?? 0), round((float) ($row['amount'] ?? 0), 2), round((float) ($row['remaining'] ?? 0), 2)])->values()->all();
+        $after = collect($rows)->map(fn ($row) => [(int) ($row['advance_id'] ?? 0), round((float) ($row['amount'] ?? 0), 2), round((float) ($row['remaining'] ?? 0), 2)])->values()->all();
+        if ($before === $after && abs($total - (float) $line->advance) < 0.001) {
+            return;
+        }
+
+        $this->persistPlan($sheet, $line, $rows, $userId);
+        $this->syncLine($line->fresh());
+    }
+
+    public function replanEmployee(int $employeeId, ?int $userId = null): void
+    {
+        SalarySheetLine::query()
+            ->where('employee_id', $employeeId)
+            ->whereHas('sheet', fn ($query) => $query->where('status', 'pending'))
+            ->with(['sheet', 'employee'])
+            ->get()
+            ->sortBy(fn (SalarySheetLine $line) => $line->sheet->ends_on->toDateString().sprintf('%012d', $line->salary_sheet_id))
+            ->each(fn (SalarySheetLine $line) => $this->replanLine($line->sheet, $line, $userId));
+    }
+
     public function change(SalarySheet $sheet, SalarySheetLine $line, Advance $advance, float $amount, ?string $reason, int $userId): AdvanceRecovery
     {
         return DB::transaction(function () use ($sheet, $line, $advance, $amount, $reason, $userId) {
@@ -138,6 +173,7 @@ class AdvanceRecoveryService
                 $advance = Advance::query()->whereKey($recovery->advance_id)->lockForUpdate()->first();
                 if (! $advance || $advance->status !== 'active') {
                     $recovery->update(['status' => 'cancelled']);
+
                     continue;
                 }
                 $take = round(min((float) $recovery->amount, (float) $advance->balance), 2);

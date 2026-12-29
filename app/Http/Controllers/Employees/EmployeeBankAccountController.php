@@ -37,7 +37,7 @@ class EmployeeBankAccountController extends Controller
                 'bank_name' => $request->string('bank_name')->toString(),
                 'account_number' => $number,
                 'account_last4' => substr($number, -4),
-                'ifsc' => strtoupper($request->string('ifsc')->toString()),
+                'ifsc' => strtoupper((string) $request->input('ifsc', '')),
                 'branch_name' => $request->input('branch_name'),
                 'effective_from' => $request->date('effective_from'),
                 'is_active' => true,

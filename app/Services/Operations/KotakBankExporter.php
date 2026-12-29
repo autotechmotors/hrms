@@ -5,6 +5,7 @@ namespace App\Services\Operations;
 use App\Models\PaymentBatch;
 use App\Models\PaymentBatchLine;
 use App\Models\SalarySheet;
+use App\Support\BankName;
 use App\Support\SalarySheetMoney;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -43,9 +44,12 @@ class KotakBankExporter
 
     public function lineReady(mixed $bank): bool
     {
-        return $bank
-            && filled($bank->ifsc)
-            && filled($bank->account_number);
+        return BankName::accountReady($bank);
+    }
+
+    public function isKotakAccount(mixed $bank): bool
+    {
+        return BankName::accountIsKotak($bank);
     }
 
     /**
@@ -76,7 +80,7 @@ class KotakBankExporter
                 'beneficiary_name' => trim((string) ($bank->beneficiary_name ?: ($line->employee?->full_name ?? ''))),
             ];
 
-            if ($this->isKotakIfsc($entry['ifsc'])) {
+            if ($this->isKotakAccount($bank)) {
                 $kotak[] = $entry;
             } else {
                 $other[] = $entry;
@@ -120,7 +124,7 @@ class KotakBankExporter
                 'AMOUNT',
                 'TXN DATE',
                 'SENDING CUSTOMER AC NO',
-                null,
+                'BENEFICIARY BRANCH IFSC',
                 'BENEFICIARY AC TYPE',
                 'BENEFICIARY AC NO',
                 'BENEFICIARY NAME',
@@ -133,7 +137,7 @@ class KotakBankExporter
                 'B' => 11,
                 'C' => 12,
                 'D' => 24.5,
-                'E' => 0.5,
+                'E' => 24,
                 'F' => 20,
                 'G' => 22,
                 'H' => 46,
@@ -146,7 +150,7 @@ class KotakBankExporter
                 'B' => ['v' => $row['amount'], 'type' => null, 'fmt' => null],
                 'C' => ['v' => $this->txnDate($batch), 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
                 'D' => ['v' => $this->debitAccountNumber($batch), 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
-                'E' => null,
+                'E' => ['v' => $row['ifsc'], 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
                 'F' => ['v' => 'SAVING', 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
                 'G' => ['v' => $row['account_number'], 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
                 'H' => ['v' => $row['beneficiary_name'], 'type' => DataType::TYPE_STRING, 'fmt' => null],

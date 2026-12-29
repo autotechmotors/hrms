@@ -1,6 +1,7 @@
 @php
     $selectedMap = array_flip($selectedIds ?? []);
     $selfOnly = $selfOnly ?? false;
+    $showBank = $people->isNotEmpty() && is_array($people->first()->getAttribute('slip_bank'));
 @endphp
 
 @if($people->isEmpty())
@@ -31,6 +32,9 @@
                 <th>{{ __('Department') }}</th>
                 <th>{{ __('Type') }}</th>
                 <th>{{ __('Source') }}</th>
+                @if($showBank)
+                    <th>{{ __('Bank') }}</th>
+                @endif
             </tr>
             </thead>
             <tbody>
@@ -81,6 +85,19 @@
                     <td>
                         <span class="ss-src-badge is-{{ $badgeClass }}">{{ $badgeText }}</span>
                     </td>
+                    @if($showBank)
+                        @php $bank = $person->getAttribute('slip_bank'); @endphp
+                        <td>
+                            @if($bank['has_bank'])
+                                <div class="ss-emp-name">
+                                    <span>{{ $bank['bank_name'] ?: $bank['ifsc'] }}</span>
+                                    <small>{{ $bank['account_masked'] }}@if(filled($bank['ifsc'])) · {{ $bank['ifsc'] }}@endif</small>
+                                </div>
+                            @else
+                                <span class="ss-src-badge is-wn">{{ __('No bank') }}</span>
+                            @endif
+                        </td>
+                    @endif
                 </tr>
             @endforeach
             </tbody>

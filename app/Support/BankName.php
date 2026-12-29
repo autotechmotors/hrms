@@ -76,6 +76,56 @@ class BankName
         return self::BANKS[$code] ?? null;
     }
 
+    /**
+     * Name to store. An unknown IFSC still keeps the account and is stored under its IFSC bank code.
+     */
+    public static function toStore(?string $name, ?string $ifsc): string
+    {
+        $known = self::orFromIfsc($name, $ifsc);
+        if ($known !== '') {
+            return $known;
+        }
+
+        $code = strtoupper(substr(preg_replace('/\s+/', '', (string) $ifsc) ?? '', 0, 4));
+
+        return $code !== '' ? $code.' Bank' : '';
+    }
+
+    /** Kotak transfers inside Kotak, so a Kotak account may be saved without an IFSC. */
+    public static function isKotak(?string $name): bool
+    {
+        $compact = strtoupper(preg_replace('/[^A-Za-z]+/', '', (string) $name) ?? '');
+
+        return str_starts_with($compact, 'KOTAK') || in_array($compact, ['KKBK', 'KKBKBANK'], true);
+    }
+
+    /** IFSC is optional only for a Kotak bank name. */
+    public static function ifscOptional(?string $name): bool
+    {
+        return self::isKotak($name);
+    }
+
+    /** Whether a saved payout account is complete enough to pay into. */
+    public static function accountReady(mixed $bank): bool
+    {
+        if (! $bank || blank($bank->account_number)) {
+            return false;
+        }
+
+        return filled($bank->ifsc) || self::ifscOptional($bank->bank_name);
+    }
+
+    /** A filled IFSC decides the bank. Without one, only a Kotak bank name counts as Kotak. */
+    public static function accountIsKotak(mixed $bank): bool
+    {
+        if (! $bank) {
+            return false;
+        }
+        $ifsc = strtoupper(trim((string) $bank->ifsc));
+
+        return $ifsc !== '' ? str_starts_with($ifsc, 'KKBK') : self::isKotak($bank->bank_name);
+    }
+
     /** The saved name, or the name the IFSC gives when the saved name is blank. */
     public static function orFromIfsc(?string $name, ?string $ifsc): string
     {

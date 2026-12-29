@@ -28,6 +28,9 @@
             <a class="btn" href="{{ route('salary-sheets.excel', $sheet) }}">Excel</a>
             <a class="btn pr" href="{{ route('salary-sheets.pdf', $sheet) }}">PDF</a>
             @endif
+            @if(in_array($sheet->status, ['approved', 'pending'], true) && auth()->user()->hasAnyPermission(['salary_slips.view', 'salary_slips.export', 'salary.manage', 'salary.decide']))
+                <a class="btn" href="{{ route('salary-slips.index', ['salary_sheet_id' => $sheet->id]) }}">{{ __('Salary slips') }}</a>
+            @endif
             @if(($canExportSheet ?? true) && $sheet->status === 'approved')
                 <a class="btn ok sg-payout-btn" href="{{ route('salary-sheets.payout-excel', $sheet) }}"><x-i name="dl" :size="14" /> {{ __('Payout Excel') }}</a>
                 @if($canPrepareBank ?? false)

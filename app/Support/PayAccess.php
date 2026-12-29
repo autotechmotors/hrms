@@ -3,11 +3,63 @@
 namespace App\Support;
 
 use App\Models\Employee;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\AccessScope;
 
 class PayAccess
 {
+    /**
+     * Self-service grants for every staff role at the bottom of the reporting tree
+     * (Employee, Worker, Helper, or any other leaf role).
+     */
+    public const STAFF_SELF_SERVICE = [
+        'profile.view', 'profile.edit',
+        'employees.view',
+        'documents.view', 'documents.create',
+        'employee_bank.view', 'employee_bank.create', 'employee_bank.edit',
+        'salary.view', 'salary_slips.view', 'salary_slips.export',
+        'advances.view',
+    ];
+
+    /** Grants that let a parent role look after the people under it. */
+    public const PARENT_SERVICE = [
+        'profile.view', 'profile.edit',
+        'documents.view', 'documents.create',
+        'employee_bank.view', 'employee_bank.create', 'employee_bank.edit',
+        'advances.view',
+    ];
+
+    private const OFFICE_ROLES = ['super-admin', 'hr-admin', 'payroll-admin', 'accounts', 'device-administrator'];
+
+    /** A role that sits under a parent and has no people below it. */
+    public static function isStaffRole(Role $role): bool
+    {
+        if ($role->slug === 'employee') {
+            return true;
+        }
+
+        return ! in_array($role->slug, self::OFFICE_ROLES, true)
+            && ! in_array($role->slug, ['manager', 'head', 'director'], true)
+            && (bool) $role->has_parent
+            && ! $role->has_child;
+    }
+
+    public static function isParentRole(Role $role): bool
+    {
+        return ! in_array($role->slug, self::OFFICE_ROLES, true)
+            && (bool) $role->has_child
+            && ! $role->requires_mfa;
+    }
+
+    public static function staffLogin(User $user): bool
+    {
+        $user->loadMissing('roles');
+
+        return $user->roles->isNotEmpty()
+            && $user->roles->every(fn (Role $role) => self::isStaffRole($role));
+    }
+
     public static function companySalary(User $user): bool
     {
         return $user->isSuperAdmin()
@@ -17,7 +69,8 @@ class PayAccess
 
     public static function selfSalary(User $user): bool
     {
-        return $user->hasPermission('salary.view') && ! self::companySalary($user);
+        return $user->hasAnyPermission(['salary.view', 'salary_slips.view', 'salary_slips.export'])
+            && ! self::companySalary($user);
     }
 
     public static function ownEmployeeId(User $user): ?int

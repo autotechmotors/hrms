@@ -18,7 +18,7 @@ Close sets status `closed` on an approved advance and does not deduct. Close is 
 
 ## Permissions
 
-- View: `advances.view`, `advances.decide`, or `payroll.process`
+- View: `advances.view`, `advances.manage`, `advances.decide`, or `salary.manage`
 - Create: `advances.manage` or `payroll.process`, or a linked parent/employee login creating for themself or a person under them. The select stays on `assignableEmployeeIds`.
 - Edit (pending), close (approved), delete: `advances.manage` or `payroll.process`
 - Edit a pending sheet deduction: `salary.manage` or `advances.manage`

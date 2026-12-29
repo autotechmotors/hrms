@@ -1657,8 +1657,42 @@ body>.select2-container .select2-dropdown {
   font-weight: 650
 }
 
+.flatpickr-calendar:not(.noCalendar):not(.multiMonth) {
+  width: min(322px, calc(100vw - 24px))
+}
+
+.flatpickr-calendar.multiMonth {
+  width: 630px;
+  max-width: calc(100vw - 24px)
+}
+
+.flatpickr-calendar.multiMonth .flatpickr-days,
+.flatpickr-calendar.multiMonth .flatpickr-weekdays {
+  width: 100%
+}
+
+.flatpickr-calendar.multiMonth .dayContainer {
+  flex: 1 1 0;
+  min-width: 0
+}
+
+.flatpickr-calendar:not(.multiMonth) .flatpickr-rContainer,
+.flatpickr-calendar:not(.multiMonth) .flatpickr-days,
+.flatpickr-calendar:not(.multiMonth) .dayContainer {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%
+}
+
 .flatpickr-weekdays {
   height: 28px
+}
+
+/* Seven fixed columns, so each date stays under its weekday. */
+.flatpickr-weekdays .flatpickr-weekdaycontainer,
+.dayContainer {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr))
 }
 
 span.flatpickr-weekday {
@@ -1669,9 +1703,11 @@ span.flatpickr-weekday {
 
 .flatpickr-day {
   border-radius: 9px;
+  width: 36px;
+  max-width: 100%;
   height: 36px;
-  line-height: 36px;
-  max-width: 36px
+  line-height: 34px;
+  justify-self: center
 }
 
 .flatpickr-day.today {
@@ -19107,6 +19143,12 @@ html[data-theme="dark"] .ar-card {
   text-align: center;
   font-size: 11px;
   color: #444
+}
+
+.ss-paper .ss-bank-box {
+  margin-top: 3px;
+  line-height: 1.35;
+  color: #111
 }
 
 .ss-paper .ss-xls-kv .ss-k {

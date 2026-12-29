@@ -478,6 +478,76 @@ class EmployeeImportAndBankTest extends TestCase
             ->assertSee('State Bank of India');
     }
 
+    public function test_kotak_account_saves_without_ifsc_and_stays_payable(): void
+    {
+        $org = $this->makeCompany('KTK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $headers = ['employee_id', 'first_name', 'last_name', 'joining_date', 'department_code', 'employee_type_code', 'employment_status_code', 'bank_holder_name', 'bank', 'account_number', 'ifsc', 'branch'];
+        $import = fn (array $rows) => $this->actingAsScoped($hr)->post(route('employees.import.store'), [
+            'company_id' => $org['company']->id,
+            'file' => $this->spreadsheet(array_merge([$headers], $rows)),
+        ])->assertRedirect(route('employees.index'));
+
+        $import([
+            ['KTK1', 'Ravi', 'Shah', '2026-04-01', 'DEP', 'PERM', 'CONF', 'Ravi K Shah', 'KOTAK', '1234567890', '', 'Kadodra'],
+            ['KTK2', 'Mina', 'Shah', '2026-04-01', 'DEP', 'PERM', 'CONF', '', 'Kotak Bank', '2234567890', 'KKBK0000841', ''],
+            ['KTK3', 'Asha', 'Shah', '2026-04-01', 'DEP', 'PERM', 'CONF', '', 'SBI', '3234567890', '', ''],
+        ]);
+
+        $ravi = Employee::query()->where('employee_code', 'KTK1')->firstOrFail();
+        $account = $ravi->activeBankAccount;
+        $this->assertNotNull($account);
+        $this->assertSame('KOTAK', $account->bank_name);
+        $this->assertSame('Ravi K Shah', $account->beneficiary_name);
+        $this->assertSame('1234567890', $account->account_number);
+        $this->assertSame('', (string) $account->ifsc);
+        $this->assertSame('Kadodra', $account->branch_name);
+        $this->assertNull(Employee::query()->where('employee_code', 'KTK3')->firstOrFail()->activeBankAccount);
+
+        $exporter = app(\App\Services\Operations\KotakBankExporter::class);
+        $this->assertTrue($exporter->lineReady($account));
+        $this->assertTrue($exporter->isKotakAccount($account));
+
+        // Re-importing the same account with a blank IFSC keeps the IFSC already saved.
+        $import([['KTK2', 'Mina', 'Shah', '2026-04-01', 'DEP', 'PERM', 'CONF', '', 'Kotak Bank', '2234567890', '', '']]);
+        $mina = Employee::query()->where('employee_code', 'KTK2')->firstOrFail();
+        $this->assertSame('KKBK0000841', $mina->activeBankAccount->ifsc);
+        $this->assertSame(1, $mina->bankAccounts()->count());
+
+        $this->actingAsScoped($hr)->get(route('employees.show', $ravi))->assertOk()->assertSee('KOTAK');
+        $this->actingAsScoped($hr)->post(route('employees.bank-accounts.store', $ravi), [
+            'beneficiary_name' => 'Ravi Shah',
+            'bank_name' => 'Kotak Mahindra Bank',
+            'account_number' => '4234567890',
+            'ifsc' => '',
+            'effective_from' => '2026-12-01',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame('7890', $ravi->activeBankAccount()->first()->account_last4);
+        $this->assertSame('4234567890', $ravi->activeBankAccount()->first()->account_number);
+
+        $this->actingAsScoped($hr)->put(route('employees.update', $ravi), [
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'first_name' => 'Ravi',
+            'last_name' => 'Shah',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+            'bank_name' => 'Kotak',
+            'account_number' => '5234567891',
+            'ifsc' => '',
+        ])->assertSessionHasNoErrors()->assertRedirect(route('employees.show', $ravi));
+        $this->assertSame('5234567891', $ravi->activeBankAccount()->first()->account_number);
+
+        $this->actingAsScoped($hr)->post(route('employees.bank-accounts.store', $ravi), [
+            'beneficiary_name' => 'Ravi Shah',
+            'bank_name' => 'HDFC Bank',
+            'account_number' => '5234567891',
+            'ifsc' => '',
+            'effective_from' => '2026-12-01',
+        ])->assertSessionHasErrors('ifsc');
+    }
+
     public function test_import_allows_more_than_500_rows(): void
     {
         $org = $this->makeCompany('BIG');

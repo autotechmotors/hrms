@@ -12,13 +12,15 @@ On the sheet, each advance shows opening balance, default deduction, this monthâ
 
 The default never takes more than payable salary. An authorized user may raise the deduction up to the outstanding balance. If that makes net pay negative, the sheet shows the negative amount and a review warning. Approve then needs that review. Bank payout and Payout Excel skip a zero or negative net.
 
+Approving or closing an advance updates that person's pending sheets straight away.
+
 ## Approval
 
 Approving a sheet posts planned recoveries, writes the audit event, and completes an advance whose balance reaches zero. Reject or delete cancels planned recoveries and leaves the balance unchanged. An approved or paid sheet cannot change the deduction. Close is blocked while a pending sheet still plans a recovery above zero.
 
 ## History
 
-The employee profile shows totals and each advance in one horizontal table: received, recovered, remaining, status, who created and approved it, and each posted recovery under that advance. A recovery edit still lists the old amount, new amount, reason, and time.
+The employee profile shows totals and each advance in one horizontal table: received, recovered, remaining, status, who created and approved it, and each posted recovery under that advance. A recovery edit still lists the old amount, new amount, reason, and time. Salary slips print the recovery as its own **Advance** deduction.
 
 ## Code
 

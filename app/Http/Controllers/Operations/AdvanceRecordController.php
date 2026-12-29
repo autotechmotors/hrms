@@ -105,7 +105,7 @@ class AdvanceRecordController extends Controller
     private function recordEmployeeIds(Request $request): array
     {
         $user = $request->user();
-        if ($user->hasRole('employee') && ! $user->hasAnyPermission(['advances.manage', 'advances.decide', 'salary.manage'])) {
+        if (PayAccess::staffLogin($user) && ! $user->hasAnyPermission(['advances.manage', 'advances.decide', 'salary.manage'])) {
             $own = PayAccess::ownEmployeeId($user);
 
             return $own ? [$own] : [];

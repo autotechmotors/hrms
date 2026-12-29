@@ -912,5 +912,17 @@
     "Acknowledged": "पुष्टिकृत",
     "Open Note": "नोट खोलें",
     "Note Readers": "पाठक विवरण",
-    "Unread Notes": "अपठित नोट्स"
+    "Unread Notes": "अपठित नोट्स",
+    "No bank": "बैंक नहीं",
+    "Other Benefits ₹": "अन्य लाभ ₹",
+    "Gross Earnings ₹": "कुल कमाई ₹",
+    "Allowances ₹": "भत्ते ₹",
+    "Advance ₹": "अग्रिम ₹",
+    "Basic Salary ₹": "मूल वेतन ₹",
+    "Certificate Period": "प्रमाणपत्र अवधि",
+    "Filled from IFSC when blank": "खाली छोड़ने पर IFSC से भरा जाएगा",
+    ":count with missing salary data": ":count का वेतन डेटा नहीं है",
+    ":count without bank details": ":count का बैंक विवरण नहीं है",
+    "Optional for Kotak": "Kotak के लिए वैकल्पिक",
+    "optional for Kotak": "Kotak के लिए वैकल्पिक"
 }

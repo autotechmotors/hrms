@@ -740,7 +740,9 @@ class EmployeeImporter
             $ifsc = strtoupper(preg_replace('/\s+/', '', $read('ifsc')) ?? '');
             // A sheet with the account and IFSC but no bank name still gets its account. The IFSC names the bank.
             if ($bankName === '' && $accountNumber !== '' && $ifsc !== '') {
-                $bankName = BankName::fromIfsc($ifsc) ?? '';
+                $bankName = BankName::toStore($existing?->activeBankAccount && strtoupper((string) $existing->activeBankAccount->ifsc) === $ifsc
+                    ? $existing->activeBankAccount->bank_name
+                    : null, $ifsc);
             }
             $branch = $read('branch');
             $effectiveParsed = $this->parseOptionalDate($row[$indexes['effective_from'] ?? -1] ?? null, $read('effective_from'));
@@ -748,17 +750,29 @@ class EmployeeImporter
                 $rowErrors[] = 'effective_from must be YYYY-MM-DD';
             }
 
-            // Bank is optional. Save only when bank + account_number + ifsc are all present and valid.
+            // Kotak accounts may leave IFSC blank. A blank cell keeps the KKBK IFSC already saved for the same account.
+            $ifscOptional = BankName::ifscOptional($bankName);
+            if ($ifscOptional && in_array($ifsc, ['-', '--', 'NA', 'N/A', 'NIL', 'NONE', '0'], true)) {
+                $ifsc = '';
+            }
+            $savedBank = $existing?->activeBankAccount;
+            if ($ifscOptional && $ifsc === '' && $savedBank
+                && (string) $savedBank->account_number === $accountNumber
+                && str_starts_with(strtoupper((string) $savedBank->ifsc), 'KKBK')) {
+                $ifsc = strtoupper((string) $savedBank->ifsc);
+            }
+
+            // Bank is optional. Save when bank + account_number + ifsc are present and valid; Kotak needs no ifsc.
             // Partial bank columns no longer block the employee row.
             $anyBankInput = $bankHolder !== '' || $bankName !== '' || $accountNumber !== '' || $ifsc !== '' || $branch !== '';
             $bankPayload = [];
-            if ($anyBankInput && $bankName !== '' && $accountNumber !== '' && $ifsc !== '') {
+            if ($anyBankInput && $bankName !== '' && $accountNumber !== '' && ($ifsc !== '' || $ifscOptional)) {
                 if ($bankHolder === '') {
                     $bankHolder = trim(implode(' ', array_filter([$firstName, $middleName, $lastName])));
                 }
                 if (strlen($accountNumber) < 6 || strlen($accountNumber) > 30) {
                     $rowErrors[] = 'account_number must be between 6 and 30 characters';
-                } elseif (strlen($ifsc) !== 11) {
+                } elseif ($ifsc !== '' && strlen($ifsc) !== 11) {
                     $rowErrors[] = 'ifsc must be 11 characters';
                 } else {
                     $bankPayload = [
@@ -798,6 +812,7 @@ class EmployeeImporter
 
             if ($rowErrors !== []) {
                 $errors[] = 'Row '.$line.': '.implode(', ', $rowErrors).'.';
+
                 continue;
             }
 
@@ -1085,6 +1100,7 @@ class EmployeeImporter
             ['Dept / Type / Status / Role', 'Use full names (exported in Excel by default) in department_code, employee_type_code, employment_status_code, and role. Short codes / slugs also remain valid on import.'],
             ['Dates format', 'Use YYYY-MM-DD (e.g. 2026-11-01) for joining_date, date_of_birth, starts_on, and effective_from.'],
             ['salary_type', 'Allowed values: hours or piece (optional, defaults to hours). Salary amount applies to hours only.'],
+            ['bank / ifsc', 'Fill bank, account_number, and ifsc. Kotak accounts may leave ifsc blank. A blank bank name is filled from the ifsc.'],
             ['blood_group', 'Allowed values: '.implode(', ', self::BLOOD_GROUPS)],
             ['Departments', $depts->isNotEmpty() ? $depts->map(fn ($d) => $d->name)->implode(', ') : 'Use full department names configured in Organization → Departments'],
             ['Categories (Type)', $types->isNotEmpty() ? $types->map(fn ($t) => $t->name)->implode(', ') : 'Optional — defaults to first active employee type'],

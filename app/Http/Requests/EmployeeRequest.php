@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\Role;
 use App\Services\Employees\DepartmentAssignmentService;
 use App\Services\Workspace;
+use App\Support\BankName;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -67,6 +68,30 @@ class EmployeeRequest extends FormRequest
 
     public function withValidator(Validator $validator): void
     {
+        $validator->after(function (Validator $validator): void {
+            $hasNumber = filled($this->input('account_number'));
+            $hasIfsc = filled($this->input('ifsc'));
+            if ($hasNumber === $hasIfsc) {
+                return;
+            }
+            if ($hasNumber && is_string($this->input('bank_name')) && BankName::ifscOptional($this->input('bank_name'))) {
+                return;
+            }
+            $person = $this->route('employee');
+            $saved = $person instanceof Employee ? $person->activeBankAccount : null;
+            if ($saved
+                && (string) $saved->account_number === trim((string) $this->input('account_number'))
+                && strtoupper((string) $saved->ifsc) === strtoupper(trim((string) $this->input('ifsc')))) {
+                return;
+            }
+            if ($hasNumber && ! $hasIfsc) {
+                $validator->errors()->add('ifsc', 'Enter the IFSC code for this account number.');
+            }
+            if ($hasIfsc && ! $hasNumber) {
+                $validator->errors()->add('account_number', 'Enter the account number for this IFSC code.');
+            }
+        });
+
         $validator->after(function (Validator $validator): void {
             if (filled($this->input('department_id'))) {
                 return;

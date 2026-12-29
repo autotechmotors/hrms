@@ -108,6 +108,11 @@
             color: #444;
             font-size: 9px;
         }
+        .ss-bank-box {
+            margin-top: 2px;
+            line-height: 1.3;
+            color: #111;
+        }
         .ss-xls-kv {
             font-size: 9.5px;
         }

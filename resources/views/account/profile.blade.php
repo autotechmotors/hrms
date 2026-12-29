@@ -175,7 +175,7 @@
                                                 __('Beneficiary').': '.($bankAccount->beneficiary_name ?: '—'),
                                                 __('Bank').': '.$bankName,
                                                 __('Account').': '.$acctNum,
-                                                __('IFSC').': '.$bankAccount->ifsc,
+                                                filled($bankAccount->ifsc) ? __('IFSC').': '.$bankAccount->ifsc : null,
                                                 $bankAccount->branch_name ? __('Branch').': '.$bankAccount->branch_name : null,
                                             ]));
                                         @endphp
@@ -185,7 +185,7 @@
                                                 <span class="b {{ $bankAccount->is_active ? 'ok' : '' }}">{{ $bankAccount->is_active ? __('Active') : __('Historical') }}</span>
                                             </div>
                                             <span>{{ $bankAccount->masked_account }}</span>
-                                            <small>{{ $bankAccount->ifsc }} · {{ $bankAccount->effective_from?->format('d M Y') }}</small>
+                                            <small>@if(filled($bankAccount->ifsc)){{ $bankAccount->ifsc }} · @endif{{ $bankAccount->effective_from?->format('d M Y') }}</small>
                                             @if($bankAccount->beneficiary_name)
                                                 <small>{{ __('Beneficiary') }}: {{ $bankAccount->beneficiary_name }}</small>
                                             @endif
@@ -333,9 +333,9 @@
                             <p class="ef-hint">{{ __('Saving sets this as your active payout account and keeps history.') }}</p>
                         @endif
                         <x-text-field name="beneficiary_name" :label="__('Beneficiary')" :value="$activeBank?->beneficiary_name ?: $employee->full_name" required />
-                        <x-text-field name="bank_name" :label="__('Bank')" :value="$activeBank?->bank_name" required />
+                        <x-text-field name="bank_name" :label="__('Bank')" :value="$activeBank?->bank_name" :placeholder="__('Filled from IFSC when blank')" />
                         <x-text-field name="account_number" :label="__('Account number')" :value="$activeBank?->account_number" required />
-                        <x-text-field name="ifsc" :label="__('IFSC')" :value="$activeBank?->ifsc" required />
+                        <x-text-field name="ifsc" :label="__('IFSC')" :value="$activeBank?->ifsc" required data-ifsc-kotak-optional :placeholder="__('Optional for Kotak')" />
                         <x-text-field name="branch_name" :label="__('Branch')" :value="$activeBank?->branch_name" />
                         <x-text-field name="effective_from" :label="__('Effective from')" type="date" :value="optional($activeBank?->effective_from)->toDateString() ?: now()->toDateString()" required />
                     </div>

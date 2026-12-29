@@ -314,9 +314,18 @@ class SalarySlipExporter
 
         $tab->setCellValue("A{$r}", 'Pay Date                       : '.$per['pay_date']);
         $tab->mergeCells("A{$r}:C{$r}");
-        $tab->setCellValue("D{$r}", $emp['department'] !== '—' ? 'Department: '.$emp['department'] : '');
+        $box = $emp['department'] !== '—' ? ['Department: '.$emp['department']] : [];
+        foreach ($this->bankLines($pay) as $bankLine) {
+            $box[] = $bankLine;
+        }
+        $tab->setCellValue("D{$r}", implode("\n", $box));
         $tab->mergeCells("D{$r}:F".($r + 2));
-        $tab->getStyle("D{$r}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
+        $tab->getStyle("D{$r}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
+        if (count($box) > 2) {
+            foreach ([$r, $r + 1, $r + 2] as $boxRow) {
+                $tab->getRowDimension($boxRow)->setRowHeight(20);
+            }
+        }
         $r++;
 
         $tab->setCellValue("A{$r}", 'PF A/C Number           : '.$emp['pf_number']);
@@ -343,8 +352,13 @@ class SalarySlipExporter
         $currFmt = '"₹"#,##0.00;"-₹"#,##0.00';
         $rowsED = [
             ['Basic Salary', $earn['basic'], 'PF', $ded['pf'], false],
-            ['Allowances', $earn['allowances'] > 0 ? $earn['allowances'] : null, 'TDS', $ded['tds'], false],
-            ['Other Benefits', $earn['other_benefits'] > 0 ? $earn['other_benefits'] : null, 'Other Deduction', $ded['other'], false],
+            ['Allowances', $earn['allowances'], 'TDS', $ded['tds'], false],
+            ...(($ded['advance'] ?? 0) > 0
+                ? [
+                    ['Other Benefits', $earn['other_benefits'], 'Advance', $ded['advance'], false],
+                    ['', null, 'Other Deduction', $ded['other'], false],
+                ]
+                : [['Other Benefits', $earn['other_benefits'], 'Other Deduction', $ded['other'], false]]),
             ['Gross Earnings', $earn['gross'], 'Total Deductions', $ded['total'], true],
         ];
         foreach ($rowsED as [$lLabel, $lVal, $rLabel, $rVal, $bold]) {
@@ -399,6 +413,7 @@ class SalarySlipExporter
         $tab->setCellValue("A{$r}", 'Total Reimbursements');
         $tab->setCellValue("B{$r}", (float) $reimb['total']);
         $tab->mergeCells("B{$r}:C{$r}");
+        $tab->setCellValue("D{$r}", $this->paymentNote($ded, $pay));
         $tab->mergeCells("D{$r}:F{$r}");
         $tab->getStyle("A{$r}:C{$r}")->getFont()->setBold(true);
         $tab->getStyle("B{$r}:C{$r}")->getNumberFormat()->setFormatCode($currFmt);
@@ -457,6 +472,37 @@ class SalarySlipExporter
         $tab->getColumnDimension('D')->setWidth(20);
         $tab->getColumnDimension('E')->setWidth(14);
         $tab->getColumnDimension('F')->setWidth(9);
+    }
+
+    /**
+     * @param  array<string, mixed>  $pay
+     * @return list<string>
+     */
+    private function bankLines(array $pay): array
+    {
+        if (empty($pay['show_bank'])) {
+            return [];
+        }
+        if (empty($pay['has_bank'])) {
+            return ['Bank: Not available'];
+        }
+
+        return array_values(array_filter([
+            'Bank: '.($pay['bank_name'] ?: '—'),
+            'A/C No: '.$pay['account_number'],
+            filled($pay['ifsc']) ? 'IFSC: '.$pay['ifsc'] : null,
+        ]));
+    }
+
+    /**
+     * @param  array<string, mixed>  $ded
+     * @param  array<string, mixed>  $pay
+     */
+    private function paymentNote(array $ded, array $pay): string
+    {
+        return ! empty($ded['advance_left'])
+            ? 'Advance Balance Left: Rs. '.number_format((float) $ded['advance_left'], 2)
+            : 'Payment Mode: '.$pay['mode'];
     }
 
     /**
@@ -661,6 +707,10 @@ class SalarySlipExporter
             'Pay Date: '.$per['pay_date'],
             'PF / UAN: '.$emp['pf_number'].' / '.$emp['uan_number'],
         ], $w2, false, 'left');
+        $bank = $this->bankLines($pay);
+        if ($bank !== []) {
+            $rows .= $this->docxTableRow([$bank[0], implode(' | ', array_slice($bank, 1)) ?: '—'], $w2, false, 'left');
+        }
 
         $xml .= '<w:tbl><w:tblPr><w:tblW w:w="10080" w:type="dxa"/><w:tblBorders>'
             .'<w:top w:val="single" w:sz="6" w:color="111111"/><w:bottom w:val="single" w:sz="6" w:color="111111"/>'
@@ -673,8 +723,13 @@ class SalarySlipExporter
         $w4 = [3040, 2000, 3040, 2000];
         $edRows = $this->docxTableRow(['EARNINGS', 'AMOUNT', 'DEDUCTIONS', 'AMOUNT'], $w4, true, 'center');
         $edRows .= $this->docxTableRow(['Basic Salary', $rs($earn['basic']), 'PF', $rs($ded['pf'])], $w4, false, 'left');
-        $edRows .= $this->docxTableRow(['Allowances', $earn['allowances'] > 0 ? $rs($earn['allowances']) : '—', 'TDS', $rs($ded['tds'])], $w4, false, 'left');
-        $edRows .= $this->docxTableRow(['Other Benefits', $earn['other_benefits'] > 0 ? $rs($earn['other_benefits']) : '—', 'Other Deduction', $rs($ded['other'])], $w4, false, 'left');
+        $edRows .= $this->docxTableRow(['Allowances', $rs($earn['allowances']), 'TDS', $rs($ded['tds'])], $w4, false, 'left');
+        if (($ded['advance'] ?? 0) > 0) {
+            $edRows .= $this->docxTableRow(['Other Benefits', $rs($earn['other_benefits']), 'Advance', $rs($ded['advance'])], $w4, false, 'left');
+            $edRows .= $this->docxTableRow(['', '', 'Other Deduction', $rs($ded['other'])], $w4, false, 'left');
+        } else {
+            $edRows .= $this->docxTableRow(['Other Benefits', $rs($earn['other_benefits']), 'Other Deduction', $rs($ded['other'])], $w4, false, 'left');
+        }
         $edRows .= $this->docxTableRow(['Gross Earnings', $rs($earn['gross']), 'Total Deductions', $rs($ded['total'])], $w4, true, 'left');
         $edRows .= $this->docxTableRow(['Reimbursement 1', $rs($reimb['r1']), 'Bank Payment', number_format((int) $pay['bank'])], $w4, false, 'left');
         $edRows .= $this->docxTableRow(['Reimbursement 2', $rs($reimb['r2']), 'Cash Payment', number_format((int) $pay['cash'])], $w4, false, 'left');
@@ -686,6 +741,7 @@ class SalarySlipExporter
             .'<w:insideH w:val="single" w:sz="4" w:color="111111"/><w:insideV w:val="single" w:sz="4" w:color="111111"/>'
             .'</w:tblBorders></w:tblPr>'.$edRows.'</w:tbl>';
 
+        $xml .= $this->docxParagraph($this->paymentNote($ded, $pay), false, 20, 'right', false, 60);
         $xml .= $this->docxParagraph('Total Net Payable - '.$slip['net_words'], true, 20, 'center', false, 80);
         $xml .= $this->docxParagraph('**Total Net Payable = Gross Earnings - Total Deductions + Total Reimbursements', false, 18, 'center', false, 80);
 

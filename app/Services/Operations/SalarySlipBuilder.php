@@ -14,6 +14,7 @@ use App\Support\AmountInWords;
 use App\Support\BankName;
 use App\Support\PayAccess;
 use App\Support\SalarySheetMoney;
+use App\Support\SalarySlipRatio;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -100,10 +101,12 @@ class SalarySlipBuilder
         $employeeIds = $people->pluck('id')->map(fn ($id) => (int) $id)->all();
         [$sheetMap, $salaryMap] = $this->loadMonthSources($employeeIds, $months);
 
+        $showBank = $this->showsBank($user);
         foreach ($people as $person) {
             $eid = (int) $person->id;
             $status = $this->summarizePersonSource($person, $months, $sheetMap[$eid] ?? [], $salaryMap[$eid] ?? collect(), $sourceMode);
             $person->setAttribute('slip_source', $status);
+            $person->setAttribute('slip_bank', $showBank ? $this->bankDetails($person) : null);
         }
 
         return $people;
@@ -157,6 +160,9 @@ class SalarySlipBuilder
         $fromSheets = 0;
         $fromMaster = 0;
         $netTotal = 0.0;
+        $noData = 0;
+        $noBank = 0;
+        $showBank = $this->showsBank($user);
 
         foreach ($employees as $employee) {
             if ($mode === 'single') {
@@ -175,6 +181,12 @@ class SalarySlipBuilder
                     $fromSheets++;
                 } elseif ($slip['source'] === 'master') {
                     $fromMaster++;
+                }
+                if ($slip['source'] === 'none' && (int) $slip['earnings']['gross'] === 0) {
+                    $noData++;
+                }
+                if (! $showBank) {
+                    $slip['payment'] = array_merge($slip['payment'], $this->bankDetails($employee, false));
                 }
                 $netTotal += (float) $slip['net_payable'];
                 $slips[] = $slip;
@@ -197,8 +209,14 @@ class SalarySlipBuilder
                 } elseif ($hasMaster) {
                     $fromMaster++;
                 }
+                if (collect($slip['rows'])->contains(fn (array $row) => $row['source'] === 'none')) {
+                    $noData++;
+                }
                 $netTotal += (float) $slip['total_amount'];
                 $slips[] = $slip;
+            }
+            if ($showBank && ! $this->bankReady($employee)) {
+                $noBank++;
             }
         }
 
@@ -212,6 +230,8 @@ class SalarySlipBuilder
                 'from_sheets' => $fromSheets,
                 'from_master' => $fromMaster,
                 'net_total' => round($netTotal, 2),
+                'no_data' => $noData,
+                'no_bank' => $noBank,
             ],
         ];
     }
@@ -230,10 +250,10 @@ class SalarySlipBuilder
 
         $toYm = $this->normalizeYm($input['to_month'] ?? null) ?? now()->format('Y-m');
         $fromYm = $this->normalizeYm($input['from_month'] ?? null)
-            ?? Carbon::createFromFormat('Y-m', $toYm)->subMonthsNoOverflow(11)->format('Y-m');
+            ?? self::ym($toYm)->subMonthsNoOverflow(11)->format('Y-m');
 
-        $start = Carbon::createFromFormat('Y-m', $fromYm)->startOfMonth();
-        $end = Carbon::createFromFormat('Y-m', $toYm)->startOfMonth();
+        $start = self::ym($fromYm)->startOfMonth();
+        $end = self::ym($toYm)->startOfMonth();
         if ($end->lt($start)) {
             [$start, $end] = [$end, $start];
         }
@@ -251,15 +271,17 @@ class SalarySlipBuilder
     private function normalizeYm(mixed $value): ?string
     {
         $text = trim((string) $value);
-        if (preg_match('/^\d{4}-\d{2}$/', $text)) {
-            try {
-                return Carbon::createFromFormat('Y-m', $text)->format('Y-m');
-            } catch (\Throwable) {
-                return null;
-            }
+        if (preg_match('/^(\d{4})-(\d{2})$/', $text, $match) && (int) $match[2] >= 1 && (int) $match[2] <= 12) {
+            return $text;
         }
 
         return null;
+    }
+
+    /** First day of a Y-m month, whatever today's date is. */
+    public static function ym(string $ym): Carbon
+    {
+        return Carbon::createFromFormat('!Y-m-d', $ym.'-01')->startOfDay();
     }
 
     /**
@@ -315,7 +337,7 @@ class SalarySlipBuilder
     /**
      * @param  list<int>  $employeeIds
      * @param  list<string>  $months
-     * @return array{0: array<int, array<string, SalarySheetLine>>, 1: array<int, Collection<int, EmployeeSalary>>, 2?: array<string, PaymentBatchLine>}
+     * @return array{0: array<int, array<string, list<SalarySheetLine>>>, 1: array<int, Collection<int, EmployeeSalary>>, 2?: array<string, PaymentBatchLine>}
      */
     private function loadMonthSources(array $employeeIds, array $months, bool $withBatches = false): array
     {
@@ -323,8 +345,8 @@ class SalarySlipBuilder
             return $withBatches ? [[], [], []] : [[], []];
         }
 
-        $firstMonth = Carbon::createFromFormat('Y-m', $months[0])->startOfMonth();
-        $lastMonth = Carbon::createFromFormat('Y-m', $months[count($months) - 1])->endOfMonth();
+        $firstMonth = self::ym($months[0])->startOfMonth();
+        $lastMonth = self::ym($months[count($months) - 1])->endOfMonth();
 
         $lines = SalarySheetLine::query()
             ->whereIn('employee_id', $employeeIds)
@@ -339,6 +361,7 @@ class SalarySlipBuilder
 
         $sheetMap = [];
         $sheetIds = [];
+        $wanted = array_flip($months);
         foreach ($lines as $line) {
             $sheet = $line->sheet;
             if (! $sheet) {
@@ -346,17 +369,9 @@ class SalarySlipBuilder
             }
             $sheetIds[(int) $sheet->id] = true;
             $eid = (int) $line->employee_id;
-            $cursor = $sheet->starts_on->copy()->startOfMonth();
-            $sheetEnd = $sheet->ends_on->copy()->startOfMonth();
-            while ($cursor->lte($sheetEnd)) {
-                $ym = $cursor->format('Y-m');
-                if (in_array($ym, $months, true)) {
-                    $existing = $sheetMap[$eid][$ym] ?? null;
-                    if (! $existing || ($existing->sheet?->status !== 'approved' && $sheet->status === 'approved')) {
-                        $sheetMap[$eid][$ym] = $line;
-                    }
-                }
-                $cursor->addMonthNoOverflow();
+            $ym = $this->sheetMonth($sheet);
+            if (isset($wanted[$ym])) {
+                $sheetMap[$eid][$ym][] = $line;
             }
         }
 
@@ -380,18 +395,24 @@ class SalarySlipBuilder
         $batchMap = [];
         if ($sheetIds !== []) {
             $batches = PaymentBatch::query()
-                ->whereIn('salary_sheet_id', array_keys($sheetIds))
+                ->where(fn ($query) => $query
+                    ->whereIn('salary_sheet_id', array_keys($sheetIds))
+                    ->orWhereNotNull('salary_sheet_ids'))
+                ->whereHas('lines', fn ($query) => $query->whereIn('employee_id', $employeeIds))
                 ->with(['lines' => fn ($query) => $query->whereIn('employee_id', $employeeIds)])
                 ->orderByDesc('id')
                 ->get();
 
-            // Key by sheet_id|employee_id for O(1) lookup.
+            // Key by sheet_id|employee_id for O(1) lookup. A batch may carry several sheets.
             foreach ($batches as $batch) {
+                $covered = array_values(array_filter($batch->resolvedSheetIds(), fn (int $id) => isset($sheetIds[$id])));
                 foreach ($batch->lines as $batchLine) {
-                    $key = (int) $batch->salary_sheet_id.'|'.(int) $batchLine->employee_id;
-                    if (! isset($batchMap[$key])) {
-                        $batchLine->setRelation('batch', $batch);
-                        $batchMap[$key] = $batchLine;
+                    foreach ($covered as $sheetId) {
+                        $key = $sheetId.'|'.(int) $batchLine->employee_id;
+                        if (! isset($batchMap[$key])) {
+                            $batchLine->setRelation('batch', $batch);
+                            $batchMap[$key] = $batchLine;
+                        }
                     }
                 }
             }
@@ -401,7 +422,7 @@ class SalarySlipBuilder
     }
 
     /**
-     * @param  array<string, SalarySheetLine>  $employeeSheets
+     * @param  array<string, list<SalarySheetLine>>  $employeeSheets
      * @param  Collection<int, EmployeeSalary>  $employeeSalaries
      */
     private function summarizePersonSource(Employee $employee, array $months, array $employeeSheets, Collection $employeeSalaries, string $sourceMode): string
@@ -411,13 +432,14 @@ class SalarySlipBuilder
         $hasMaster = false;
 
         foreach ($months as $ym) {
-            $line = $this->pickSheetLine($employeeSheets[$ym] ?? null, $sourceMode);
-            if ($line) {
-                if ($line->sheet?->status === 'approved') {
+            $lines = $this->pickSheetLines($employeeSheets[$ym] ?? [], $sourceMode);
+            if ($lines !== []) {
+                if ($this->linesSource($lines) === 'approved') {
                     $hasApproved = true;
                 } else {
                     $hasPending = true;
                 }
+
                 continue;
             }
             if ($sourceMode === 'auto' && $this->masterSalaryFor($employee, $employeeSalaries, $ym) > 0) {
@@ -438,16 +460,81 @@ class SalarySlipBuilder
         return 'none';
     }
 
-    private function pickSheetLine(?SalarySheetLine $line, string $sourceMode): ?SalarySheetLine
+    /** The month most of a sheet falls in. */
+    private function sheetMonth(SalarySheet $sheet): string
     {
-        if (! $line || ! $line->sheet) {
-            return null;
-        }
-        if ($sourceMode === 'approved_only' && $line->sheet->status !== 'approved') {
-            return null;
+        $start = $sheet->starts_on->copy()->startOfDay();
+        $end = $sheet->ends_on->copy()->startOfDay();
+        $days = max(0, (int) $start->diffInDays($end));
+
+        return $start->addDays(intdiv($days, 2))->format('Y-m');
+    }
+
+    /**
+     * Every sheet of the month that does not overlap another, such as two half-month sheets.
+     * Approved and newer sheets win an overlap.
+     *
+     * @param  list<SalarySheetLine>  $lines
+     * @return list<SalarySheetLine>
+     */
+    private function pickSheetLines(array $lines, string $sourceMode): array
+    {
+        $candidates = array_values(array_filter($lines, fn (SalarySheetLine $line) => $line->sheet
+            && ($sourceMode !== 'approved_only' || $line->sheet->status === 'approved')));
+        usort($candidates, fn (SalarySheetLine $a, SalarySheetLine $b) => [(int) ($b->sheet->status === 'approved'), (int) $b->salary_sheet_id]
+            <=> [(int) ($a->sheet->status === 'approved'), (int) $a->salary_sheet_id]);
+
+        $picked = [];
+        foreach ($candidates as $line) {
+            foreach ($picked as $taken) {
+                if ($line->sheet->starts_on->lte($taken->sheet->ends_on) && $line->sheet->ends_on->gte($taken->sheet->starts_on)) {
+                    continue 2;
+                }
+            }
+            $picked[] = $line;
         }
 
-        return $line;
+        usort($picked, fn (SalarySheetLine $a, SalarySheetLine $b) => $a->sheet->starts_on <=> $b->sheet->starts_on);
+
+        return $picked;
+    }
+
+    /**
+     * @param  list<SalarySheetLine>  $lines
+     */
+    private function linesSource(array $lines): string
+    {
+        foreach ($lines as $line) {
+            if ($line->sheet?->status !== 'approved') {
+                return 'pending';
+            }
+        }
+
+        return 'approved';
+    }
+
+    /**
+     * @param  list<SalarySheetLine>  $lines
+     * @param  array<string, PaymentBatchLine>  $batchMap
+     * @return array{0: ?Carbon, 1: ?Carbon}
+     */
+    private function linesDates(array $lines, array $batchMap): array
+    {
+        $batchDate = null;
+        $decidedDate = null;
+        foreach ($lines as $line) {
+            $decided = $line->sheet?->decided_at;
+            if ($decided && (! $decidedDate || $decided->gt($decidedDate))) {
+                $decidedDate = $decided->copy();
+            }
+            $batchLine = $batchMap[(int) $line->salary_sheet_id.'|'.(int) $line->employee_id] ?? null;
+            $batch = $batchLine?->batch?->scheduled_on;
+            if ($batch && (! $batchDate || $batch->gt($batchDate))) {
+                $batchDate = $batch->copy();
+            }
+        }
+
+        return [$batchDate, $decidedDate];
     }
 
     /**
@@ -459,7 +546,7 @@ class SalarySlipBuilder
             return 0.0;
         }
 
-        $monthEnd = Carbon::createFromFormat('Y-m', $ym)->endOfMonth();
+        $monthEnd = self::ym($ym)->endOfMonth();
         if ($employee->joining_date && $monthEnd->lt($employee->joining_date->copy()->startOfDay())) {
             return 0.0;
         }
@@ -470,7 +557,7 @@ class SalarySlipBuilder
     }
 
     /**
-     * @param  array<string, SalarySheetLine>  $employeeSheets
+     * @param  array<string, list<SalarySheetLine>>  $employeeSheets
      * @param  Collection<int, EmployeeSalary>  $employeeSalaries
      * @param  array<string, PaymentBatchLine>  $batchMap
      * @param  array<string, mixed>  $input
@@ -488,14 +575,12 @@ class SalarySlipBuilder
         array $input,
         array $overrides,
     ): array {
-        $monthStart = Carbon::createFromFormat('Y-m', $ym)->startOfMonth();
+        $monthStart = self::ym($ym)->startOfMonth();
         $monthEnd = $monthStart->copy()->endOfMonth();
-        $line = $this->pickSheetLine($employeeSheets[$ym] ?? null, $sourceMode);
+        $lines = $this->pickSheetLines($employeeSheets[$ym] ?? [], $sourceMode);
         $source = 'none';
 
-        $basic = 0;
-        $allowances = 0;
-        $otherBenefits = 0;
+        $gross = 0;
         $pf = 0;
         $tds = 0;
         $otherDeduction = 0;
@@ -507,65 +592,78 @@ class SalarySlipBuilder
         $otMinutes = 0;
         $lateMinutes = 0;
         $advance = 0;
+        $advanceLeft = [];
         $batchDate = null;
         $decidedDate = null;
 
-        if ($line && $line->sheet) {
-            $source = $line->sheet->status === 'approved' ? 'approved' : 'pending';
-            $decidedDate = $line->sheet->decided_at?->copy();
-            $batchLine = $batchMap[(int) $line->sheet->id.'|'.(int) $employee->id] ?? null;
-            $batchDate = $batchLine?->batch?->scheduled_on?->copy();
+        if ($lines !== []) {
+            $source = $this->linesSource($lines);
+            [$batchDate, $decidedDate] = $this->linesDates($lines, $batchMap);
 
-            $breakdown = is_array($line->breakdown) ? $line->breakdown : [];
-            $earned = SalarySheetMoney::up($line->earned);
-            $otPay = SalarySheetMoney::up($breakdown['overtime_pay'] ?? 0);
-            $adv = SalarySheetMoney::up($line->advance);
-            $ded = SalarySheetMoney::up($line->deductions);
+            foreach ($lines as $line) {
+                $breakdown = is_array($line->breakdown) ? $line->breakdown : [];
+                $adv = max(0, SalarySheetMoney::up($line->advance));
+                $extraDed = max(0, SalarySheetMoney::up($line->deductions));
+                $lineDed = $adv + $extraDed;
 
-            $basic = $earned;
-            $allowances = $otPay;
-
-            $extraDed = $ded;
-            foreach ((array) ($breakdown['deductions'] ?? []) as $item) {
-                $name = strtoupper(trim((string) ($item['name'] ?? '')));
-                $amt = SalarySheetMoney::up($item['amount'] ?? 0);
-                if (str_contains($name, 'PF')) {
-                    $pf += $amt;
-                    $extraDed = max(0, $extraDed - $amt);
-                } elseif (str_contains($name, 'TDS')) {
-                    $tds += $amt;
-                    $extraDed = max(0, $extraDed - $amt);
+                foreach ((array) ($breakdown['deductions'] ?? []) as $item) {
+                    $name = strtoupper(trim((string) ($item['name'] ?? '')));
+                    $amt = min($extraDed, max(0, SalarySheetMoney::up($item['amount'] ?? 0)));
+                    if (str_contains($name, 'PF')) {
+                        $pf += $amt;
+                        $extraDed -= $amt;
+                    } elseif (str_contains($name, 'TDS')) {
+                        $tds += $amt;
+                        $extraDed -= $amt;
+                    }
                 }
-            }
-            $otherDeduction = $adv + $extraDed;
 
-            // Keep Gross - Deductions mathematically locked to sheet line Net when Net was manually adjusted.
-            $rawNet = ($basic + $allowances + $otherBenefits) - ($pf + $tds + $otherDeduction);
-            $sheetNet = SalarySheetMoney::up($line->net);
-            $delta = $sheetNet - $rawNet;
-            if ($delta > 0) {
-                $otherBenefits += $delta;
-            } elseif ($delta < 0) {
-                $otherDeduction += abs($delta);
-            }
+                // Gross follows the saved net, so Net on the slip equals the sheet's net rupee for rupee.
+                $sheetNet = SalarySheetMoney::up($line->net);
+                $lineGross = $sheetNet + $lineDed;
+                $cut = (float) ($breakdown['computed_net'] ?? $line->net) - (float) $line->net;
+                if ($cut >= 1) {
+                    $adjusted = (int) round($cut);
+                    $lineGross += $adjusted;
+                    $extraDed += $adjusted;
+                }
 
-            [$paidDays, $lopDays] = $this->countPaidAndLopDays($line);
-            $attendedMinutes = (int) $line->attended_minutes;
-            $otMinutes = (int) $line->ot_minutes;
-            $lateMinutes = (int) $line->late_minutes;
-            $advance = $adv;
+                $gross += max(0, $lineGross);
+                $advance += $adv;
+                $otherDeduction += $extraDed;
+
+                foreach ((array) ($breakdown['advances'] ?? []) as $row) {
+                    $id = (int) ($row['advance_id'] ?? 0);
+                    if ($id > 0) {
+                        $advanceLeft[$id] = (float) ($row['remaining'] ?? 0);
+                    }
+                }
+
+                [$paid, $lop] = $this->countPaidAndLopDays($line);
+                $paidDays += $paid;
+                $lopDays += $lop;
+                $attendedMinutes += (int) $line->attended_minutes;
+                $otMinutes += (int) $line->ot_minutes;
+                $lateMinutes += (int) $line->late_minutes;
+            }
         } elseif ($sourceMode === 'auto') {
             $master = $this->masterSalaryFor($employee, $employeeSalaries, $ym);
             if ($master > 0) {
                 $source = 'master';
-                $basic = SalarySheetMoney::up($master);
+                $gross = max(0, SalarySheetMoney::up($master));
                 $paidDays = (float) $monthStart->daysInMonth;
                 $lopDays = 0.0;
             }
         }
 
+        if (isset($overrides['gross']) && is_numeric($overrides['gross'])) {
+            $gross = $this->overrideInt($overrides, 'gross', $gross);
+        }
+        [$basic, $allowances, $otherBenefits] = SalarySlipRatio::split($gross);
+
         // Apply optional single-employee overrides from inline editor.
         if ($overrides !== []) {
+            $advance = $this->overrideInt($overrides, 'advance', $advance);
             $basic = $this->overrideInt($overrides, 'basic', $basic);
             $allowances = $this->overrideInt($overrides, 'allowances', $allowances);
             $otherBenefits = $this->overrideInt($overrides, 'other_benefits', $otherBenefits);
@@ -583,7 +681,7 @@ class SalarySlipBuilder
         }
 
         $grossEarnings = $basic + $allowances + $otherBenefits;
-        $totalDeductions = $pf + $tds + $otherDeduction;
+        $totalDeductions = $pf + $tds + $advance + $otherDeduction;
         $totalReimbursements = $reimb1 + $reimb2;
         $netPayable = max(0, $grossEarnings - $totalDeductions + $totalReimbursements);
 
@@ -607,8 +705,6 @@ class SalarySlipBuilder
         $designation = $this->resolveDesignation($employee, $overrides['designation'] ?? ($input['designation'] ?? null));
         $pfNumber = $this->resolveCustomCode($employee, ['PF', 'PF_NO', 'PF_NUMBER'], $overrides['pf_number'] ?? null) ?: '-';
         $uanNumber = $this->resolveCustomCode($employee, ['UAN', 'UAN_NO', 'UAN_NUMBER'], $overrides['uan_number'] ?? null) ?: '-';
-
-        $bank = $employee->activeBankAccount;
 
         return [
             'kind' => 'single',
@@ -643,6 +739,8 @@ class SalarySlipBuilder
             'deductions' => [
                 'pf' => $pf,
                 'tds' => $tds,
+                'advance' => $advance,
+                'advance_left' => $advance > 0 && $advanceLeft !== [] ? max(0, SalarySheetMoney::up(array_sum($advanceLeft))) : null,
                 'other' => $otherDeduction,
                 'total' => $totalDeductions,
             ],
@@ -655,10 +753,7 @@ class SalarySlipBuilder
                 'mode' => $mode,
                 'bank' => $bankAmt,
                 'cash' => $cashAmt,
-                'bank_name' => $bank ? BankName::orFromIfsc($bank->bank_name, $bank->ifsc) : '',
-                'ifsc' => (string) ($bank?->ifsc ?? ''),
-                'account_masked' => (string) ($bank?->masked_account ?? ''),
-            ],
+            ] + $this->bankDetails($employee),
             'net_payable' => $netPayable,
             'net_words' => AmountInWords::rupees($netPayable),
             'meta' => [
@@ -666,13 +761,14 @@ class SalarySlipBuilder
                 'ot_minutes' => $otMinutes,
                 'late_minutes' => $lateMinutes,
                 'advance' => $advance,
+                'sheets' => count($lines),
             ],
         ];
     }
 
     /**
      * @param  list<string>  $months
-     * @param  array<string, SalarySheetLine>  $employeeSheets
+     * @param  array<string, list<SalarySheetLine>>  $employeeSheets
      * @param  Collection<int, EmployeeSalary>  $employeeSalaries
      * @param  array<string, PaymentBatchLine>  $batchMap
      * @param  array<string, mixed>  $input
@@ -694,10 +790,10 @@ class SalarySlipBuilder
         $issueDate = $this->parseDateSafe($issueInput) ?? now();
 
         $designation = $this->resolveDesignation($employee, $overrides['designation'] ?? ($input['designation'] ?? null));
-        $lastMonth = Carbon::createFromFormat('Y-m', $months[count($months) - 1])->endOfMonth();
         $durationText = trim((string) ($overrides['duration_text'] ?? ($input['duration_text'] ?? '')));
         if ($durationText === '') {
-            $durationText = $this->tenureLabel($employee->joining_date, $lastMonth);
+            $span = count($months);
+            $durationText = 'Last '.$span.' '.($span === 1 ? 'Month' : 'Months');
         }
 
         $rowOverrides = is_array($overrides['rows'] ?? null) ? $overrides['rows'] : [];
@@ -706,20 +802,18 @@ class SalarySlipBuilder
         $sr = 1;
 
         foreach ($months as $ym) {
-            $monthStart = Carbon::createFromFormat('Y-m', $ym)->startOfMonth();
+            $monthStart = self::ym($ym)->startOfMonth();
             $monthEnd = $monthStart->copy()->endOfMonth();
-            $line = $this->pickSheetLine($employeeSheets[$ym] ?? null, $sourceMode);
+            $lines = $this->pickSheetLines($employeeSheets[$ym] ?? [], $sourceMode);
             $source = 'none';
             $amount = 0;
             $batchDate = null;
             $decidedDate = null;
 
-            if ($line && $line->sheet) {
-                $source = $line->sheet->status === 'approved' ? 'approved' : 'pending';
-                $amount = max(0, SalarySheetMoney::up($line->net));
-                $decidedDate = $line->sheet->decided_at?->copy();
-                $batchLine = $batchMap[(int) $line->sheet->id.'|'.(int) $employee->id] ?? null;
-                $batchDate = $batchLine?->batch?->scheduled_on?->copy();
+            if ($lines !== []) {
+                $source = $this->linesSource($lines);
+                [$batchDate, $decidedDate] = $this->linesDates($lines, $batchMap);
+                $amount = max(0, array_sum(array_map(fn (SalarySheetLine $line) => SalarySheetMoney::up($line->net), $lines)));
             } elseif ($sourceMode === 'auto') {
                 $master = $this->masterSalaryFor($employee, $employeeSalaries, $ym);
                 if ($master > 0) {
@@ -764,8 +858,8 @@ class SalarySlipBuilder
         $salutation = strtolower((string) $employee->gender) === 'female' ? 'Ms.' : 'Mr.';
         $count = count($rows);
         $countWord = AmountInWords::monthCountWord($count);
-        $startLabel = Carbon::createFromFormat('Y-m', $months[0])->format('M-Y');
-        $endLabel = Carbon::createFromFormat('Y-m', $months[$count - 1])->format('M-Y');
+        $startLabel = self::ym($months[0])->format('M-Y');
+        $endLabel = self::ym($months[$count - 1])->format('M-Y');
         $sectionHeading = trim((string) ($overrides['section_heading'] ?? ''));
         if ($sectionHeading === '') {
             $sectionHeading = $count === 12
@@ -856,9 +950,37 @@ class SalarySlipBuilder
             return 'CHEQUE';
         }
 
-        $bank = $employee->activeBankAccount;
+        return $this->bankReady($employee) ? 'TRANSFER' : 'CASH';
+    }
 
-        return ($bank && filled($bank->account_number) && filled($bank->ifsc)) ? 'TRANSFER' : 'CASH';
+    private function bankReady(Employee $employee): bool
+    {
+        return BankName::accountReady($employee->activeBankAccount);
+    }
+
+    /** The payout account prints only for someone allowed to see bank details. */
+    private function showsBank(User $user): bool
+    {
+        return $user->hasAnyPermission(['employee_bank.view', 'employee_bank.create', 'employee_bank.edit', 'bank_accounts.view', 'bank_accounts.manage']);
+    }
+
+    /**
+     * @return array{show_bank: bool, has_bank: bool, bank_name: string, ifsc: string, account_number: string, account_masked: string, beneficiary: string}
+     */
+    private function bankDetails(Employee $employee, bool $visible = true): array
+    {
+        $bank = $visible ? $employee->activeBankAccount : null;
+        $number = $bank ? (string) $bank->account_number : '';
+
+        return [
+            'show_bank' => $visible,
+            'has_bank' => $visible && $this->bankReady($employee),
+            'bank_name' => $bank ? BankName::orFromIfsc($bank->bank_name, $bank->ifsc) : '',
+            'ifsc' => strtoupper((string) ($bank?->ifsc ?? '')),
+            'account_number' => $number,
+            'account_masked' => $bank ? 'XXXXXX'.($bank->account_last4 ?: substr($number, -4)) : '',
+            'beneficiary' => (string) ($bank?->beneficiary_name ?? ''),
+        ];
     }
 
     private function resolveDesignation(Employee $employee, mixed $override): string
@@ -903,31 +1025,6 @@ class SalarySlipBuilder
         }
 
         return '';
-    }
-
-    private function tenureLabel(?Carbon $joining, Carbon $until): string
-    {
-        if (! $joining) {
-            return 'Last 1 Year';
-        }
-        if ($joining->gt($until)) {
-            return 'Current Period';
-        }
-
-        $diff = $joining->diff($until);
-        $years = (int) $diff->y;
-        $months = (int) $diff->m;
-
-        if ($years >= 1 && $months === 0) {
-            return 'Last '.$years.' '.($years === 1 ? 'Year' : 'Years');
-        }
-        if ($years >= 1) {
-            return 'Last '.$years.' '.($years === 1 ? 'Year' : 'Years').' '.$months.' '.($months === 1 ? 'Month' : 'Months');
-        }
-
-        $totalMonths = max(1, $months);
-
-        return 'Last '.$totalMonths.' '.($totalMonths === 1 ? 'Month' : 'Months');
     }
 
     private function parseDateSafe(mixed $value): ?Carbon

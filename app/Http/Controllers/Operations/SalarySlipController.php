@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\SalarySheet;
 use App\Services\Operations\SalarySlipBuilder;
 use App\Services\Operations\SalarySlipExporter;
 use App\Support\PayAccess;
@@ -39,6 +40,23 @@ class SalarySlipController extends Controller
             ? (int) ($departments->first()->id ?? 0)
             : (int) $request->input('department_id', $departments->first()?->id ?? 0);
 
+        // Opened from a salary sheet: pick that sheet's month and people.
+        $fromSheet = (int) $request->input('salary_sheet_id', 0) > 0
+            ? SalarySheet::query()->where('company_id', $this->companyId())
+                ->whereIn('status', ['approved', 'pending'])
+                ->find((int) $request->input('salary_sheet_id'))
+            : null;
+        $sheetPeople = [];
+        if ($fromSheet) {
+            $request->merge(['month' => $fromSheet->starts_on->format('Y-m'), 'mode' => 'single']);
+            if (! $selfOnly) {
+                $sheetPeople = $fromSheet->lines()->pluck('employee_id')->map(fn ($id) => (int) $id)->all();
+                $selectedDepartment = $fromSheet->department_id && $departments->contains('id', $fromSheet->department_id)
+                    ? (int) $fromSheet->department_id
+                    : 0;
+            }
+        }
+
         if (! $selfOnly && $selectedDepartment > 0) {
             abort_unless(Department::query()->visibleTo($user)->whereKey($selectedDepartment)->exists(), 403);
         }
@@ -66,6 +84,8 @@ class SalarySlipController extends Controller
         $requestedEmployeeId = (int) $request->input('employee_id', 0);
         if ($selfOnly) {
             $defaultSelectedIds = $people->pluck('id')->map(fn ($id) => (int) $id)->all();
+        } elseif ($sheetPeople !== []) {
+            $defaultSelectedIds = $people->whereIn('id', $sheetPeople)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         } elseif ($requestedEmployeeId > 0 && $people->contains('id', $requestedEmployeeId)) {
             $defaultSelectedIds = [$requestedEmployeeId];
         } else {
@@ -249,6 +269,10 @@ class SalarySlipController extends Controller
             }
         } elseif (is_array($data['overrides'] ?? null)) {
             $overrides = $data['overrides'];
+        }
+        if ($selfOnly) {
+            $overrides = [];
+            unset($data['designation'], $data['duration_text']);
         }
         $data['overrides'] = $overrides;
         $data['letterhead'] = $request->has('letterhead') ? $request->boolean('letterhead') : true;

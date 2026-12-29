@@ -26,7 +26,7 @@ class AdvanceController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorizeAny('advances.view', 'advances.decide', 'salary.manage');
+        $this->authorizeAny('advances.view', 'advances.manage', 'advances.decide', 'salary.manage');
         $partial = $request->ajax() || $request->boolean('partial');
         $employeeIds = $this->activeEmployees()->pluck('id');
 
@@ -72,7 +72,7 @@ class AdvanceController extends Controller
     {
         $user = $request->user();
         $canManage = $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage');
-        abort_unless($canManage || PayAccess::ownEmployeeId($user), 403);
+        abort_unless($canManage || ($user->hasAnyPermission(['advances.view', 'advances.decide']) && PayAccess::ownEmployeeId($user)), 403);
         $data = $request->validate([
             'employee_id' => ['required', 'integer'],
             'title' => ['required', 'string', 'max:120'],
@@ -182,6 +182,7 @@ class AdvanceController extends Controller
 
         $advance->update(['status' => 'closed']);
         $this->recoveries->recordAdvanceEvent($advance, 'closed', $request->user()->id);
+        $this->recoveries->replanEmployee((int) $advance->employee_id, $request->user()->id);
 
         $message = 'Advance closed. It will not be deducted from salary.';
         if ($request->expectsJson()) {
@@ -227,6 +228,9 @@ class AdvanceController extends Controller
         ]);
         $advance->load(['employee', 'author', 'decider']);
         $this->recoveries->recordAdvanceEvent($advance, $status === 'active' ? 'approved' : 'rejected', $request->user()->id, $reason);
+        if ($status === 'active') {
+            $this->recoveries->replanEmployee((int) $advance->employee_id, $request->user()->id);
+        }
         $this->notify($advance, $status === 'active' ? 'approved' : 'rejected', $request->user()->id);
 
         $message = $status === 'active' ? 'Advance approved.' : 'Advance rejected.';

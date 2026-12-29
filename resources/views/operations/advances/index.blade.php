@@ -6,6 +6,9 @@
             <h1>{{ __('Advances & Deductions') }}</h1>
             <p>Create an advance request. The accountant approves it, or rejects it with a reason. Only approved advances deduct from salary.</p>
         </div>
+        <div class="ac">
+            <a class="btn" href="{{ route('advances.records') }}">{{ __('Advance records') }}</a>
+        </div>
     </div>
 
     @include('operations.errors')

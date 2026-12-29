@@ -246,9 +246,9 @@ class EmployeeController extends Controller
             'activeBank' => $employee->activeBankAccount,
             'attendanceRows' => $attendanceRows,
             'advanceHistory' => (
-                $user->hasAnyPermission(['advances.view', 'advances.decide', 'salary.view', 'salary.manage'])
+                $user->hasAnyPermission(['advances.view', 'advances.manage', 'advances.decide', 'salary.view', 'salary.manage'])
                 && (
-                    ! $user->hasRole('employee')
+                    ! \App\Support\PayAccess::staffLogin($user)
                     || (int) $user->employee?->id === (int) $employee->id
                     || $user->hasAnyPermission(['advances.manage', 'advances.decide', 'salary.manage'])
                 )

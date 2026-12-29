@@ -284,9 +284,9 @@
                         <div class="cb">
                             <div class="g c2">
                                 <x-text-field name="beneficiary_name" :label="__('Beneficiary')" :value="old('beneficiary_name', $activeBank?->beneficiary_name ?? '')" :placeholder="$employee?->full_name ?: __('Account holder name')" />
-                                <x-text-field name="bank_name" :label="__('Bank')" :value="old('bank_name', $activeBank?->bank_name ?? '')" />
+                                <x-text-field name="bank_name" :label="__('Bank')" :value="old('bank_name', $activeBank ? \App\Support\BankName::orFromIfsc($activeBank->bank_name, $activeBank->ifsc) : '')" :placeholder="__('Filled from IFSC when blank')" />
                                 <x-text-field name="account_number" :label="__('Account number')" :value="old('account_number', $activeBank?->account_number ?? '')" />
-                                <x-text-field name="ifsc" :label="__('IFSC')" :value="old('ifsc', $activeBank?->ifsc ?? '')" />
+                                <x-text-field name="ifsc" :label="__('IFSC')" :value="old('ifsc', $activeBank?->ifsc ?? '')" :placeholder="__('Optional for Kotak')" />
                                 <x-text-field name="branch_name" :label="__('Branch')" :value="old('branch_name', $activeBank?->branch_name ?? '')" />
                                 <x-text-field name="effective_from" :label="__('Effective from')" type="date" :value="old('effective_from', optional($activeBank?->effective_from)->toDateString() ?? '')" />
                             </div>

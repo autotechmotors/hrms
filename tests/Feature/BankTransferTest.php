@@ -287,7 +287,7 @@ class BankTransferTest extends TestCase
             $this->assertSame('AMOUNT', $ws->getCell('B2')->getValue());
             $this->assertSame('TXN DATE', $ws->getCell('C2')->getValue());
             $this->assertSame('SENDING CUSTOMER AC NO', $ws->getCell('D2')->getValue());
-            $this->assertNull($ws->getCell('E2')->getValue());
+            $this->assertSame('BENEFICIARY BRANCH IFSC', $ws->getCell('E2')->getValue());
             $this->assertSame('BENEFICIARY AC TYPE', $ws->getCell('F2')->getValue());
             $this->assertSame('BENEFICIARY AC NO', $ws->getCell('G2')->getValue());
             $this->assertSame('BENEFICIARY NAME', $ws->getCell('H2')->getValue());
@@ -300,6 +300,7 @@ class BankTransferTest extends TestCase
             $this->assertSame(20000.0, (float) $ws->getCell('B3')->getValue());
             $this->assertSame('18.11.26', $ws->getCell('C3')->getValue());
             $this->assertSame('5555522221', (string) $ws->getCell('D3')->getValue());
+            $this->assertSame('KKBK0000841', $ws->getCell('E3')->getValue());
             $this->assertSame('SAVING', $ws->getCell('F3')->getValue());
             $this->assertSame('004549145666', (string) $ws->getCell('G3')->getValue());
             $this->assertSame('Pankaj Ashok Saste', $ws->getCell('H3')->getValue());

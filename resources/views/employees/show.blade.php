@@ -391,7 +391,7 @@
                                         __('Beneficiary').': '.($account->beneficiary_name ?: '—'),
                                         __('Bank').': '.$bankName,
                                         __('Account').': '.$accountNumber,
-                                        __('IFSC').': '.$account->ifsc,
+                                        filled($account->ifsc) ? __('IFSC').': '.$account->ifsc : null,
                                         $account->branch_name ? __('Branch').': '.$account->branch_name : null,
                                         __('Effective from').': '.$account->effective_from->format('d M Y'),
                                         __('Status').': '.($account->is_active ? __('Active') : __('Historical')),
@@ -403,7 +403,7 @@
                                         <span class="b {{ $account->is_active ? 'ok' : '' }}">{{ $account->is_active ? __('Active') : __('Historical') }}</span>
                                     </div>
                                     <span>{{ $account->masked_account }}</span>
-                                    <small>{{ $account->ifsc }} · from {{ $account->effective_from->format('d M Y') }}</small>
+                                    <small>@if(filled($account->ifsc)){{ $account->ifsc }} · @endif from {{ $account->effective_from->format('d M Y') }}</small>
                                     @if($account->beneficiary_name)
                                         <small>{{ __('Beneficiary') }}: {{ $account->beneficiary_name }}</small>
                                     @endif
@@ -568,10 +568,10 @@
                     @if($activeBank)
                         <p class="ef-hint">{{ __('Saving creates the new active account and keeps the previous one in history.') }}</p>
                     @endif
-                    <x-text-field name="beneficiary_name" :label="__('Beneficiary')" :value="$activeBank?->beneficiary_name" required />
-                    <x-text-field name="bank_name" :label="__('Bank')" :value="$activeBank?->bank_name" required />
+                    <x-text-field name="beneficiary_name" :label="__('Beneficiary')" :value="$activeBank?->beneficiary_name ?: $employee->full_name" required />
+                    <x-text-field name="bank_name" :label="__('Bank')" :value="$activeBank?->bank_name" :placeholder="__('Filled from IFSC when blank')" />
                     <x-text-field name="account_number" :label="__('Account number')" :value="$activeBank?->account_number" required />
-                    <x-text-field name="ifsc" :label="__('IFSC')" :value="$activeBank?->ifsc" required />
+                    <x-text-field name="ifsc" :label="__('IFSC')" :value="$activeBank?->ifsc" required data-ifsc-kotak-optional :placeholder="__('Optional for Kotak')" />
                     <x-text-field name="effective_from" :label="__('Effective from')" type="date" :value="optional($activeBank?->effective_from)->toDateString() ?: now()->toDateString()" required />
                 </div>
                 <div class="modal-footer">

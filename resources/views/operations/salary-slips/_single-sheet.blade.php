@@ -62,6 +62,19 @@
                 @if($emp['department'] !== '—')
                     <span class="ss-dept-tag">Department: {{ $emp['department'] }}</span>
                 @endif
+                @if(! empty($pay['show_bank']))
+                    <div class="ss-bank-box">
+                        @if($pay['has_bank'])
+                            <div>Bank: {{ $pay['bank_name'] ?: '—' }}</div>
+                            <div>A/C No: {{ $pay['account_number'] }}</div>
+                            @if(filled($pay['ifsc']))
+                                <div>IFSC: {{ $pay['ifsc'] }}</div>
+                            @endif
+                        @else
+                            <div>Bank: Not available</div>
+                        @endif
+                    </div>
+                @endif
             </td>
         </tr>
         <tr>
@@ -85,13 +98,21 @@
         </tr>
         <tr>
             <td>Allowances</td>
-            <td colspan="2" class="c">{{ $earn['allowances'] > 0 ? '' : '' }}@if($earn['allowances'] > 0){!! $rsMoney($earn['allowances']) !!}@else &nbsp; @endif</td>
+            <td colspan="2" class="c">{!! $rsMoney($earn['allowances']) !!}</td>
             <td>TDS</td>
             <td colspan="2" class="c">{!! $rsMoney($ded['tds']) !!}</td>
         </tr>
         <tr>
             <td>Other Benefits</td>
-            <td colspan="2" class="c">@if($earn['other_benefits'] > 0){!! $rsMoney($earn['other_benefits']) !!}@else &nbsp; @endif</td>
+            <td colspan="2" class="c">{!! $rsMoney($earn['other_benefits']) !!}</td>
+            @if(($ded['advance'] ?? 0) > 0)
+                <td>Advance</td>
+                <td colspan="2" class="c">{!! $rsMoney($ded['advance']) !!}</td>
+            </tr>
+            <tr>
+                <td>&nbsp;</td>
+                <td colspan="2" class="c">&nbsp;</td>
+            @endif
             <td>Other Deduction</td>
             <td colspan="2" class="c">{!! $rsMoney($ded['other']) !!}</td>
         </tr>
@@ -121,7 +142,7 @@
         <tr class="ss-xls-bold">
             <td>Total Reimbursements</td>
             <td colspan="2" class="c">{!! $rsMoney($reimb['total']) !!}</td>
-            <td colspan="3">&nbsp;</td>
+            <td colspan="3">@if(! empty($ded['advance_left']))Advance Balance Left: {!! $rsMoney($ded['advance_left']) !!}@else Payment Mode: {{ $pay['mode'] }}@endif</td>
         </tr>
 
         <tr class="ss-xls-netbar">

@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\AccessScope;
 use App\Services\NumberSequenceService;
 use App\Services\Workspace;
+use App\Support\BankName;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -497,16 +498,20 @@ class EmployeeService
         }
 
         $bank['beneficiary_name'] = trim((string) ($bank['beneficiary_name'] ?? '')) ?: trim((string) $fallbackBeneficiary);
+        $ifsc = strtoupper(preg_replace('/\s+/', '', (string) ($bank['ifsc'] ?? '')) ?? '');
 
-        if (blank($bank['account_number'] ?? null) || blank($bank['bank_name'] ?? null) || blank($bank['ifsc'] ?? null) || blank($bank['beneficiary_name'])) {
+        if (blank($bank['account_number'] ?? null)
+            || ($ifsc === '' && ! BankName::ifscOptional($bank['bank_name'] ?? null))
+            || blank($bank['beneficiary_name'])) {
             return null;
         }
 
         $number = preg_replace('/\s+/', '', (string) $bank['account_number']) ?? '';
         $bank['account_number'] = $number;
         $bank['account_last4'] = substr($number, -4);
-        $bank['ifsc'] = strtoupper((string) $bank['ifsc']);
-        $bank['effective_from'] = $bank['effective_from'] ?: now()->toDateString();
+        $bank['ifsc'] = $ifsc;
+        $bank['bank_name'] = BankName::toStore($bank['bank_name'] ?? null, $ifsc);
+        $bank['effective_from'] = ($bank['effective_from'] ?? null) ?: now()->toDateString();
 
         return $bank;
     }
