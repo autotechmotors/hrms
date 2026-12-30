@@ -3,9 +3,10 @@
     $usable = $gatePass->isUsable();
     $isPending = $gatePass->isPending();
     $isRejected = $gatePass->isRejected();
-    $isVoid = ! $usable && ! $isPending && ! $isRejected;
-    $state = $usable ? 'approved' : ($isPending ? 'pending' : ($isRejected ? 'rejected' : 'expired'));
-    $stateLabel = ['approved' => 'APPROVED', 'pending' => 'PENDING', 'rejected' => 'REJECTED', 'expired' => 'EXPIRED'][$state];
+    $isCancelled = $gatePass->isCancelled();
+    $isVoid = ! $usable && ! $isPending && ! $isRejected && ! $isCancelled;
+    $state = $usable ? 'approved' : ($isPending ? 'pending' : ($isRejected ? 'rejected' : ($isCancelled ? 'rejected' : 'expired')));
+    $stateLabel = ['approved' => 'APPROVED', 'pending' => 'PENDING', 'rejected' => $isCancelled ? 'CANCELLED' : 'REJECTED', 'expired' => 'EXPIRED'][$state];
     $manager = $employee?->manager;
     $actorName = $isPending ? ($manager?->full_name ?? 'Admin') : ($gatePass->decider?->name ?? '—');
     $actorLabel = $isRejected ? 'REJECTED BY' : ($isPending ? 'WAITING FOR APPROVAL' : 'APPROVED BY');
@@ -118,6 +119,8 @@
                 <p class="pass-warning">{{ $gatePass->isOpenOuting() ? 'Expired while still out. Clock-in starts from the next punch. No return today is half-day early leave.' : 'This Gate Pass has expired and is no longer valid.' }}</p>
             @elseif($isRejected)
                 <p class="pass-warning">{{ $gatePass->decision_note ? 'Reason: '.$gatePass->decision_note : 'This Gate Pass request was rejected. OUT machine was not opened.' }}</p>
+            @elseif($isCancelled)
+                <p class="pass-warning">{{ $gatePass->decision_note ? 'Reason: '.$gatePass->decision_note : 'This Gate Pass was cancelled. OUT lock follows Settings again.' }}</p>
             @elseif($isPending)
                 <p class="pass-warning">Parent must approve before this person can punch OUT on the gate machine.</p>
             @elseif($usable)
@@ -129,15 +132,16 @@
     @php
         $canEditPass = auth()->user()->canEditGatePass($gatePass);
         $canDeletePass = auth()->user()->canDeleteGatePass($gatePass);
+        $canCancelPass = auth()->user()->canCancelGatePass($gatePass);
     @endphp
-    @if($canDecide || $usable || $canEditPass || $canDeletePass)
+    @if($canDecide || $usable || $canEditPass || $canDeletePass || $canCancelPass)
         <div class="page-actions-bar {{ $canDecide ? 'pass-bar-decide' : 'pass-bar-usable' }}">
             @if($canDecide)
                 <button class="act-btn act-btn-success" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="approve" data-action="{{ route('gate-passes.approve', $gatePass) }}" data-preview="{{ route('gate-passes.cutoff.preview', $gatePass) }}" data-personal="{{ $gatePass->isOfficeWork() ? 0 : 1 }}" data-name="{{ $employee?->full_name }}">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
                     Approve
                 </button>
-                <form method="post" action="{{ route('gate-passes.reject', $gatePass) }}" data-confirm="{{ __('Reject this Gate Pass? The employee is notified and the OUT machine stays closed.') }}">
+                <form method="post" action="{{ route('gate-passes.reject', $gatePass) }}" data-confirm="{{ __('Reject this Gate Pass? The employee is notified and the OUT machine stays closed.') }}" data-live="1" class="gp-show-reject">
                     @csrf
                     <input type="text" name="decision_note" class="pass-reject-note" required minlength="3" maxlength="500" placeholder="{{ __('Reject reason') }}" value="{{ old('decision_note') }}">
                     <button class="act-btn act-btn-light act-btn-danger-text" type="submit">
@@ -154,9 +158,29 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V4h10v5M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/></svg>
                 </button>
             @endif
-            @include('operations.gate-passes._actions', ['row' => $gatePass, 'canDecide' => false, 'live' => false, 'variant' => 'bar'])
+            @include('operations.gate-passes._actions', ['row' => $gatePass, 'canDecide' => false, 'live' => true, 'variant' => 'bar'])
         </div>
     @endif
-    @include('operations.gate-passes._edit-modal')
+    @include('operations.gate-passes._edit-modal', ['live' => true])
     @include('operations.gate-passes._approve-modal')
+    <div class="modal fade" id="gateCancelModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form class="modal-content" method="post" id="gateCancelForm" action="#" data-live="1">
+                @csrf
+                <div class="modal-header">
+                    <h5 class="modal-title">{{ __('Cancel Gate Pass') }}</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                </div>
+                <div class="modal-body lv-modal-body">
+                    <p class="lv-modal-help" id="gateCancelName"></p>
+                    <label class="form-label">{{ __('Reason') }}</label>
+                    <textarea class="in w-100" name="decision_note" id="gateCancelNote" maxlength="500" rows="3"></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Keep pass') }}</button>
+                    <button type="submit" class="btn pr">{{ __('Cancel pass') }}</button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>

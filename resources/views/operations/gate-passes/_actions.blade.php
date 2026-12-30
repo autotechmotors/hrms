@@ -2,6 +2,7 @@
     $actor = auth()->user();
     $canEdit = $actor->canEditGatePass($row);
     $canDelete = $actor->canDeleteGatePass($row);
+    $canCancel = $actor->canCancelGatePass($row);
     $canDecideRow = ($decide ?? true)
         && ($canDecide ?? false)
         && $row->isPending()
@@ -21,7 +22,7 @@
         ? __('Delete :number and close OUT machine access? This cannot be undone.', ['number' => $row->number])
         : __('Delete :number? This cannot be undone.', ['number' => $row->number]);
 @endphp
-@if($canDecideRow || $canCutoff || $canEdit || $canDelete)
+@if($canDecideRow || $canCutoff || $canEdit || $canDelete || $canCancel)
     <div class="{{ $wrap }}">
         @if($canCutoff)
             <button class="{{ $bar ? 'act-btn act-btn-light' : 'btn sm' }}" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="change" data-action="{{ route('gate-passes.cutoff', $row) }}" data-preview="{{ route('gate-passes.cutoff.preview', $row) }}" data-personal="1" data-no-cutoff="{{ $row->no_cutoff ? 1 : 0 }}" data-name="{{ $row->employee?->full_name }}">{{ $row->no_cutoff ? __('No cutoff') : __('Cutoff') }}</button>
@@ -54,6 +55,16 @@
                     <x-i name="pen" :size="14" />
                 @endif
             </button>
+        @endif
+        @if($canCancel)
+            <button
+                class="{{ $bar ? 'act-btn act-btn-light' : 'btn sm' }}"
+                type="button"
+                data-bs-toggle="modal"
+                data-bs-target="#gateCancelModal"
+                data-action="{{ route('gate-passes.cancel', $row) }}"
+                data-name="{{ $row->number }} · {{ $row->employee?->full_name }}"
+            >{{ __('Cancel pass') }}</button>
         @endif
         @if($canDelete)
             <form method="post" action="{{ route('gate-passes.destroy', $row) }}" class="gp-row-delete" data-confirm="{{ $deleteConfirm }}" @if($live) data-live="1" @endif>

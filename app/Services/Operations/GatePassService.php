@@ -150,6 +150,7 @@ class GatePassService
         }
 
         $minutes = (int) $data['duration_minutes'];
+        $wasApproved = $pass->isApproved();
         $pass->update([
             'out_time' => $data['out_time'],
             'duration_minutes' => $minutes,
@@ -160,7 +161,45 @@ class GatePassService
             'expires_at' => GatePass::calculateExpiresAt($pass->date->toDateString(), $data['out_time'], $minutes),
         ]);
 
+        $pass = $pass->fresh(['employee.department', 'decider', 'creator']);
+        if ($wasApproved) {
+            if ($pass->expires_at?->lte(now())) {
+                $pass->update(['status' => GatePass::STATUS_EXPIRED]);
+                $this->access->revoke($pass->fresh(), 'Edited. The pass time is over. OUT machine access removed.');
+            } else {
+                $this->access->grant($pass);
+            }
+            if ($pass->employee) {
+                app(AttendanceCalculator::class)->recalculate($pass->employee, $pass->date->copy()->timezone('Asia/Kolkata'));
+            }
+        }
+
         return $pass->fresh(['employee.department', 'decider', 'creator']);
+    }
+
+    public function cancel(User $actor, GatePass $pass, ?string $note = null): GatePass
+    {
+        if (! $actor->canCancelGatePass($pass)) {
+            abort(403);
+        }
+
+        $note = trim((string) $note);
+        $pass->update([
+            'status' => GatePass::STATUS_CANCELLED,
+            'decided_by' => $actor->id,
+            'decided_at' => now(),
+            'decision_note' => $note !== '' ? $note : 'Cancelled by Super Admin.',
+            'machine_status' => 'revoked',
+            'machine_note' => 'Cancelled. OUT machine access removed.',
+        ]);
+
+        $pass = $this->access->revoke($pass->fresh(['employee.department', 'decider']), 'Cancelled. OUT machine access removed.');
+        if ($pass->employee) {
+            app(AttendanceCalculator::class)->recalculate($pass->employee, $pass->date->copy()->timezone('Asia/Kolkata'));
+        }
+        $this->notify($pass, 'cancelled');
+
+        return $pass;
     }
 
     public function delete(User $actor, GatePass $pass): void
@@ -169,11 +208,20 @@ class GatePassService
             abort(403);
         }
 
-        if ($pass->isApproved()) {
+        $employee = $pass->employee;
+        $date = $pass->date?->copy();
+        if ($pass->isApproved() || $pass->isActive() || $pass->machine_status === 'ready' || $pass->machine_status === 'queued') {
             $this->access->revoke($pass, 'Deleted. OUT machine access removed.');
         }
 
         $pass->delete();
+
+        if ($employee) {
+            app(\App\Services\Devices\FaceAccess::class)->syncNow($employee->fresh());
+            if ($date) {
+                app(AttendanceCalculator::class)->recalculate($employee, $date->timezone('Asia/Kolkata'));
+            }
+        }
     }
 
     /**

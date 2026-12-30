@@ -59,6 +59,14 @@ class GatePassAccess
 
         if ($employee && ! $this->syncDoor($employee)) {
             $pass->update(['machine_note' => 'Approved. The OUT terminal did not answer. HRMS tries again every minute until '.$pass->expires_at?->format('h:i A').'.']);
+        } elseif ($employee) {
+            $allow = app(FaceAccess::class)->allowsFace($employee->fresh(), now()->timezone('Asia/Kolkata'));
+            $pass->update([
+                'machine_status' => $allow ? 'ready' : ($pass->machine_status ?: 'queued'),
+                'machine_note' => $allow
+                    ? 'Approved. OUT machine is open until '.$pass->expires_at?->format('h:i A').'.'
+                    : 'Approved. OUT opens at '.$pass->formatted_out_time.' until '.$pass->expires_at?->format('h:i A').'.',
+            ]);
         }
 
         return $pass->fresh();
@@ -68,7 +76,7 @@ class GatePassAccess
     private function syncDoor(Employee $employee): bool
     {
         try {
-            app(FaceAccess::class)->sync($employee);
+            app(FaceAccess::class)->syncNow($employee->fresh());
 
             return true;
         } catch (\Throwable $exception) {
@@ -141,7 +149,7 @@ class GatePassAccess
             ->where('employee_id', $employee->id)
             ->whereNotNull('out_at')
             ->whereNull('in_at')
-            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED, GatePass::STATUS_CANCELLED])
             ->orderByDesc('id')
             ->first();
     }

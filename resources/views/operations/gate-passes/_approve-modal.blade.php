@@ -1,6 +1,6 @@
 <div class="modal fade" id="gateApproveModal" tabindex="-1" aria-labelledby="gpCutTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
-        <form class="modal-content" method="post" id="gpCutForm" action="#">
+        <form class="modal-content" method="post" id="gpCutForm" action="#" data-live="1">
             @csrf
             <div class="modal-header">
                 <h5 class="modal-title" id="gpCutTitle">{{ __('Approve Gate Pass') }}</h5>

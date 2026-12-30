@@ -8,7 +8,7 @@ Off: the popup asks **All employees** or **Only one employee**. Type an employee
 
 The switch stays On while any person still has the lock. **Pause again** on that row returns that person to the pause. Turning the switch On pauses every employee.
 
-`faces:sync` applies the door on save and each minute after. Door rules stay in `docs/devices/IN-OUT-MACHINES.md`. The IN / OUT switches stay in `docs/employees/AUTO-BLOCK.md`.
+Save writes that employee’s OUT machine at once. `faces:sync` retries only when the saved switch still disagrees, including a valid gate pass whose time has started. Door rules stay in `docs/devices/IN-OUT-MACHINES.md`. The IN / OUT switches stay in `docs/employees/AUTO-BLOCK.md`.
 
 ## Code
 

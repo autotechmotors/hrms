@@ -14,7 +14,7 @@
 
     @include('operations.errors')
 
-    <form id="gatePassForm" class="ef gp-create" method="post" action="{{ route('gate-passes.store') }}">
+    <form id="gatePassForm" class="ef gp-create" method="post" action="{{ route('gate-passes.store') }}" data-live="1">
         @csrf
 
         <div class="ef-grid">
@@ -27,8 +27,8 @@
                         </div>
                     </header>
                     <div class="cb">
-                        <x-select-field name="employee_id" :label="__('Employee')" required>
-                            <option value="">Select employee</option>
+                        <x-select-field name="employee_id" :label="__('Employee')" required data-search data-placeholder="{{ __('Type an employee ID or name') }}">
+                            <option value="">{{ __('Select employee') }}</option>
                             @foreach($employees as $employee)
                                 <option value="{{ $employee->id }}" data-auto="{{ in_array($employee->id, $autoApproveIds, true) ? 1 : 0 }}" @selected((string) old('employee_id', $selfEmployee?->id) === (string) $employee->id)>
                                     {{ $employee->employee_code }} — {{ $employee->full_name }}
@@ -185,6 +185,31 @@
         if (window.jQuery) window.jQuery(employee).on('change', cutoff);
     }
     sync();
+
+    const form = document.getElementById('gatePassForm');
+    if (form && window.jQuery) {
+        window.jQuery(form).on('submit', function (event) {
+            event.preventDefault();
+            const buttons = document.querySelectorAll('[type="submit"][form="gatePassForm"], #gatePassForm [type="submit"]');
+            buttons.forEach(function (button) { button.disabled = true; });
+            window.jQuery.ajax({
+                url: form.action,
+                method: 'POST',
+                data: new FormData(form),
+                processData: false,
+                contentType: false,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+            }).done(function (body) {
+                if (window.toast) window.toast((body && body.message) || 'Saved');
+                window.location.href = (body && body.redirect) || form.action;
+            }).fail(function (xhr) {
+                buttons.forEach(function (button) { button.disabled = false; });
+                const errors = xhr.responseJSON && xhr.responseJSON.errors;
+                const first = errors ? Object.values(errors)[0] : null;
+                if (window.toast) window.toast((first && first[0]) || (xhr.responseJSON && xhr.responseJSON.message) || 'Could not save', 'er');
+            });
+        });
+    }
 })();
 </script>
 @endpush

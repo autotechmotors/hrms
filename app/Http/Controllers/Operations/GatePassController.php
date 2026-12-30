@@ -42,8 +42,7 @@ class GatePassController extends Controller
             ->withQueryString();
 
         $managed = $user->employee?->managedEmployeeIds() ?? collect();
-
-        return view('operations.gate-passes.index', [
+        $data = [
             'passes' => $passes,
             'stats' => [
                 'pending' => (clone $base)->pending()->count(),
@@ -68,7 +67,13 @@ class GatePassController extends Controller
                 || $user->hasPermission('gate_passes.manage')
                 || ($user->employee && $user->employee->managedEmployeeIds()->isNotEmpty()),
             'canManage' => $user->hasPermission('gate_passes.manage'),
-        ]);
+        ];
+
+        if ($request->ajax() || $request->boolean('partial')) {
+            return view('operations.gate-passes._board', $data);
+        }
+
+        return view('operations.gate-passes.index', $data);
     }
 
     public function create(Request $request): View
@@ -94,7 +99,7 @@ class GatePassController extends Controller
         ]);
     }
 
-    public function store(StoreGatePassRequest $request): RedirectResponse
+    public function store(StoreGatePassRequest $request): RedirectResponse|JsonResponse
     {
         $user = $request->user();
         $pass = $this->gatePasses->create(
@@ -102,11 +107,18 @@ class GatePassController extends Controller
             $request->validated(),
             $this->assignableEmployees($user->isGatePassAdmin())->findOrFail($request->integer('employee_id'))
         );
+        $message = $pass->isPending()
+            ? 'Gate Pass requested. Parent must approve before the OUT machine will allow exit.'
+            : 'Gate Pass approved. OUT machine access is available until '.$pass->expires_at?->format('h:i A').'.';
 
-        return redirect()->route('gate-passes.show', $pass)
-            ->with('success', $pass->isPending()
-                ? 'Gate Pass requested. Parent must approve before the OUT machine will allow exit.'
-                : 'Gate Pass approved. OUT machine access is available until '.$pass->expires_at?->format('h:i A').'.');
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'message' => $message,
+                'redirect' => route('gate-passes.show', $pass),
+            ]);
+        }
+
+        return redirect()->route('gate-passes.show', $pass)->with('success', $message);
     }
 
     public function show(GatePass $gatePass): View
@@ -124,17 +136,22 @@ class GatePassController extends Controller
         ]);
     }
 
-    public function approve(Request $request, GatePass $gatePass): RedirectResponse
+    public function approve(Request $request, GatePass $gatePass): RedirectResponse|JsonResponse
     {
         $this->authorizeAny('gate_passes.view');
         $this->assertVisible($gatePass);
         $pass = $this->gatePasses->approve($gatePass, $request->user(), $request->boolean('no_cutoff'));
         $cutoff = $pass->isOfficeWork() ? '' : ($pass->no_cutoff ? ' Working hours are not cut.' : ' Time outside break is cut from working hours.');
         if ($pass->expires_at?->lt(now())) {
-            return back()->with('error', 'Approved late: the requested time ended at '.$pass->expires_at->format('h:i A').', so OUT stays closed. Make a new pass if they still need to go.');
+            $message = 'Approved late: the requested time ended at '.$pass->expires_at->format('h:i A').', so OUT stays closed. Make a new pass if they still need to go.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['message' => $message], 422);
+            }
+
+            return back()->with('error', $message);
         }
 
-        return back()->with('success', 'Gate Pass approved. OUT machine access is available until '.$pass->expires_at?->format('h:i A').'.'.$cutoff.' '.$pass->employee?->full_name.' has been notified.');
+        return $this->done($request, 'Gate Pass approved. OUT machine access is available until '.$pass->expires_at?->format('h:i A').'.'.$cutoff.' '.$pass->employee?->full_name.' has been notified.', url()->previous());
     }
 
     public function cutoffPreview(Request $request, GatePass $gatePass, GatePassCutoff $cutoff): JsonResponse
@@ -158,7 +175,7 @@ class GatePassController extends Controller
             : 'Gate Pass updated. Time outside break is cut from working hours for '.$pass->employee?->full_name.'.');
     }
 
-    public function reject(Request $request, GatePass $gatePass): RedirectResponse
+    public function reject(Request $request, GatePass $gatePass): RedirectResponse|JsonResponse
     {
         $this->authorizeAny('gate_passes.view');
         $this->assertVisible($gatePass);
@@ -166,7 +183,16 @@ class GatePassController extends Controller
             'decision_note' => ['required', 'string', 'min:3', 'max:500'],
         ])['decision_note']);
 
-        return back()->with('success', 'Gate Pass rejected. OUT machine stays closed. '.$pass->employee?->full_name.' has been notified.');
+        return $this->done($request, 'Gate Pass rejected. OUT machine stays closed. '.$pass->employee?->full_name.' has been notified.', url()->previous());
+    }
+
+    public function cancel(Request $request, GatePass $gatePass): RedirectResponse|JsonResponse
+    {
+        $this->authorizeAny('gate_passes.view');
+        $this->assertVisible($gatePass);
+        $pass = $this->gatePasses->cancel($request->user(), $gatePass, $request->input('decision_note'));
+
+        return $this->done($request, 'Gate Pass cancelled. OUT lock follows Settings again for '.$pass->employee?->full_name.'.', route('gate-passes.show', $pass));
     }
 
     public function update(UpdateGatePassRequest $request, GatePass $gatePass): RedirectResponse|JsonResponse
@@ -221,7 +247,7 @@ class GatePassController extends Controller
     private function done(Request $request, string $message, string $to): RedirectResponse|JsonResponse
     {
         if ($request->expectsJson() || $request->ajax()) {
-            return response()->json(['message' => $message]);
+            return response()->json(['message' => $message, 'redirect' => $to]);
         }
 
         return redirect($to)->with('success', $message);

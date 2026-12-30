@@ -604,19 +604,21 @@ document.addEventListener('DOMContentLoaded', () => {
         input.dataset.picked = '1';
         const modal = input.closest('.modal');
         const inline = input.dataset.inlineCalendar === '1';
+        const locked = input.readOnly || input.hasAttribute('readonly');
         flatpickr(input, {
             dateFormat: 'Y-m-d',
             altInput: true,
             altFormat: 'd M Y',
             altInputClass: 'in form-control',
-            allowInput: true,
+            allowInput: !locked,
             allowInvalidPreload: true,
             disableMobile: true,
             monthSelectorType: 'static',
             inline,
             static: inline,
             appendTo: modal || undefined,
-            ignoreReadonly: true,
+            clickOpens: !locked,
+            ignoreReadonly: !locked,
         });
     });
     if (window.bindShiftDates) {

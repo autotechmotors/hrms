@@ -27,6 +27,10 @@ trait DecidesGatePasses
 
     public function canEditGatePass(GatePass $pass): bool
     {
+        if ($this->isSuperAdmin() && ($pass->isPending() || $pass->isApproved() || $pass->status === GatePass::STATUS_EXPIRED)) {
+            return true;
+        }
+
         if (! $pass->isPending() || $this->isParentOfGatePass($pass)) {
             return false;
         }
@@ -39,16 +43,25 @@ trait DecidesGatePasses
 
     public function canDeleteGatePass(GatePass $pass): bool
     {
-        if ($this->isParentOfGatePass($pass)) {
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        if (! $pass->isPending() || $this->isParentOfGatePass($pass)) {
             return false;
         }
 
         $this->loadMissing('employee');
         if ($this->employee && (int) $this->employee->id === (int) $pass->employee_id) {
-            return $pass->isPending();
+            return true;
         }
 
         return $this->isGatePassAdmin();
+    }
+
+    public function canCancelGatePass(GatePass $pass): bool
+    {
+        return $this->isSuperAdmin() && ($pass->isPending() || $pass->isApproved());
     }
 
     protected function isParentOfGatePass(GatePass $pass): bool

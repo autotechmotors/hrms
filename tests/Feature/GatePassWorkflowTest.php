@@ -229,6 +229,7 @@ class GatePassWorkflowTest extends TestCase
         [$org, $vipul, $dharmesh, $manish, $arif] = $this->tree();
         $arifUser = $this->linkUser('employee', $arif);
         $hr = $this->makeUser('hr-admin', $org['company']);
+        $admin = $this->makeUser('super-admin', $org['company']);
 
         $this->actingAsScoped($hr)->post(route('gate-passes.store'), $this->payload($arif->id));
         $pass = GatePass::query()->firstOrFail();
@@ -237,13 +238,119 @@ class GatePassWorkflowTest extends TestCase
         $this->actingAsScoped($arifUser)
             ->delete(route('gate-passes.destroy', $pass))
             ->assertForbidden();
+        $this->actingAsScoped($hr)
+            ->delete(route('gate-passes.destroy', $pass))
+            ->assertForbidden();
         $this->assertDatabaseHas('gate_passes', ['id' => $pass->id]);
 
-        $this->actingAsScoped($hr)
+        $this->actingAsScoped($admin)
             ->deleteJson(route('gate-passes.destroy', $pass))
             ->assertOk()
             ->assertJsonPath('message', 'Gate Pass deleted.');
         $this->assertDatabaseMissing('gate_passes', ['id' => $pass->id]);
+    }
+
+    public function test_super_admin_can_edit_and_cancel_an_approved_pass(): void
+    {
+        [$org, $vipul, $dharmesh, $manish, $arif] = $this->tree();
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $admin = $this->makeUser('super-admin', $org['company']);
+
+        $this->actingAsScoped($hr)->post(route('gate-passes.store'), $this->payload($arif->id));
+        $pass = GatePass::query()->firstOrFail();
+
+        $this->actingAsScoped($hr)
+            ->put(route('gate-passes.update', $pass), $this->editPayload())
+            ->assertForbidden();
+
+        $this->actingAsScoped($admin)
+            ->putJson(route('gate-passes.update', $pass), $this->editPayload())
+            ->assertOk()
+            ->assertJsonPath('message', 'Gate Pass updated.');
+        $this->assertSame('Updated client visit', $pass->fresh()->reason);
+
+        $this->actingAsScoped($admin)
+            ->postJson(route('gate-passes.cancel', $pass), ['decision_note' => 'No longer needed'])
+            ->assertOk();
+        $this->assertSame(GatePass::STATUS_CANCELLED, $pass->fresh()->status);
+    }
+
+    public function test_create_form_and_list_partial_stay_on_the_page(): void
+    {
+        $org = $this->makeCompany('GPF');
+        $employee = $this->makeEmployee($org, 'FRM1');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $this->actingAsScoped($hr)
+            ->get(route('gate-passes.create'))
+            ->assertOk()
+            ->assertSee('id="gatePassForm"', false)
+            ->assertSee('data-live="1"', false)
+            ->assertSee('FRM1');
+
+        $this->actingAsScoped($hr)
+            ->get(route('gate-passes.index', ['partial' => 1]), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk()
+            ->assertSee('id="gpBoard"', false)
+            ->assertDontSee('Staff sign in');
+    }
+
+    public function test_ajax_create_returns_the_new_pass_url(): void
+    {
+        $org = $this->makeCompany('GPJ');
+        $employee = $this->makeEmployee($org, 'AJ1');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('gate-passes.store'), $this->payload($employee->id))
+            ->assertOk()
+            ->assertJsonPath('message', 'Gate Pass approved. OUT machine access is available until 04:00 PM.');
+        $this->assertNotNull(GatePass::query()->value('id'));
+    }
+
+    public function test_the_minute_door_job_opens_only_a_pass_that_covers_now(): void
+    {
+        $org = $this->makeCompany('GPD');
+        $ready = $this->makeEmployee($org, 'NOW1');
+        $later = $this->makeEmployee($org, 'LAT1');
+        foreach ([$ready, $later] as $person) {
+            \App\Models\AttendanceDay::query()->create([
+                'employee_id' => $person->id,
+                'work_date' => now()->toDateString(),
+                'punch_in' => '10:00:00',
+                'status' => 'present',
+                'source' => 'device',
+            ]);
+            $person->update(['out_door_closed' => true]);
+        }
+        GatePass::query()->create([
+            'company_id' => $org['company']->id,
+            'number' => 'GP-NOW',
+            'employee_id' => $ready->id,
+            'date' => now()->toDateString(),
+            'out_time' => '13:30:00',
+            'duration_minutes' => 60,
+            'work_type' => 'personal',
+            'reason' => 'Bank',
+            'status' => GatePass::STATUS_APPROVED,
+            'expires_at' => now()->copy()->setTime(14, 30),
+        ]);
+        GatePass::query()->create([
+            'company_id' => $org['company']->id,
+            'number' => 'GP-LATER',
+            'employee_id' => $later->id,
+            'date' => now()->toDateString(),
+            'out_time' => '16:00:00',
+            'duration_minutes' => 60,
+            'work_type' => 'personal',
+            'reason' => 'Bank',
+            'status' => GatePass::STATUS_APPROVED,
+            'expires_at' => now()->copy()->setTime(17, 0),
+        ]);
+
+        $ids = app(\App\Services\Devices\FaceAccess::class)->doorSyncIds(now());
+        $this->assertTrue($ids->contains($ready->id));
+        $this->assertFalse(app(\App\Services\Devices\FaceAccess::class)->allowsFace($later->fresh(), now()));
     }
 
     /**

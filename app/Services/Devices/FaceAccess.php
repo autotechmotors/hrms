@@ -6,6 +6,7 @@ use App\Models\AttendanceDay;
 use App\Models\CompanySetting;
 use App\Models\Device;
 use App\Models\Employee;
+use App\Models\GatePass;
 use App\Services\Employees\InactivePunchBlocker;
 use App\Services\Operations\GatePassAccess;
 use App\Services\Operations\WorkHourResolver;
@@ -56,6 +57,42 @@ class FaceAccess
         }
 
         return $at->greaterThanOrEqualTo($end->copy()->subMinutes($this->passes->leadMinutes((int) $employee->company_id)));
+    }
+
+    public function syncNow(Employee $employee, ?Carbon $at = null): void
+    {
+        $this->forgetDoorState($employee);
+        $this->sync($employee, $at);
+    }
+
+    /**
+     * @param  iterable<int, Employee|int>  $employees
+     */
+    public function syncPeople(iterable $employees): int
+    {
+        $count = 0;
+        $failed = 0;
+        foreach ($employees as $employee) {
+            $person = $employee instanceof Employee
+                ? $employee
+                : Employee::query()->find($employee);
+            if (! $person || $person->is_blocked) {
+                continue;
+            }
+            try {
+                $this->syncNow($person);
+                $count++;
+                $failed = 0;
+            } catch (\Throwable $exception) {
+                report($exception);
+                $failed++;
+                if ($failed >= 5) {
+                    break;
+                }
+            }
+        }
+
+        return $count;
     }
 
     public function sync(Employee $employee, ?Carbon $at = null): void
@@ -268,13 +305,8 @@ class FaceAccess
         Employee::query()->where('is_blocked', true)->orderBy('id')->each(function (Employee $employee): void {
             $this->holdBlocked($employee);
         });
-        $ids = AttendanceDay::query()
-            ->whereDate('work_date', '>=', now()->timezone('Asia/Kolkata')->subDay()->toDateString())
-            ->whereNotNull('punch_in')
-            ->whereNull('punch_out')
-            ->pluck('employee_id')
-            ->unique()
-            ->filter();
+        $now = now()->timezone('Asia/Kolkata');
+        $ids = $this->doorSyncIds($now);
         $count = 0;
         $failed = 0;
         // One person the terminal refuses must not leave everyone after them locked.
@@ -291,14 +323,9 @@ class FaceAccess
 
             return $failed < 5;
         };
-        Employee::query()->whereIn('id', $ids)->where('is_blocked', false)->orderBy('id')->each($syncOne);
-
-        Employee::query()
-            ->where('is_blocked', false)
-            ->where('out_door_closed', true)
-            ->when($ids->isNotEmpty(), fn ($query) => $query->whereNotIn('id', $ids))
-            ->orderBy('id')
-            ->each($syncOne);
+        if ($ids->isNotEmpty()) {
+            Employee::query()->whereIn('id', $ids)->where('is_blocked', false)->orderBy('id')->each($syncOne);
+        }
 
         $heldIds = app(InactivePunchBlocker::class)->heldOpenIds(
             Employee::query()->whereNotNull('in_opened_at')->get()
@@ -322,6 +349,54 @@ class FaceAccess
             });
 
         return $count;
+    }
+
+    /**
+     * People whose OUT door may need a write this minute:
+     * a valid approved pass covering now, a saved switch that no longer matches
+     * the shift window or Pause OUT lock, or a lock Super Admin turned back on.
+     *
+     * @return \Illuminate\Support\Collection<int, int>
+     */
+    public function doorSyncIds(?Carbon $at = null): \Illuminate\Support\Collection
+    {
+        $at = ($at ?? now())->copy()->timezone('Asia/Kolkata');
+        $ids = collect();
+
+        GatePass::query()
+            ->with('employee')
+            ->where('status', GatePass::STATUS_APPROVED)
+            ->where('expires_at', '>', $at)
+            ->orderBy('id')
+            ->each(function (GatePass $pass) use ($at, $ids): void {
+                if ($pass->employee && $this->passes->authorized($pass->employee, $at)) {
+                    $ids->push((int) $pass->employee_id);
+                }
+            });
+
+        $openDayIds = AttendanceDay::query()
+            ->whereDate('work_date', '>=', $at->copy()->subDay()->toDateString())
+            ->whereNotNull('punch_in')
+            ->whereNull('punch_out')
+            ->pluck('employee_id');
+
+        Employee::query()
+            ->where('is_blocked', false)
+            ->where(function ($query) use ($openDayIds): void {
+                $query->whereIn('id', $openDayIds)
+                    ->orWhere('out_door_closed', true)
+                    ->orWhere('out_lock_enforced', true);
+            })
+            ->orderBy('id')
+            ->each(function (Employee $employee) use ($at, $ids): void {
+                $allow = $this->allowsFace($employee, $at);
+                if ((bool) $employee->out_door_closed === ! $allow) {
+                    return;
+                }
+                $ids->push((int) $employee->id);
+            });
+
+        return $ids->unique()->filter()->values();
     }
 
     /**

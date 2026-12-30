@@ -134,6 +134,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
         Route::delete('{gatePass}', [GatePassController::class, 'destroy'])->name('destroy');
         Route::post('{gatePass}/approve', [GatePassController::class, 'approve'])->name('approve');
         Route::post('{gatePass}/reject', [GatePassController::class, 'reject'])->name('reject');
+        Route::post('{gatePass}/cancel', [GatePassController::class, 'cancel'])->name('cancel');
         Route::get('{gatePass}/cutoff', [GatePassController::class, 'cutoffPreview'])->name('cutoff.preview');
         Route::post('{gatePass}/cutoff', [GatePassController::class, 'cutoff'])->name('cutoff');
     });

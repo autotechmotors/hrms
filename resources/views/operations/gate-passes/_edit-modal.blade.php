@@ -82,6 +82,10 @@
         form.querySelector('[name="leave_type"]').addEventListener('change', syncLeave);
 
         function refreshList() {
+            if (typeof window.gpRefreshBoard === 'function') {
+                window.gpRefreshBoard();
+                return;
+            }
             const host = document.querySelector('[data-live-list="gate-passes"]');
             if (!host) {
                 window.location.reload();
@@ -125,6 +129,16 @@
                 if (window.toast) window.toast((body && body.message) || 'Saved');
                 const open = bootstrap.Modal.getInstance(modal);
                 if (open) open.hide();
+                const reject = bootstrap.Modal.getInstance(document.getElementById('gateRejectModal'));
+                if (reject) reject.hide();
+                const cancel = bootstrap.Modal.getInstance(document.getElementById('gateCancelModal'));
+                if (cancel) cancel.hide();
+                const approve = bootstrap.Modal.getInstance(document.getElementById('gateApproveModal'));
+                if (approve) approve.hide();
+                if (!document.getElementById('gpBoard') && body && body.redirect) {
+                    window.location.href = body.redirect;
+                    return;
+                }
                 refreshList();
             }).fail(function (xhr) {
                 const errors = xhr.responseJSON && xhr.responseJSON.errors;
@@ -136,7 +150,7 @@
         document.addEventListener('submit', function (event) {
             const target = event.target;
             if (!target || !target.getAttribute || target.getAttribute('data-live') !== '1') return;
-            if (target.id !== 'gateEditForm' && !target.classList.contains('gp-row-delete')) return;
+            if (target.id !== 'gateEditForm' && target.id !== 'gateRejectForm' && target.id !== 'gateCancelForm' && target.id !== 'gpCutForm' && !target.classList.contains('gp-row-delete') && !target.classList.contains('gp-show-reject')) return;
             event.preventDefault();
             event.stopPropagation();
             if (target.dataset.confirm) {

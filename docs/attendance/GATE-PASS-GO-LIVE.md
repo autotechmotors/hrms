@@ -32,7 +32,7 @@ Do not set the everyday exit door to Gate OUT (pass only). That role removes the
 
 ## Server
 
-- Cron runs `php artisan schedule:run` every minute. It runs `gatepass:expire` and `faces:sync`.
+- Cron runs `php artisan schedule:run` every minute. `gatepass:expire` closes a pass whose time is over. `faces:sync` opens OUT for an approved pass whose date and time cover now.
 - After deploy: `php artisan migrate --force`, then `php artisan optimize:clear`.
 - Once after deploy, during working hours: Employees → select all → open OUT. This clears people left closed by the earlier read-back fault. People closed on purpose must be closed again.
 

@@ -64,7 +64,7 @@ class OutLockPause
             if ($scope === 'one') {
                 $employee = $this->employee($companyId, $actor, $employeeId);
                 $employee->update(['out_lock_enforced' => false]);
-                $this->faces->sync($employee->fresh());
+                $this->faces->syncNow($employee->fresh());
 
                 return $this->state($companyId, $actor, __('OUT lock is paused again for :name.', [
                     'name' => $employee->full_name,
@@ -72,11 +72,17 @@ class OutLockPause
             }
 
             $setting->update(['out_lock_paused' => true]);
+            $changed = Employee::query()
+                ->where('company_id', $companyId)
+                ->where(function ($query): void {
+                    $query->where('out_lock_enforced', true)->orWhere('out_door_closed', true);
+                })
+                ->pluck('id');
             Employee::query()
                 ->where('company_id', $companyId)
                 ->where('out_lock_enforced', true)
                 ->update(['out_lock_enforced' => false]);
-            $this->faces->syncOpen();
+            $this->faces->syncPeople($changed);
 
             return $this->state($companyId, $actor, __('OUT lock is paused, so an IN does not close the OUT door.'));
         }
@@ -87,7 +93,7 @@ class OutLockPause
                 ->where('company_id', $companyId)
                 ->where('out_lock_enforced', true)
                 ->update(['out_lock_enforced' => false]);
-            $this->faces->syncOpen();
+            $this->faces->syncPeople($this->faces->doorSyncIds());
 
             return $this->state($companyId, $actor, __('OUT lock is on again for every employee.'));
         }
@@ -95,7 +101,7 @@ class OutLockPause
         $employee = $this->employee($companyId, $actor, $employeeId);
         $setting->update(['out_lock_paused' => true]);
         $employee->update(['out_lock_enforced' => true]);
-        $this->faces->sync($employee->fresh());
+        $this->faces->syncNow($employee->fresh());
 
         return $this->state($companyId, $actor, __('OUT lock is on for :name. Everyone else stays paused.', [
             'name' => $employee->full_name,

@@ -21,6 +21,8 @@ class GatePass extends Model
 
     public const STATUS_EXPIRED = 'expired';
 
+    public const STATUS_CANCELLED = 'cancelled';
+
     public const WORK_PERSONAL = 'personal';
 
     public const WORK_OFFICE = 'office';
@@ -84,6 +86,11 @@ class GatePass extends Model
     public function isRejected(): bool
     {
         return $this->status === self::STATUS_REJECTED;
+    }
+
+    public function isCancelled(): bool
+    {
+        return $this->status === self::STATUS_CANCELLED;
     }
 
     public function isEarlyLeave(): bool
@@ -166,7 +173,7 @@ class GatePass extends Model
 
     public function getMachineLabelAttribute(): string
     {
-        if ($this->isRejected()) {
+        if ($this->isRejected() || $this->isCancelled()) {
             return 'OUT machine blocked';
         }
         if ($this->isPending()) {
@@ -273,7 +280,7 @@ class GatePass extends Model
         return $this->isActive() ? 'ok' : match ($this->status) {
             self::STATUS_PENDING => 'wn',
             self::STATUS_APPROVED => 'ok',
-            self::STATUS_REJECTED => 'er',
+            self::STATUS_REJECTED, self::STATUS_CANCELLED => 'er',
             default => '',
         };
     }

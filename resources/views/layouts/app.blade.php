@@ -135,7 +135,7 @@
     <script src="{{ asset('assets/vendor/select2/select2.min.js') }}"></script>
     <script src="{{ asset('assets/vendor/flatpickr/flatpickr.min.js') }}"></script>
     <script src="{{ asset('assets/vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
-    <script src="{{ asset('assets/js/app.js') }}?v=184"></script>
+    <script src="{{ asset('assets/js/app.js') }}?v=185"></script>
     @stack('scripts')
 </body>
 </html>
