@@ -10,6 +10,7 @@ use App\Models\GatePass;
 use App\Models\LeaveRequest;
 use App\Models\User;
 use App\Services\AccessScope;
+use App\Services\Operations\LiveWorkTimerService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -18,7 +19,7 @@ use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    public function __invoke(): View|Response|JsonResponse
+    public function __invoke(LiveWorkTimerService $liveTimer): View|Response|JsonResponse
     {
         $user = request()->user();
         abort_unless($user->hasPermission('dashboard.view'), 403);
@@ -66,6 +67,7 @@ class DashboardController extends Controller
         }
 
         $refreshedAt = now()->timezone('Asia/Kolkata')->format('h:i:s A');
+        $selfTimer = $liveTimer->forEmployee($scopeInfo['self_employee']);
         $dashStamp = $this->dashboardStamp(
             $activeQuery,
             $from,
@@ -84,6 +86,7 @@ class DashboardController extends Controller
                     'unchanged' => true,
                     'stamp' => $dashStamp,
                     'refreshed_at' => $refreshedAt,
+                    'self_timer' => $selfTimer,
                 ]);
             }
         }
@@ -124,6 +127,7 @@ class DashboardController extends Controller
             'rangePreset' => $this->preset($from, $to),
             'dashStamp' => $dashStamp,
             'refreshedAt' => $refreshedAt,
+            'selfTimer' => $selfTimer,
             'scopeMeta' => [
                 'can_toggle' => $scopeInfo['can_toggle'],
                 'active_scope' => $scopeInfo['active_scope'],
@@ -139,6 +143,7 @@ class DashboardController extends Controller
                     'unchanged' => false,
                     'stamp' => $dashStamp,
                     'refreshed_at' => $refreshedAt,
+                    'self_timer' => $selfTimer,
                     'html' => view('dashboard._panel', $data)->render(),
                 ]);
             }

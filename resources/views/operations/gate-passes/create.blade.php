@@ -1,21 +1,46 @@
+@php
+    $editing = isset($gatePass) && $gatePass;
+    $workType = old('work_type', $editing ? $gatePass->work_type : 'personal');
+    $leaveType = old('leave_type', $editing && $gatePass->isEarlyLeave() ? 'early_leave' : 'return');
+    $employeeId = (string) old('employee_id', $editing ? $gatePass->employee_id : $selfEmployee?->id);
+    $dateValue = old('date', $editing ? $gatePass->date->toDateString() : now()->toDateString());
+    $outValue = old('out_time', $editing ? substr((string) $gatePass->out_time, 0, 5) : now()->format('H:i'));
+    $reasonValue = old('reason', $editing ? $gatePass->reason : '');
+    $durationValue = (string) old('duration_time', $defaultDuration);
+    [$durationHours, $durationMinutes] = array_pad(explode(':', $durationValue), 2, '0');
+    if (old('duration_hours') !== null) {
+        $durationHours = old('duration_hours');
+    }
+    if (old('duration_minutes') !== null && ! $editing) {
+        $durationMinutes = old('duration_minutes');
+    } elseif ($editing && old('duration_hours') === null && old('duration_minutes') === null && old('duration_time') === null) {
+        $durationHours = intdiv((int) $gatePass->duration_minutes, 60);
+        $durationMinutes = ((int) $gatePass->duration_minutes) % 60;
+    }
+@endphp
 @extends('layouts.app')
-@section('title', __('New Gate Pass'))
+@section('title', $editing ? __('Edit Gate Pass') : __('New Gate Pass'))
 @section('content')
     <div class="ph">
         <div>
-            <x-back :href="route('gate-passes.index')" :label="__('Gate Pass')" />
-            <h1>{{ __('New Gate Pass') }}</h1>
-            <p>Date is today only. Choose work type, then coming back or early leave.</p>
+            <x-back :href="$editing ? route('gate-passes.show', $gatePass) : route('gate-passes.index')" :label="$editing ? $gatePass->number : __('Gate Pass')" />
+            <h1>{{ $editing ? __('Edit Gate Pass') : __('New Gate Pass') }}</h1>
+            <p>{{ $editing ? $gatePass->number.' · '.$gatePass->employee?->full_name : 'Date is today only. Choose work type, then coming back or early leave.' }}</p>
         </div>
         <div class="ac">
-            <button class="btn pr" type="submit" form="gatePassForm">Submit Gate Pass</button>
+            <button class="btn pr" type="submit" form="gatePassForm">{{ $editing ? __('Save') : 'Submit Gate Pass' }}</button>
         </div>
     </div>
 
     @include('operations.errors')
 
-    <form id="gatePassForm" class="ef gp-create" method="post" action="{{ route('gate-passes.store') }}" data-live="1">
+    <form id="gatePassForm" class="ef gp-create" method="post" action="{{ $editing ? route('gate-passes.update', $gatePass) : route('gate-passes.store') }}" data-live="1">
         @csrf
+        @if($editing)
+            @method('PUT')
+            <input type="hidden" name="employee_id" value="{{ $gatePass->employee_id }}">
+            <input type="hidden" name="date" value="{{ $dateValue }}">
+        @endif
 
         <div class="ef-grid">
             <div class="ef-main">
@@ -27,10 +52,10 @@
                         </div>
                     </header>
                     <div class="cb">
-                        <x-select-field name="employee_id" :label="__('Employee')" required data-search data-placeholder="{{ __('Type an employee ID or name') }}">
+                        <x-select-field name="{{ $editing ? 'employee_display' : 'employee_id' }}" :label="__('Employee')" :required="! $editing" data-search data-placeholder="{{ __('Type an employee ID or name') }}" :disabled="$editing">
                             <option value="">{{ __('Select employee') }}</option>
                             @foreach($employees as $employee)
-                                <option value="{{ $employee->id }}" data-auto="{{ in_array($employee->id, $autoApproveIds, true) ? 1 : 0 }}" @selected((string) old('employee_id', $selfEmployee?->id) === (string) $employee->id)>
+                                <option value="{{ $employee->id }}" data-auto="{{ in_array($employee->id, $autoApproveIds, true) ? 1 : 0 }}" @selected($employeeId === (string) $employee->id)>
                                     {{ $employee->employee_code }} — {{ $employee->full_name }}
                                     @if($selfEmployee && (int) $selfEmployee->id === (int) $employee->id) (Self)@endif
                                 </option>
@@ -48,8 +73,8 @@
                     </header>
                     <div class="cb">
                         <div class="g c2">
-                            <x-text-field name="date" :label="__('Date')" type="date" :value="old('date', now()->toDateString())" required readonly />
-                            <x-text-field name="out_time" :label="__('Out time')" type="time" :value="old('out_time', now()->format('H:i'))" required />
+                            <x-text-field name="{{ $editing ? 'date_display' : 'date' }}" :label="__('Date')" type="date" :value="$dateValue" required readonly />
+                            <x-text-field name="out_time" :label="__('Out time')" type="time" :value="$outValue" required />
                         </div>
                     </div>
                 </section>
@@ -64,13 +89,13 @@
                     <div class="cb">
                         <label class="form-label">Work type <span class="text-danger">*</span></label>
                         <div class="gp-leave-grid" id="workTypeGrid">
-                            <label class="gp-leave-card @if(old('work_type', 'personal') === 'personal') on @endif">
-                                <input type="radio" name="work_type" value="personal" @checked(old('work_type', 'personal') === 'personal')>
+                            <label class="gp-leave-card @if($workType === 'personal') on @endif">
+                                <input type="radio" name="work_type" value="personal" @checked($workType === 'personal')>
                                 <b>Personal Work</b>
                                 <small>Bank, hospital, home or private work.</small>
                             </label>
-                            <label class="gp-leave-card @if(old('work_type') === 'office') on @endif">
-                                <input type="radio" name="work_type" value="office" @checked(old('work_type') === 'office')>
+                            <label class="gp-leave-card @if($workType === 'office') on @endif">
+                                <input type="radio" name="work_type" value="office" @checked($workType === 'office')>
                                 <b>Office Work</b>
                                 <small>Client visit, site, official duty.</small>
                             </label>
@@ -78,23 +103,19 @@
 
                         <label class="form-label">Return to office? <span class="text-danger">*</span></label>
                         <div class="gp-leave-grid" id="leaveTypeGrid">
-                            <label class="gp-leave-card @if(old('leave_type', 'return') === 'return') on @endif">
-                                <input type="radio" name="leave_type" value="return" @checked(old('leave_type', 'return') === 'return')>
+                            <label class="gp-leave-card @if($leaveType === 'return') on @endif">
+                                <input type="radio" name="leave_type" value="return" @checked($leaveType === 'return')>
                                 <b>Coming back</b>
                                 <small>Need duration. Max {{ intdiv($settings->max_duration_minutes, 60) }} hours.</small>
                             </label>
-                            <label class="gp-leave-card @if(old('leave_type') === 'early_leave') on @endif">
-                                <input type="radio" name="leave_type" value="early_leave" @checked(old('leave_type') === 'early_leave')>
+                            <label class="gp-leave-card @if($leaveType === 'early_leave') on @endif">
+                                <input type="radio" name="leave_type" value="early_leave" @checked($leaveType === 'early_leave')>
                                 <b>Early leave</b>
                                 <small>Not returning today. Attendance note.</small>
                             </label>
                         </div>
 
                         <div id="durationWrap">
-                            @php
-                                $durationValue = (string) old('duration_time', $defaultDuration);
-                                [$durationHours, $durationMinutes] = array_pad(explode(':', $durationValue), 2, '0');
-                            @endphp
                             <label class="form-label">Duration <span class="text-danger">*</span></label>
                             <div class="g c2">
                                 <div>
@@ -110,13 +131,15 @@
                         </div>
                         <p class="gp-hint" id="earlyLeaveNote" hidden>Not returning today. Pass stays valid until end of day.</p>
 
-                        <label class="gp-cut-check" id="noCutoffWrap" hidden>
-                            <input type="checkbox" name="no_cutoff" value="1" @checked(old('no_cutoff'))>
-                            <span>
-                                <b>{{ __('No cutoff') }}</b>
-                                <small>{{ __('This pass is approved right away. Checked: do not cut working hours. Empty: cut the time outside break.') }}</small>
-                            </span>
-                        </label>
+                        @unless($editing)
+                            <label class="gp-cut-check" id="noCutoffWrap" hidden>
+                                <input type="checkbox" name="no_cutoff" value="1" @checked(old('no_cutoff'))>
+                                <span>
+                                    <b>{{ __('No cutoff') }}</b>
+                                    <small>{{ __('This pass is approved right away. Checked: do not cut working hours. Empty: cut the time outside break.') }}</small>
+                                </span>
+                            </label>
+                        @endunless
                     </div>
                 </section>
 
@@ -128,15 +151,15 @@
                         </div>
                     </header>
                     <div class="cb">
-                        <x-text-field name="reason" :label="__('Reason')" type="textarea" rows="4" required placeholder="{{ __('Why is this Gate Pass needed?') }}" />
+                        <x-text-field name="reason" :label="__('Reason')" type="textarea" rows="4" required placeholder="{{ __('Why is this Gate Pass needed?') }}" :value="$reasonValue" />
                     </div>
                 </section>
             </div>
         </div>
 
         <div class="ef-bar">
-            <a class="btn" href="{{ route('gate-passes.index') }}">{{ __('Cancel') }}</a>
-            <button class="btn pr" type="submit">Submit Gate Pass</button>
+            <a class="btn" href="{{ $editing ? route('gate-passes.show', $gatePass) : route('gate-passes.index') }}">{{ __('Cancel') }}</a>
+            <button class="btn pr" type="submit">{{ $editing ? __('Save') : 'Submit Gate Pass' }}</button>
         </div>
     </form>
 @endsection
@@ -171,6 +194,7 @@
     const cutWrap = document.getElementById('noCutoffWrap');
 
     function cutoff() {
+        if (!cutWrap) return;
         const personal = document.querySelector('input[name="work_type"]:checked')?.value === 'personal';
         const auto = employee?.selectedOptions[0]?.getAttribute('data-auto') === '1';
         const show = personal && auto;

@@ -199,8 +199,22 @@ class GatePassWorkflowTest extends TestCase
             ->get(route('gate-passes.index'))
             ->assertOk()
             ->assertSee('data-gp-edit', false)
+            ->assertSee(route('gate-passes.edit', $pass), false)
+            ->assertDontSee('id="gateEditModal"', false)
             ->assertSee('gp-row-delete', false);
 
+        $this->actingAsScoped($arifUser)
+            ->get(route('gate-passes.edit', $pass))
+            ->assertOk()
+            ->assertSee(__('Edit Gate Pass'))
+            ->assertSee('Client visit downtown')
+            ->assertSee('15:00')
+            ->assertSee('id="gatePassForm"', false)
+            ->assertDontSee('id="gateEditModal"', false);
+
+        $this->actingAsScoped($manishUser)
+            ->get(route('gate-passes.edit', $pass))
+            ->assertForbidden();
         $this->actingAsScoped($manishUser)
             ->put(route('gate-passes.update', $pass), $this->editPayload())
             ->assertForbidden();

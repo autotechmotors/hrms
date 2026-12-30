@@ -96,6 +96,31 @@ class GatePassController extends Controller
             'settings' => $settings,
             'selfEmployee' => $user->employee,
             'defaultDuration' => sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60),
+            'gatePass' => null,
+        ]);
+    }
+
+    public function edit(Request $request, GatePass $gatePass): View
+    {
+        $this->assertVisible($gatePass);
+        abort_unless($request->user()->canEditGatePass($gatePass), 403);
+        $gatePass->loadMissing('employee');
+
+        $settings = GatePassSetting::forCompany($this->companyId());
+        $user = $request->user();
+        $employees = $this->assignableEmployees($user->isGatePassAdmin())
+            ->get(['id', 'company_id', 'employee_code', 'first_name', 'middle_name', 'last_name']);
+        if ($gatePass->employee && ! $employees->contains('id', $gatePass->employee_id)) {
+            $employees = $employees->prepend($gatePass->employee);
+        }
+
+        return view('operations.gate-passes.create', [
+            'employees' => $employees,
+            'autoApproveIds' => [],
+            'settings' => $settings,
+            'selfEmployee' => $user->employee,
+            'defaultDuration' => sprintf('%02d:%02d', intdiv((int) $gatePass->duration_minutes, 60), ((int) $gatePass->duration_minutes) % 60),
+            'gatePass' => $gatePass,
         ]);
     }
 

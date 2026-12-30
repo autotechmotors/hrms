@@ -66,6 +66,100 @@
         return url;
     }
 
+    let timerState = {
+        hasEmployee: false,
+        running: false,
+        workedSeconds: 0,
+        syncedMonoMs: performance.now(),
+        date: '',
+        state: 'clock',
+        statusLabel: 'Live',
+        metaText: ''
+    };
+
+    function formatHms(totalSeconds) {
+        const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+        const hrs = String(Math.floor(s / 3600)).padStart(2, '0');
+        const mins = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+        const secs = String(s % 60).padStart(2, '0');
+        return hrs + ':' + mins + ':' + secs;
+    }
+
+    function readTimerFromPill() {
+        const pill = document.getElementById('dashLivePill');
+        if (!pill) return;
+        const metaEl = document.getElementById('dashLiveMeta');
+        const stateEl = document.getElementById('dashLiveState');
+        timerState = {
+            hasEmployee: pill.getAttribute('data-has-employee') === '1',
+            running: pill.getAttribute('data-running') === '1',
+            workedSeconds: parseInt(pill.getAttribute('data-worked') || '0', 10) || 0,
+            syncedMonoMs: performance.now(),
+            date: String(pill.getAttribute('data-date') || ''),
+            state: String(pill.getAttribute('data-state') || 'clock'),
+            statusLabel: stateEl ? stateEl.textContent : 'Live',
+            metaText: metaEl && !metaEl.hidden ? metaEl.textContent : ''
+        };
+    }
+
+    function paintLivePill(nowDisplayOverride) {
+        const pill = document.getElementById('dashLivePill');
+        const stateEl = document.getElementById('dashLiveState');
+        const clockEl = document.getElementById('dashFresh');
+        const metaEl = document.getElementById('dashLiveMeta');
+        if (!pill || !clockEl) return;
+
+        pill.classList.remove('is-idle', 'is-working', 'is-gate_pass', 'is-checked_out', 'is-clock');
+        pill.classList.add('is-' + (timerState.state || 'clock'));
+        if (stateEl && timerState.statusLabel) {
+            stateEl.textContent = timerState.statusLabel;
+        }
+        if (timerState.hasEmployee) {
+            const elapsedSinceSync = timerState.running
+                ? Math.max(0, Math.floor((performance.now() - timerState.syncedMonoMs) / 1000))
+                : 0;
+            clockEl.textContent = formatHms(timerState.workedSeconds + elapsedSinceSync);
+        } else if (nowDisplayOverride) {
+            clockEl.textContent = nowDisplayOverride;
+        }
+        if (metaEl) {
+            if (timerState.metaText) {
+                metaEl.textContent = timerState.metaText;
+                metaEl.hidden = false;
+            } else {
+                metaEl.textContent = '';
+                metaEl.hidden = true;
+            }
+        }
+    }
+
+    function applyServerTimer(payload, fallbackClock) {
+        if (!payload) {
+            paintLivePill(fallbackClock);
+            return;
+        }
+        let metaText = '';
+        if (payload.in_label) {
+            metaText = @json(__('IN')) + ' ' + payload.in_label;
+            if (payload.gate_pass_out_label) {
+                metaText += ' · ' + @json(__('GP')) + ' ' + payload.gate_pass_out_label;
+            } else if (payload.out_label) {
+                metaText += ' · ' + @json(__('OUT')) + ' ' + payload.out_label;
+            }
+        }
+        timerState = {
+            hasEmployee: !!payload.has_employee,
+            running: !!payload.running,
+            workedSeconds: parseInt(payload.worked_seconds || 0, 10) || 0,
+            syncedMonoMs: performance.now(),
+            date: String(payload.date || ''),
+            state: String(payload.state || 'clock'),
+            statusLabel: String(payload.status_label || @json(__('Live'))),
+            metaText: metaText
+        };
+        paintLivePill(payload.formatted || fallbackClock);
+    }
+
     function loadDash(overrides) {
         const url = buildDashUrl(overrides);
 
@@ -83,6 +177,8 @@
             clean.searchParams.delete('partial');
             history.replaceState(null, '', clean.pathname + clean.search);
             bindPicker();
+            readTimerFromPill();
+            paintLivePill();
         }).fail(function (xhr) {
             if (xhr.statusText === 'abort') return;
             if (panel) panel.classList.remove('is-loading');
@@ -104,13 +200,15 @@
         }).done(function (res) {
             if (!res) return;
             if (res.unchanged) {
-                const fresh = document.getElementById('dashFresh');
-                if (fresh && res.refreshed_at) fresh.textContent = res.refreshed_at;
+                applyServerTimer(res.self_timer, res.refreshed_at);
                 return;
             }
             if (res.html) {
                 $('#dashPanel').replaceWith(res.html);
                 bindPicker();
+                readTimerFromPill();
+                if (res.self_timer) applyServerTimer(res.self_timer, res.refreshed_at);
+                else paintLivePill();
             }
         });
     }
@@ -140,7 +238,19 @@
         loadDash({ department_id: nextDept });
     });
 
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) pollLiveDash();
+    });
+    window.addEventListener('focus', pollLiveDash);
+
     bindPicker();
+    readTimerFromPill();
+    paintLivePill();
+    setInterval(function () {
+        if (timerState.hasEmployee && timerState.running) {
+            paintLivePill();
+        }
+    }, 1000);
     setInterval(pollLiveDash, 5000);
 })(jQuery);
 </script>

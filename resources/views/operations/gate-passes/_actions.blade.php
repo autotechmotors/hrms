@@ -15,9 +15,6 @@
     $live = ! empty($live);
     $bar = ($variant ?? 'row') === 'bar';
     $wrap = $wrap ?? ($bar ? 'pass-edit-ops' : 'lv-ops');
-    $out = substr((string) $row->out_time, 0, 5);
-    $duration = sprintf('%02d:%02d', intdiv((int) $row->duration_minutes, 60), ((int) $row->duration_minutes) % 60);
-    $leave = $row->isEarlyLeave() ? 'early_leave' : 'return';
     $deleteConfirm = $row->isApproved()
         ? __('Delete :number and close OUT machine access? This cannot be undone.', ['number' => $row->number])
         : __('Delete :number? This cannot be undone.', ['number' => $row->number]);
@@ -32,29 +29,19 @@
             <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#gateRejectModal" data-action="{{ route('gate-passes.reject', $row) }}" data-name="{{ $row->employee?->full_name }}">{{ __('Reject') }}</button>
         @endif
         @if($canEdit)
-            <button
+            <a
                 class="{{ $bar ? 'act-btn act-btn-light' : 'ib' }}"
-                type="button"
+                href="{{ route('gate-passes.edit', $row) }}"
                 title="{{ __('Edit') }}"
                 aria-label="{{ __('Edit') }}"
                 data-gp-edit
-                data-bs-toggle="modal"
-                data-bs-target="#gateEditModal"
-                data-action="{{ route('gate-passes.update', $row) }}"
-                data-number="{{ $row->number }}"
-                data-name="{{ $row->employee?->full_name }}"
-                data-out="{{ $out }}"
-                data-duration="{{ $duration }}"
-                data-work="{{ $row->work_type }}"
-                data-leave="{{ $leave }}"
-                data-reason="{{ $row->reason }}"
             >
                 @if($bar)
                     {{ __('Edit') }}
                 @else
                     <x-i name="pen" :size="14" />
                 @endif
-            </button>
+            </a>
         @endif
         @if($canCancel)
             <button

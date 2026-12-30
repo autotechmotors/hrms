@@ -7,7 +7,7 @@ People → Gate Pass. A pass is personal work or office work. Office work is fac
 1. Someone with `gate_passes.create` requests a pass for themself or someone under them. The employee select is that assignable set only (`docs/employees/ASSIGNABLE.md`). Gate-pass admins see the full view scope. The list still shows every pass in the view scope. An employee can request their own when self apply is on.
 2. A child requesting their own pass stays pending when parent approval is required. The OUT machine stays closed. A parent, or a gate-pass admin, creating a pass for someone else is approved at once and the OUT machine opens. A supervisor cannot auto-approve their own pass.
 3. One pending pass per person. When the setting blocks a second active pass, an approved pass that has not expired blocks a new one. Duration cannot pass the company maximum, from 15 minutes to 24 hours. Early leave is its own flag.
-4. Super Admin, HR Admin, or a person above them in the reporting tree can approve or reject a pending pass. The person cannot decide their own pass. Reject needs a reason of at least 3 characters. A pending pass can be edited by its owner or a gate-pass admin. Super Admin can edit, cancel, or delete an approved pass at any time. Cancel and delete put OUT back on the shift window, the saved minutes, and Pause OUT lock. A parent cannot edit or delete someone else’s pass. The owner can delete their own pending pass.
+4. Super Admin, HR Admin, or a person above them in the reporting tree can approve or reject a pending pass. The person cannot decide their own pass. Reject needs a reason of at least 3 characters. A pending pass can be edited by its owner or a gate-pass admin. Edit opens the same form as New Gate Pass, with the saved values filled in. Super Admin can edit, cancel, or delete an approved pass at any time. Cancel and delete put OUT back on the shift window, the saved minutes, and Pause OUT lock. A parent cannot edit or delete someone else’s pass. The owner can delete their own pending pass.
 5. Approve writes the OUT machine at once until the pass expires, and the person is notified. Reject keeps the machine closed and notifies them. The header **New Gate Pass** form saves with jQuery and stays on the page until the pass opens.
 6. A pass that runs out is marked expired and the OUT machine closes. Personal work that is still open when it expires is half-day early leave once that person has clocked in, and that day is recalculated. Office work is not early leave. An approved or expired pass is named on the salary day with its type and duration. See `docs/salary/SHEETS.md`.
 
@@ -33,7 +33,7 @@ The parent can switch the personal cut off at Approve time. See `docs/attendance
 - `app/Services/Operations/GatePassService.php`
 - `app/Models/GatePass.php`
 - `resources/views/operations/gate-passes/`
-- Routes: `gate-passes.index`, `gate-passes.create`, `gate-passes.store`, `gate-passes.show`, `gate-passes.update`, `gate-passes.destroy`, `gate-passes.approve`, `gate-passes.reject`, `gate-passes.cancel`, `gate-passes.settings`, `gate-passes.settings.update`
+- Routes: `gate-passes.index`, `gate-passes.create`, `gate-passes.store`, `gate-passes.edit`, `gate-passes.show`, `gate-passes.update`, `gate-passes.destroy`, `gate-passes.approve`, `gate-passes.reject`, `gate-passes.cancel`, `gate-passes.settings`, `gate-passes.settings.update`
 
 ## Menu
 

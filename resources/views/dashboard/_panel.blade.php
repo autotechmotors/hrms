@@ -46,6 +46,27 @@
         'scope' => $canToggleScope ? $activeScope : null,
         'department_id' => $selectedDepartmentId,
     ]);
+    $timer = $selfTimer ?? [
+        'has_employee' => false,
+        'state' => 'clock',
+        'running' => false,
+        'worked_seconds' => 0,
+        'formatted' => $refreshedAt ?? now()->timezone('Asia/Kolkata')->format('h:i:s A'),
+        'status_label' => __('Live'),
+        'in_label' => null,
+        'out_label' => null,
+        'gate_pass_out_label' => null,
+        'date' => today('Asia/Kolkata')->toDateString(),
+    ];
+    $timerMeta = '';
+    if (! empty($timer['in_label'])) {
+        $timerMeta = __('IN').' '.$timer['in_label'];
+        if (! empty($timer['gate_pass_out_label'])) {
+            $timerMeta .= ' · '.__('GP').' '.$timer['gate_pass_out_label'];
+        } elseif (! empty($timer['out_label'])) {
+            $timerMeta .= ' · '.__('OUT').' '.$timer['out_label'];
+        }
+    }
 @endphp
 <div class="dash dp-dash dp-frost" id="dashPanel" data-url="{{ route('dashboard') }}" data-scope="{{ $activeScope }}" data-since="{{ $dashStamp ?? '' }}">
     <div class="ph dp-head">
@@ -60,10 +81,24 @@
                         {{ __('Organization Overview') }} ({{ $countedEmployees }})
                     @endif
                 </span>
-                <span class="dp-live-pill" id="dashLivePill" title="{{ __('Auto-refreshes live from attendance & requests') }}">
+                <span
+                    class="dp-live-pill is-{{ $timer['state'] }}"
+                    id="dashLivePill"
+                    data-has-employee="{{ $timer['has_employee'] ? '1' : '0' }}"
+                    data-running="{{ $timer['running'] ? '1' : '0' }}"
+                    data-worked="{{ (int) ($timer['worked_seconds'] ?? 0) }}"
+                    data-date="{{ $timer['date'] }}"
+                    data-state="{{ $timer['state'] }}"
+                    title="{{ $timer['has_employee'] ? __('Your live today check-in / check-out & gate pass timer') : __('Auto-refreshes live from attendance & requests') }}"
+                >
                     <i class="dp-live-dot" aria-hidden="true"></i>
-                    <span>{{ __('Live') }}</span>
-                    <small id="dashFresh">{{ $refreshedAt ?? now()->timezone('Asia/Kolkata')->format('h:i:s A') }}</small>
+                    <span class="dp-live-state" id="dashLiveState">{{ $timer['status_label'] }}</span>
+                    <small class="dp-live-clock" id="dashFresh">{{ $timer['formatted'] }}</small>
+                    @if($timerMeta !== '')
+                        <span class="dp-live-meta" id="dashLiveMeta">{{ $timerMeta }}</span>
+                    @else
+                        <span class="dp-live-meta" id="dashLiveMeta" hidden></span>
+                    @endif
                 </span>
                 @if($isSelfView && ($selfEmployee->role || $selfEmployee->department))
                     <span class="dp-role-crumb">{{ $selfEmployee->role?->name ?? __('Employee') }} · {{ $selfEmployee->department?->name ?? '—' }}</span>
