@@ -29,7 +29,14 @@ class AdvanceRecordController extends Controller
         $query = Employee::query()
             ->whereIn('id', $peopleIds ?: [0])
             ->whereHas('advances')
-            ->with(['department', 'currentSalary'])
+            ->with([
+                'department',
+                'currentSalary',
+                'latestAdvance.author:id,name',
+                'latestAdvance.author.employee:id,user_id,employee_code',
+                'latestAdvance.decider:id,name',
+                'latestAdvance.decider.employee:id,user_id,employee_code',
+            ])
             ->withCount([
                 'advances as pending_count' => fn ($q) => $q->where('status', 'pending'),
                 'advances as approved_count' => fn ($q) => $q->whereIn('status', ['active', 'completed', 'closed']),
@@ -91,9 +98,16 @@ class AdvanceRecordController extends Controller
             'history' => $history,
             'basis' => AdvancePayBasis::for($employee, $pieceNet),
             'months' => $months,
+            'isSuperAdmin' => $request->user()->isSuperAdmin(),
             'advances' => Advance::query()
                 ->where('employee_id', $employee->id)
-                ->with(['author', 'decider', 'recoveries.sheet'])
+                ->with([
+                    'author:id,name',
+                    'author.employee:id,user_id,employee_code',
+                    'decider:id,name',
+                    'decider.employee:id,user_id,employee_code',
+                    'recoveries.sheet',
+                ])
                 ->latest('id')
                 ->get(),
         ]);

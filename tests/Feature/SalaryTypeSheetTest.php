@@ -42,7 +42,7 @@ class SalaryTypeSheetTest extends TestCase
             ->assertSee('type="hidden" name="ends_on"', false)
             ->assertSee('piece_amounts['.$piece->id.']', false)
             ->assertSee(now()->startOfMonth()->toDateString(), false)
-            ->assertSee(now()->endOfMonth()->toDateString(), false)
+            ->assertSee(now()->toDateString(), false)
             ->assertSee(route('hours-pay.show', $noPay), false)
             ->assertDontSee('id="sgMonth"', false)
             ->assertDontSee('piece_counts[', false)
@@ -252,10 +252,11 @@ class SalaryTypeSheetTest extends TestCase
             'breakdown' => ['salary_type' => 'piece', 'piece_count' => 124],
         ]);
 
-        // Pending sheet cannot download payout Excel and button URL is absent.
+        // Pending sheet cannot download payout Excel and month has no approved summary row yet.
         $this->actingAsScoped($hr)
             ->get(route('salary-sheets.index'))
             ->assertOk()
+            ->assertDontSee(route('salary-sheets.month.payout', '2026-11'), false)
             ->assertDontSee(route('salary-sheets.payout-excel', $sheet), false);
         $this->actingAsScoped($hr)
             ->get(route('salary-sheets.payout-excel', $sheet))
@@ -267,11 +268,13 @@ class SalaryTypeSheetTest extends TestCase
             ->assertOk()
             ->assertJsonPath('payout_url', route('salary-sheets.payout-excel', $sheet));
 
-        // Button now visible on history row & show page.
+        // Monthly summary buttons & sheet detail Payout Excel are now visible.
         $this->actingAsScoped($hr)
             ->get(route('salary-sheets.index'))
             ->assertOk()
-            ->assertSee(route('salary-sheets.payout-excel', $sheet), false)
+            ->assertSee(route('salary-sheets.month.kotak', '2026-11'), false)
+            ->assertSee(route('salary-sheets.month.other', '2026-11'), false)
+            ->assertSee(route('salary-sheets.month.payout', '2026-11'), false)
             ->assertSee('Payout Excel');
         $this->actingAsScoped($hr)
             ->get(route('salary-sheets.show', $sheet))
@@ -412,10 +415,9 @@ class SalaryTypeSheetTest extends TestCase
         ]);
 
         $this->actingAsScoped($hr)
-            ->get(route('salary-sheets.index'))
+            ->get(route('salary-sheets.show', $sheet))
             ->assertOk()
-            ->assertSee('Delete me', false)
-            ->assertSee('salary-sheets/'.$sheet->id, false);
+            ->assertSee('Delete me', false);
 
         $this->actingAsScoped($hr)
             ->delete(route('salary-sheets.destroy', $sheet))
@@ -667,5 +669,209 @@ class SalaryTypeSheetTest extends TestCase
                 'employee_ids' => [$empA->id],
             ])
             ->assertSessionHasErrors('overlap');
+    }
+
+    public function test_salary_sheet_live_preview_shows_totals_type_filter_advance_partition_carryover_ot_negative_net_and_view_modal(): void
+    {
+        $org = $this->makeCompany('LVP');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $approver = $this->makeUser('accounts', $org['company']);
+
+        $creatorEmp = $this->makeEmployee($org, 'CRE01');
+        $creatorEmp->update(['user_id' => $hr->id]);
+        $approverEmp = $this->makeEmployee($org, 'APR01');
+        $approverEmp->update(['user_id' => $approver->id]);
+
+        $hoursEmp = $this->makeEmployee($org, 'LVP01');
+        $hoursEmp->update(['joining_date' => '2026-10-01']);
+        EmployeeSalary::query()->create([
+            'employee_id' => $hoursEmp->id,
+            'gross_monthly' => 15000,
+            'effective_from' => '2026-10-01',
+        ]);
+        // Overtime attendance on 2026-12-03 (09:00 to 20:00 -> 2h extra OT for default 09:00-18:00 shift).
+        \App\Models\AttendanceDay::query()->create([
+            'employee_id' => $hoursEmp->id,
+            'work_date' => '2026-12-03',
+            'punch_in' => '09:00:00',
+            'punch_out' => '20:00:00',
+            'minutes_worked' => 600,
+            'status' => 'present',
+            'source' => 'manual',
+        ]);
+
+        // Nov 5 advance of 5000 with 2000 recovered in Nov -> 3000 carryover pending into December.
+        $novAdv = \App\Models\Advance::query()->create([
+            'employee_id' => $hoursEmp->id,
+            'created_by' => $hr->id,
+            'decided_by' => $approver->id,
+            'decided_at' => '2026-11-05 11:30:00',
+            'title' => 'Nov Carryover',
+            'amount' => 5000,
+            'emi' => 5000,
+            'balance' => 3000,
+            'starts_on' => '2026-11-05',
+            'status' => 'active',
+        ]);
+        $novSheet = \App\Models\SalarySheet::query()->create([
+            'company_id' => $org['company']->id,
+            'department_id' => $org['department']->id,
+            'created_by' => $hr->id,
+            'title' => 'November 2026',
+            'starts_on' => '2026-11-01',
+            'ends_on' => '2026-11-30',
+            'status' => 'approved',
+        ]);
+        \App\Models\AdvanceRecovery::query()->create([
+            'advance_id' => $novAdv->id,
+            'salary_sheet_id' => $novSheet->id,
+            'employee_id' => $hoursEmp->id,
+            'opening_balance' => 5000,
+            'default_amount' => 2000,
+            'amount' => 2000,
+            'closing_balance' => 3000,
+            'status' => 'posted',
+            'approved_by' => $approver->id,
+            'posted_at' => '2026-11-30 18:00:00',
+        ]);
+
+        // Two Dec advances inside selected range (5000 + 2000 = 7000) -> Total open pending = 10,000.
+        \App\Models\Advance::query()->create([
+            'employee_id' => $hoursEmp->id,
+            'created_by' => $hr->id,
+            'decided_by' => $approver->id,
+            'decided_at' => '2026-12-05 10:15:00',
+            'title' => 'Dec Early Advance',
+            'amount' => 5000,
+            'emi' => 5000,
+            'balance' => 5000,
+            'starts_on' => '2026-12-05',
+            'status' => 'active',
+        ]);
+        \App\Models\Advance::query()->create([
+            'employee_id' => $hoursEmp->id,
+            'created_by' => $hr->id,
+            'decided_by' => $approver->id,
+            'decided_at' => '2026-12-15 16:40:00',
+            'title' => 'Dec Mid Advance',
+            'amount' => 2000,
+            'emi' => 2000,
+            'balance' => 2000,
+            'starts_on' => '2026-12-15',
+            'status' => 'active',
+        ]);
+
+        $pieceEmp = $this->makeEmployee($org, 'LVP02');
+        $pieceEmp->update(['salary_type' => 'piece']);
+        // Piece worker with carryover 3000 -> default deduction makes Net Pay -3000.00 (red).
+        \App\Models\Advance::query()->create([
+            'employee_id' => $pieceEmp->id,
+            'created_by' => $hr->id,
+            'decided_by' => $approver->id,
+            'decided_at' => '2026-11-20 09:00:00',
+            'title' => 'Piece Advance',
+            'amount' => 3000,
+            'emi' => 3000,
+            'balance' => 3000,
+            'starts_on' => '2026-11-20',
+            'status' => 'active',
+        ]);
+
+        // Index hides commented Generate button and keeps Attendance list.
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.index', [
+                'department_id' => $org['department']->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-31',
+            ]))
+            ->assertOk()
+            ->assertDontSee('id="sgGenerateBtn"', false)
+            ->assertSee('id="sgAttendanceBtn"', false)
+            ->assertSee('Piece pay total')
+            ->assertSee('Hours pay total')
+            ->assertSee('id="sgTypeFilter"', false);
+
+        // AJAX preview endpoint returns advance partition, carryover, creator/approver IDs, OT, negative net, and View buttons.
+        $peopleHtml = $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.people', [
+                'department_ids' => [$org['department']->id],
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-31',
+            ]))
+            ->assertOk()
+            ->assertSee('− ₹10,000.00')
+            ->assertSee('Dates: ₹7,000 · Prev: ₹3,000')
+            ->assertSee('05 Dec 2026 · Dec Early Advance')
+            ->assertSee('15 Dec 2026 · Dec Mid Advance')
+            ->assertSee('05 Nov 2026 · Nov Carryover')
+            ->assertSee('CRE01')
+            ->assertSee('APR01')
+            ->assertSee('name="advance_deductions['.$hoursEmp->id.']"', false)
+            ->assertSee('value="10000.00"', false)
+            ->assertSee('data-deduct-preset="3000.00"', false)
+            ->assertSee('2h')
+            ->assertSee('sg-net-pill js-row-net is-neg', false)
+            ->assertSee('-₹3,000.00')
+            ->assertSee('sg-view-btn', false)
+            ->getContent();
+
+        $this->assertStringContainsString('salary-sheets/open-employee', $peopleHtml);
+
+        // Clicking View on a row creates/opens a single-employee sheet and redirects directly to /salary-sheets/{id}
+        // with Approve, Edit deduction, Change net, Advance records & recovery ledger, and full day-by-day timing grid.
+        $openResponse = $this->actingAsScoped($hr)
+            ->postJson(route('salary-sheets.open-employee'), [
+                'employee_id' => $hoursEmp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-31',
+                'advance_deduction' => 3000,
+            ])
+            ->assertOk();
+
+        $openedSheet = \App\Models\SalarySheet::query()->latest('id')->firstOrFail();
+        $openResponse->assertJsonPath('redirect', route('salary-sheets.show', $openedSheet));
+        $this->assertSame(3000.0, (float) $openedSheet->lines->first()->advance);
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.show', $openedSheet))
+            ->assertOk()
+            ->assertSee('LVP01')
+            ->assertSee('Approve')
+            ->assertSee('Reject')
+            ->assertSee('Edit deduction')
+            ->assertSee('Change net')
+            ->assertSee('Advance records &amp; recovery ledger', false)
+            ->assertSee('Dec Early Advance')
+            ->assertSee('CRE01')
+            ->assertSee('APR01')
+            ->assertSee('Check-In')
+            ->assertSee('Check-Out')
+            ->assertSee('Total Overtime pay');
+
+        // Re-clicking View while pending reuses that same single-employee sheet rather than creating duplicates.
+        $countBefore = \App\Models\SalarySheet::query()->count();
+        $this->actingAsScoped($hr)
+            ->postJson(route('salary-sheets.open-employee'), [
+                'employee_id' => $hoursEmp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-31',
+                'advance_deduction' => 4500,
+            ])
+            ->assertOk()
+            ->assertJsonPath('sheet_id', $openedSheet->id);
+        $this->assertSame($countBefore, \App\Models\SalarySheet::query()->count());
+        $this->assertSame(4500.0, (float) $openedSheet->lines()->first()->advance);
+
+        // Negative-net sheet requires review_ok confirmation, then Approve succeeds cleanly on the opened sheet page.
+        $this->actingAsScoped($hr)
+            ->postJson(route('salary-sheets.approve', $openedSheet))
+            ->assertStatus(422)
+            ->assertJsonPath('review', true);
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('salary-sheets.approve', $openedSheet), ['review_ok' => 1])
+            ->assertOk()
+            ->assertJsonPath('status', 'approved')
+            ->assertJsonPath('payout_url', route('salary-sheets.payout-excel', $openedSheet));
     }
 }

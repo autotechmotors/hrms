@@ -16,6 +16,9 @@
         if (res.decision && document.getElementById('sgDecision')) {
             $('#sgDecision').replaceWith(res.decision);
         }
+        if (res.lines_html && document.getElementById('sgLinesWrap')) {
+            $('#sgLinesWrap').html(res.lines_html);
+        }
         if (res.payout_url) {
             var ops = document.getElementById('sgShowOps');
             if (ops && !ops.querySelector('.sg-payout-btn')) {
@@ -127,7 +130,14 @@
                 var computed = card.querySelector('.js-computed');
                 var note = card.querySelector('.js-net-note');
                 var button = card.querySelector('.sg-net-edit');
-                if (net) net.textContent = money(res.net);
+                if (net) {
+                    net.textContent = money(res.net);
+                    var netWrap = net.closest('.sg-net');
+                    if (netWrap) {
+                        netWrap.classList.toggle('is-neg', Number(res.net) < 0);
+                        netWrap.classList.toggle('is-pos', Number(res.net) >= 0);
+                    }
+                }
                 if (computed) computed.textContent = money(res.computed_net);
                 if (button) {
                     button.setAttribute('data-net', Number(res.net).toFixed(2));

@@ -152,12 +152,21 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
 
     Route::get('salary-sheets', [SalarySheetController::class, 'index'])->name('salary-sheets.index');
     Route::get('salary-sheets/people', [SalarySheetController::class, 'people'])->name('salary-sheets.people');
+    Route::get('salary-sheets/preview-employee', [SalarySheetController::class, 'previewEmployee'])->name('salary-sheets.preview-employee');
+    Route::post('salary-sheets/open-employee', [SalarySheetController::class, 'openEmployee'])->name('salary-sheets.open-employee');
     Route::get('salary-sheets/piece-template', [SalarySheetController::class, 'pieceTemplate'])->name('salary-sheets.piece-template');
     Route::post('salary-sheets/piece-import', [SalarySheetController::class, 'pieceImport'])->name('salary-sheets.piece-import');
     Route::get('salary-sheets/attendance', [SalarySheetController::class, 'attendance'])->name('salary-sheets.attendance');
     Route::get('salary-sheets/attendance/excel', [SalarySheetController::class, 'attendanceExcel'])->name('salary-sheets.attendance.excel');
     Route::get('salary-sheets/attendance/pdf', [SalarySheetController::class, 'attendancePdf'])->name('salary-sheets.attendance.pdf');
     Route::post('salary-sheets', [SalarySheetController::class, 'store'])->name('salary-sheets.store');
+    Route::post('salary-sheets/confirm', [SalarySheetController::class, 'confirmBulk'])->name('salary-sheets.confirm');
+    Route::get('salary-sheets/months/{month}/options', [SalarySheetController::class, 'monthOptions'])->name('salary-sheets.month.options');
+    Route::get('salary-sheets/months/{month}/records', [SalarySheetController::class, 'monthRecords'])->name('salary-sheets.month.records');
+    Route::get('salary-sheets/months/{month}/kotak-to-kotak', [SalarySheetController::class, 'monthKotak'])->name('salary-sheets.month.kotak');
+    Route::get('salary-sheets/months/{month}/kotak-to-other', [SalarySheetController::class, 'monthOther'])->name('salary-sheets.month.other');
+    Route::get('salary-sheets/months/{month}/payout-excel', [SalarySheetController::class, 'monthPayout'])->name('salary-sheets.month.payout');
+    Route::delete('salary-sheets/months/{month}/lines/{line}', [SalarySheetController::class, 'destroyMonthLine'])->name('salary-sheets.month.line.destroy');
     Route::get('salary-sheets/{salarySheet}', [SalarySheetController::class, 'show'])->name('salary-sheets.show');
     Route::delete('salary-sheets/{salarySheet}', [SalarySheetController::class, 'destroy'])->name('salary-sheets.destroy');
     Route::post('salary-sheets/{salarySheet}/approve', [SalarySheetController::class, 'approve'])->name('salary-sheets.approve');

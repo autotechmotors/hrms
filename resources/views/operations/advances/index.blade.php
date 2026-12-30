@@ -85,10 +85,26 @@
                             <span>Title</span>
                             <input class="in form-control" name="title" required maxlength="120">
                         </label>
-                        <label class="d-block">
+                        <label class="d-block mb-3">
                             <span>Amount</span>
                             <input class="in form-control" type="number" name="amount" min="1" step="0.01" required>
                         </label>
+                        @if($isSuperAdmin ?? false)
+                            <div class="row g-2" id="adSuperEditFields">
+                                <div class="col-6">
+                                    <label class="d-block">
+                                        <span>{{ __('Remaining balance') }}</span>
+                                        <input class="in form-control" type="number" name="balance" min="0" step="0.01">
+                                    </label>
+                                </div>
+                                <div class="col-6">
+                                    <label class="d-block">
+                                        <span>{{ __('Advance date') }}</span>
+                                        <input class="in form-control" type="date" name="starts_on">
+                                    </label>
+                                </div>
+                            </div>
+                        @endif
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
@@ -154,7 +170,7 @@
     const create = $('#advanceForm');
     if (!root.length || !filters.length) return;
 
-    const phone = () => window.matchMedia('(max-width: 700px)').matches;
+    const phone = () => (window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches);
     const token = $('meta[name="csrf-token"]').attr('content');
     let timer = null;
     let req = null;
@@ -399,6 +415,14 @@
         form.data('url', button.getAttribute('data-url'));
         form.find('[name="title"]').val(button.getAttribute('data-title') || '');
         form.find('[name="amount"]').val(button.getAttribute('data-amount') || '');
+        const balField = form.find('[name="balance"]');
+        if (balField.length) balField.val(button.getAttribute('data-balance') || '');
+        const dateField = form.find('[name="starts_on"]');
+        if (dateField.length) {
+            const val = button.getAttribute('data-starts') || '';
+            if (dateField[0]._flatpickr) dateField[0]._flatpickr.setDate(val, false);
+            else dateField.val(val);
+        }
         bootstrap.Modal.getOrCreateInstance(document.getElementById('adEditModal')).show();
     });
 

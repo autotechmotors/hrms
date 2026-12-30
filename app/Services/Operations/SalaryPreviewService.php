@@ -1,0 +1,181 @@
+<?php
+
+namespace App\Services\Operations;
+
+use App\Models\Advance;
+use App\Models\AdvanceRecovery;
+use App\Models\Employee;
+use App\Models\SalarySheetLine;
+use App\Support\PayrollMath;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+
+/**
+ * High-performance preview data aggregator for `/salary-sheets`.
+ *
+ * Uses constant-query batch preloading (PayDayMath::rangesBatch + bulk Advance queries)
+ * so departments with hundreds of active employees render smoothly without N+1 queries.
+ */
+class SalaryPreviewService
+{
+    public function __construct(
+        private readonly PayDayMath $pay,
+    ) {}
+
+    /**
+     * Attach computed payroll, overtime, attendance, advance partition, default deduction,
+     * and net pay previews onto each employee in a single batch pass.
+     *
+     * @param  Collection<int, Employee>  $people
+     * @return array{
+     *     people: Collection<int, Employee>,
+     *     hours_total: float,
+     *     piece_total: float,
+     *     hours_count: int,
+     *     piece_count: int
+     * }
+     */
+    public function enrich(Collection $people, ?CarbonInterface $from = null, ?CarbonInterface $to = null): array
+    {
+        if ($people->isEmpty()) {
+            return [
+                'people' => $people,
+                'hours_total' => 0.0,
+                'piece_total' => 0.0,
+                'hours_count' => 0,
+                'piece_count' => 0,
+            ];
+        }
+
+        $start = $from ? Carbon::parse($from)->startOfDay() : now()->startOfMonth()->startOfDay();
+        $end = $to ? Carbon::parse($to)->startOfDay() : now()->endOfMonth()->startOfDay();
+
+        // 1. Batch compute PayDayMath day-by-day earned pay, overtime, and attendance for all listed employees.
+        $payRanges = $this->pay->rangesBatch($people, $start, $end);
+
+        // 2. Batch load all relevant advances, pending reservations, & overlapping approved periods in 3 queries.
+        $employeeIds = $people->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $companyId = (int) ($people->first()?->company_id ?? 0);
+
+        $approvedOverlaps = [];
+        if ($companyId > 0) {
+            $overlapLines = SalarySheetLine::query()
+                ->whereIn('employee_id', $employeeIds)
+                ->whereHas('sheet', fn (Builder $query) => $query
+                    ->where('company_id', $companyId)
+                    ->where('status', 'approved')
+                    ->whereDate('starts_on', '<=', $end->toDateString())
+                    ->whereDate('ends_on', '>=', $start->toDateString()))
+                ->with('sheet:id,title,starts_on,ends_on')
+                ->orderByDesc('id')
+                ->get(['id', 'salary_sheet_id', 'employee_id', 'net']);
+
+            foreach ($overlapLines as $line) {
+                $empId = (int) $line->employee_id;
+                if (isset($approvedOverlaps[$empId]) || ! $line->sheet) {
+                    continue;
+                }
+                $approvedOverlaps[$empId] = [
+                    'sheet_id' => (int) $line->sheet->id,
+                    'starts_on' => $line->sheet->starts_on->toDateString(),
+                    'ends_on' => $line->sheet->ends_on->toDateString(),
+                    'label' => $line->sheet->starts_on->format('d M').' – '.$line->sheet->ends_on->format('d M Y'),
+                    'net' => round((float) $line->net, 2),
+                ];
+            }
+        }
+
+        $advancesByEmployee = Advance::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereIn('status', ['active', 'completed', 'closed'])
+            ->whereDate('starts_on', '<=', $end->toDateString())
+            ->with([
+                'author:id,name',
+                'author.employee:id,user_id,employee_code',
+                'decider:id,name',
+                'decider.employee:id,user_id,employee_code',
+                'recoveries' => fn ($query) => $query->where('status', 'posted')->with('sheet:id,title,starts_on,ends_on'),
+            ])
+            ->orderBy('starts_on')
+            ->orderBy('id')
+            ->get()
+            ->groupBy('employee_id');
+
+        $reservedByAdvance = AdvanceRecovery::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->where('status', 'planned')
+            ->selectRaw('advance_id, SUM(amount) as reserved')
+            ->groupBy('advance_id')
+            ->pluck('reserved', 'advance_id')
+            ->map(fn ($val) => round((float) $val, 2))
+            ->all();
+
+        $hoursTotal = 0.0;
+        $pieceTotal = 0.0;
+        $hoursCount = 0;
+        $pieceCount = 0;
+
+        foreach ($people as $person) {
+            $empId = (int) $person->id;
+            $isPiece = $person->isPieceSalary();
+            $pay = $payRanges[$empId] ?? null;
+
+            $days = is_array($pay['days'] ?? null) ? $pay['days'] : [];
+            $present = collect($days)->filter(fn ($cell) => ($cell['status'] ?? '') === 'P')->count();
+            $attSummary = [
+                'present' => $present,
+                'absent' => (float) ($pay['absence_days'] ?? 0.0),
+                'leave' => (float) (($pay['paid_leave_days'] ?? 0.0) + ($pay['unpaid_leave_days'] ?? 0.0)),
+                'attended_minutes' => (int) ($pay['attended_minutes'] ?? 0),
+                'ot_minutes' => (int) ($pay['overtime_minutes'] ?? 0),
+            ];
+            $person->setAttribute('attendance_summary', $attSummary);
+
+            $monthly = round((float) ($pay['monthly'] ?? ($person->currentSalary?->gross_monthly ?? 0)), 2);
+            $baseSalary = $isPiece ? 0.0 : round((float) ($pay['earned'] ?? 0.0), 2);
+            $cutoff = $isPiece ? 0.0 : round((float) ($pay['cutoff'] ?? 0.0), 2);
+            $otMinutes = (int) ($pay['overtime_minutes'] ?? 0);
+            $otPay = $isPiece ? 0.0 : round((float) ($pay['overtime_pay'] ?? 0.0), 2);
+
+            $empAdvances = $advancesByEmployee->get($empId) ?? collect();
+            $advPartition = PayrollMath::computeAdvancePartition($empAdvances, $start, $end, $reservedByAdvance);
+            $defaultDeduction = PayrollMath::defaultPreviewDeduction($advPartition['total_pending']);
+            $netPay = PayrollMath::computeNetPay($baseSalary, $otPay, $defaultDeduction);
+
+            $overlap = $approvedOverlaps[$empId] ?? null;
+
+            $person->setAttribute('preview_pay', [
+                'monthly_salary' => $monthly,
+                'base_salary' => $baseSalary,
+                'cutoff' => $cutoff,
+                'overtime_minutes' => $otMinutes,
+                'overtime_label' => PayrollMath::formatDuration($otMinutes),
+                'overtime_pay' => $otPay,
+                'advance' => $advPartition,
+                'default_deduction' => $defaultDeduction,
+                'net_pay' => $netPay,
+                'attendance' => $attSummary,
+                'approved_overlap' => $overlap,
+            ]);
+
+            if ($isPiece) {
+                $pieceCount++;
+            } elseif ($person->isHoursSalary()) {
+                $hoursCount++;
+                if ($monthly > 0 && ! $overlap) {
+                    $hoursTotal = round($hoursTotal + $netPay, 2);
+                }
+            }
+        }
+
+        return [
+            'people' => $people,
+            'hours_total' => $hoursTotal,
+            'piece_total' => $pieceTotal,
+            'hours_count' => $hoursCount,
+            'piece_count' => $pieceCount,
+        ];
+    }
+}

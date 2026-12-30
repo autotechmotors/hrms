@@ -180,7 +180,7 @@ class EmployeeSearchAndCredentialsTest extends TestCase
         $this->actingAsScoped($hr)
             ->get(route('salary-sheets.index', ['q' => 'JITENDRA CHATURVEDI']))
             ->assertOk()
-            ->assertSee('Monthly Sheet');
+            ->assertSee(now()->format('F Y'));
     }
 
     public function test_employee_list_shows_full_id_and_masks_password_while_copy_button_preserves_full_values(): void

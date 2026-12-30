@@ -3,6 +3,8 @@
 namespace App\Notifications;
 
 use App\Models\SalarySheet;
+use App\Models\User;
+use App\Support\PayAccess;
 use Illuminate\Notifications\Notification;
 
 class SalarySheetNotice extends Notification
@@ -22,7 +24,15 @@ class SalarySheetNotice extends Notification
         $people = $sheet->lines_count.' '.($sheet->lines_count === 1 ? 'person' : 'people');
 
         [$title, $body] = match ($this->event) {
-            'approved' => ['Salary approved', $sheet->title.' for '.$period.' ('.$people.') was approved'.($sheet->decider ? ' by '.$sheet->decider->name : '').'.'],
+            'approved' => $notifiable instanceof User && PayAccess::selfSalary($notifiable)
+                ? [
+                    'Your salary is approved',
+                    'Your salary for '.$period.' is approved. Open to view attendance, cutoff, overtime, advance deductions, and download PDF.',
+                ]
+                : [
+                    'Salary approved',
+                    $sheet->title.' for '.$period.' ('.$people.') was approved'.($sheet->decider ? ' by '.$sheet->decider->name : '').'.',
+                ],
             'rejected' => ['Salary rejected', $sheet->title.' for '.$period.' ('.$people.') was rejected'.($sheet->decider ? ' by '.$sheet->decider->name : '').'. Reason: '.$sheet->decision_note],
             default => ['Salary request', $sheet->title.' for '.$period.' ('.$people.') is waiting for the accountant.'.($sheet->author ? ' Sent by '.$sheet->author->name.'.' : '')],
         };

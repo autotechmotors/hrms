@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Operations;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\Advance;
+use App\Models\AdvanceRecovery;
+use App\Models\AdvanceRecoveryEvent;
 use App\Models\Employee;
+use App\Models\SalarySheetLine;
 use App\Models\User;
 use App\Notifications\AdvanceNotice;
-use App\Models\SalarySheetLine;
 use App\Services\AccessScope;
 use App\Services\Operations\AdvanceRecoveryService;
 use App\Support\PayAccess;
@@ -16,6 +18,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class AdvanceController extends Controller
@@ -32,7 +35,14 @@ class AdvanceController extends Controller
 
         $query = Advance::query()
             ->whereIn('employee_id', $employeeIds->all() ?: [0])
-            ->with(['employee.department', 'employee.currentSalary', 'author', 'decider']);
+            ->with([
+                'employee.department',
+                'employee.currentSalary',
+                'author:id,name',
+                'author.employee:id,user_id,employee_code',
+                'decider:id,name',
+                'decider.employee:id,user_id,employee_code',
+            ]);
         $this->applySearch($query, $request);
 
         $stats = [
@@ -60,6 +70,7 @@ class AdvanceController extends Controller
             'canEdit' => $canManage,
             'canCreate' => $canCreate,
             'canDecide' => $user->hasPermission('advances.decide'),
+            'isSuperAdmin' => $user->isSuperAdmin(),
             'stats' => $stats,
             'filters' => [
                 'q' => trim((string) $request->input('q', '')),
@@ -104,9 +115,12 @@ class AdvanceController extends Controller
 
     public function update(Request $request, Advance $advance): RedirectResponse|JsonResponse
     {
-        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage'), 403);
+        $user = $request->user();
+        $isSuperAdmin = $user->isSuperAdmin();
+        abort_unless($user->hasPermission('advances.manage') || $user->hasPermission('salary.manage'), 403);
         $this->guard($advance);
-        if (! $advance->isPending()) {
+
+        if (! $isSuperAdmin && ! $advance->isPending()) {
             $message = 'Only a pending advance can be edited.';
             if ($request->expectsJson()) {
                 return response()->json(['message' => $message], 422);
@@ -115,17 +129,72 @@ class AdvanceController extends Controller
             return back()->withErrors(['status' => $message]);
         }
 
-        $data = $request->validate([
+        $rules = [
             'title' => ['required', 'string', 'max:120'],
             'amount' => ['required', 'numeric', 'min:1'],
-        ]);
+        ];
+        if ($isSuperAdmin) {
+            $rules['starts_on'] = ['nullable', 'date'];
+            $rules['balance'] = ['nullable', 'numeric', 'min:0'];
+        }
+        $data = $request->validate($rules);
+
         $amount = round((float) $data['amount'], 2);
-        $advance->update([
-            'title' => $data['title'],
-            'amount' => $amount,
-            'emi' => $amount,
-            'balance' => $amount,
-        ]);
+        $oldAmount = round((float) $advance->amount, 2);
+
+        if ($isSuperAdmin) {
+            $hasBalanceInput = array_key_exists('balance', $data) && $data['balance'] !== null && $data['balance'] !== '';
+            if ($hasBalanceInput) {
+                $nextBalance = round((float) $data['balance'], 2);
+                if ($nextBalance - $amount > 0.001) {
+                    $message = 'Remaining balance cannot exceed the advance amount.';
+                    if ($request->expectsJson()) {
+                        return response()->json(['message' => $message, 'errors' => ['balance' => [$message]]], 422);
+                    }
+
+                    return back()->withErrors(['balance' => $message])->withInput();
+                }
+            } elseif (in_array($advance->status, ['active', 'completed'], true)) {
+                $postedSum = round((float) $advance->recoveries()->where('status', 'posted')->sum('amount'), 2);
+                $nextBalance = round(max(0.0, $amount - $postedSum), 2);
+            } else {
+                $nextBalance = $amount;
+            }
+
+            $nextStatus = in_array($advance->status, ['active', 'completed'], true)
+                ? ($nextBalance <= 0.001 ? 'completed' : 'active')
+                : $advance->status;
+            $nextDate = ! empty($data['starts_on']) ? (string) $data['starts_on'] : $advance->starts_on?->toDateString();
+
+            DB::transaction(function () use ($advance, $data, $amount, $oldAmount, $nextBalance, $nextStatus, $nextDate, $user): void {
+                $advance->update([
+                    'title' => $data['title'],
+                    'amount' => $amount,
+                    'emi' => $amount,
+                    'balance' => $nextBalance,
+                    'starts_on' => $nextDate,
+                    'status' => $nextStatus,
+                ]);
+                AdvanceRecoveryEvent::query()->create([
+                    'advance_id' => $advance->id,
+                    'employee_id' => $advance->employee_id,
+                    'event' => 'admin_edited',
+                    'old_amount' => $oldAmount,
+                    'new_amount' => $amount,
+                    'reason' => 'Updated by Super Admin',
+                    'changed_by' => $user->id,
+                    'created_at' => now(),
+                ]);
+                $this->recoveries->replanEmployee((int) $advance->employee_id, $user->id);
+            });
+        } else {
+            $advance->update([
+                'title' => $data['title'],
+                'amount' => $amount,
+                'emi' => $amount,
+                'balance' => $amount,
+            ]);
+        }
 
         $message = 'Advance updated.';
         if ($request->expectsJson()) {
@@ -137,9 +206,12 @@ class AdvanceController extends Controller
 
     public function destroy(Request $request, Advance $advance): RedirectResponse|JsonResponse
     {
-        abort_unless($request->user()->hasPermission('advances.manage') || $request->user()->hasPermission('salary.manage'), 403);
+        $user = $request->user();
+        $isSuperAdmin = $user->isSuperAdmin();
+        abort_unless($user->hasPermission('advances.manage') || $user->hasPermission('salary.manage'), 403);
         $this->guard($advance);
-        if (! in_array($advance->status, ['pending', 'rejected', 'closed'], true)) {
+
+        if (! $isSuperAdmin && ! in_array($advance->status, ['pending', 'rejected', 'closed'], true)) {
             $message = 'Only a pending, rejected, or closed advance can be deleted.';
             if ($request->expectsJson()) {
                 return response()->json(['message' => $message], 422);
@@ -148,7 +220,15 @@ class AdvanceController extends Controller
             return back()->withErrors(['status' => $message]);
         }
 
-        $advance->delete();
+        DB::transaction(function () use ($advance, $user): void {
+            $employeeId = (int) $advance->employee_id;
+            AdvanceRecovery::query()
+                ->where('advance_id', $advance->id)
+                ->where('status', 'planned')
+                ->delete();
+            $advance->delete();
+            $this->recoveries->replanEmployee($employeeId, $user->id);
+        });
 
         $message = 'Advance deleted.';
         if ($request->expectsJson()) {

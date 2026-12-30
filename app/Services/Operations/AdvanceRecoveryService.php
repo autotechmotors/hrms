@@ -237,10 +237,59 @@ class AdvanceRecoveryService
     {
         $advances = Advance::query()
             ->where('employee_id', $employee->id)
-            ->with(['author', 'decider', 'recoveries.sheet', 'recoveries.editor', 'recoveries.approver', 'events.changer', 'events.approver', 'events.sheet'])
+            ->with(['author.employee:id,user_id,employee_code', 'decider.employee:id,user_id,employee_code', 'recoveries.sheet', 'recoveries.editor', 'recoveries.approver', 'events.changer', 'events.approver', 'events.sheet'])
             ->orderBy('id')
             ->get();
 
+        return $this->summarizeHistory($advances);
+    }
+
+    /**
+     * Batch-load advance history summaries for a collection of employees (used by `/salary-sheets/{sheet}`).
+     *
+     * @param  \Illuminate\Support\Collection<int, int>  $employeeIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function historiesForEmployees(\Illuminate\Support\Collection $employeeIds): array
+    {
+        $ids = $employeeIds->map(fn ($id) => (int) $id)->filter()->unique()->values()->all();
+        if ($ids === []) {
+            return [];
+        }
+
+        $grouped = Advance::query()
+            ->whereIn('employee_id', $ids)
+            ->with([
+                'author:id,name',
+                'author.employee:id,user_id,employee_code',
+                'decider:id,name',
+                'decider.employee:id,user_id,employee_code',
+                'recoveries.sheet:id,title,starts_on,ends_on,status',
+                'recoveries.editor:id,name',
+                'recoveries.approver:id,name',
+                'events.changer:id,name',
+                'events.approver:id,name',
+                'events.sheet:id,title',
+            ])
+            ->orderByDesc('starts_on')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('employee_id');
+
+        $out = [];
+        foreach ($ids as $id) {
+            $out[$id] = $this->summarizeHistory($grouped->get($id) ?? collect());
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, Advance>  $advances
+     * @return array<string, mixed>
+     */
+    private function summarizeHistory(\Illuminate\Support\Collection $advances): array
+    {
         $received = round((float) $advances->whereIn('status', ['active', 'completed', 'closed'])->sum('amount'), 2);
         $outstanding = round((float) $advances->where('status', 'active')->sum('balance'), 2);
         $recovered = round($received - $outstanding - (float) $advances->where('status', 'closed')->sum('balance'), 2);

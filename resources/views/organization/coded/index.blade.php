@@ -41,7 +41,7 @@
     const form = $('#orgFilters');
     if (!root.length || !form.length) return;
 
-    const phone = () => window.matchMedia('(max-width: 700px)').matches;
+    const phone = () => (window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches);
     const token = $('meta[name="csrf-token"]').attr('content');
     let timer = null;
     let req = null;

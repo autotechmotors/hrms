@@ -449,6 +449,45 @@ class AttendanceSessions
     }
 
     /**
+     * Batch-load attendance sessions for an entire group of employees in a single query.
+     *
+     * @param  Collection<int, Employee>  $employees
+     * @param  Collection<int, Collection<string, AttendanceDay>>  $attendanceByEmployee
+     * @return Collection<int, Collection<string, Collection<int, array{in: Carbon, out: ?Carbon, minutes: int, source: string}>>>
+     */
+    public function forBatchRange(Collection $employees, CarbonInterface $from, CarbonInterface $to, Collection $attendanceByEmployee): Collection
+    {
+        $employeeIds = $employees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        if ($employeeIds === []) {
+            return collect();
+        }
+
+        $rowsByEmployee = AttendanceSession::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereDate('work_date', '>=', Carbon::parse($from)->toDateString())
+            ->whereDate('work_date', '<=', Carbon::parse($to)->toDateString())
+            ->orderBy('in_at')
+            ->get()
+            ->groupBy('employee_id');
+
+        $out = collect();
+        foreach ($employees as $employee) {
+            $empId = (int) $employee->id;
+            $days = $attendanceByEmployee->get($empId) ?? collect();
+            $rows = ($rowsByEmployee->get($empId) ?? collect())
+                ->groupBy(fn (AttendanceSession $row) => $row->work_date->toDateString());
+
+            $empSessions = collect();
+            foreach ($days->keys()->merge($rows->keys())->unique() as $key) {
+                $empSessions->put((string) $key, $this->resolve((string) $key, $days->get($key), $rows->get($key, collect())));
+            }
+            $out->put($empId, $empSessions);
+        }
+
+        return $out;
+    }
+
+    /**
      * @param  Collection<int, AttendanceSession>  $rows
      * @return Collection<int, array{in: Carbon, out: ?Carbon, minutes: int, source: string}>
      */

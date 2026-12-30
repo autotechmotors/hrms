@@ -255,7 +255,7 @@
 
     const form = $('#gatePassFilters');
     if (!form.length) return;
-    const phone = function () { return window.matchMedia('(max-width: 700px)').matches; };
+    const phone = function () { return window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches; };
     let timer = null;
 
     form.on('change', '[data-filter]', function () {

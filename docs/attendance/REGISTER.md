@@ -18,7 +18,9 @@ The Gate pass column replaces Break. An icon shows only when that date has an ap
 
 The employee's phone on every row. On a phone, a `tel:` link is fine. Do not drop in, out, or worked hours to make the row fit.
 
-## Phone layout (under 700px)
+## Phone layout (portrait, under 700px)
+
+Landscape uses the desktop table. See `docs/prompts/HRMS-ORIENTATION.md`.
 
 A stack of cards, not a squeezed table. Each card:
 

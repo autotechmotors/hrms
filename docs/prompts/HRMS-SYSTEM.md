@@ -11,7 +11,7 @@ The signed-in person sees only their department, role, and permitted modules. At
 1. `docs/prompts/HRMS-FREEZE.md` before any edit.
 2. `docs/prompts/HRMS-LIVE-UI.md` before a filter, list, form, delete, or pagination change.
 3. The one module file for the screen you are changing (`docs/README.md` lists them).
-4. `docs/prompts/HRMS-BRAND.md`, `HRMS-LIQUID-GLASS.md`, and `HRMS-PWA.md` only when the task is visual or installable.
+4. `docs/prompts/HRMS-BRAND.md`, `HRMS-LIQUID-GLASS.md`, `HRMS-PWA.md`, and `HRMS-ORIENTATION.md` only when the task is visual or installable.
 5. `docs/prompts/HRMS-WORK-ORDER.md` when more than one module is in the same pass.
 
 ## Where a new note goes

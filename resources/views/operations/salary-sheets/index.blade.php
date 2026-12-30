@@ -5,21 +5,11 @@
         <div>
             <div class="sg-title">
                 <h1>{{ __('Salary sheets') }}</h1>
-                <div class="sg-help" id="sgHelp">
-                    <button class="sg-info" id="sgInfo" type="button" aria-label="{{ __('How a salary sheet works') }}" aria-expanded="false" aria-controls="sgPop">
-                        <x-i name="help" :size="15" />
-                    </button>
-                    <div class="sg-pop" id="sgPop" hidden>
-                        <ol class="sg-steps">
-                            <li><b>1</b><span>Set hours and monthly salary</span></li>
-                            <li><b>2</b><span>Pick dates, department, people</span></li>
-                            <li><b>3</b><span>Generate the sheet</span></li>
-                            <li><b>4</b><span>Excel, PDF, and history. The accountant approves, or rejects with a reason.</span></li>
-                        </ol>
-                    </div>
-                </div>
+                @unless($selfOnly ?? false)
+                    @include('operations.salary-sheets._help', ['id' => 'sgHelp'])
+                @endunless
             </div>
-            <p>{{ ($selfOnly ?? false) ? __('Your generated salary sheets. Open a sheet to see your own record.') : __('Generate monthly or date-range salary sheets for both Hours-based and Piece-based employees together, track attendance, and export approved bank payout sheets.') }}</p>
+            <p>{{ ($selfOnly ?? false) ? __('Your approved date-range salary records. View earned pay, cutoff, overtime, attendance, advance deductions, and download PDF.') : __('Generate monthly or date-range salary sheets for both Hours-based and Piece-based employees together, track attendance, and export approved bank payout sheets.') }}</p>
         </div>
         @unless($selfOnly ?? false)
             <a class="btn" href="{{ route('hours-pay.index') }}">Hours &amp; pay</a>
@@ -92,7 +82,10 @@
                     </div>
                     <div class="sg-actions">
                         <button class="btn" id="sgAttendanceBtn" type="submit" formaction="{{ route('salary-sheets.attendance') }}" formmethod="get">Attendance list</button>
-                        <button class="btn pr" id="sgGenerateBtn" type="submit">Generate salary</button>
+                        <button class="btn pr" id="sgConfirmApproveBtn" type="button">
+                            <x-i name="check" :size="15" /> {{ __('Confirm & Approve') }}
+                        </button>
+                        {{-- <button class="btn pr" id="sgGenerateBtn" type="submit">Generate salary</button> --}}
                     </div>
                 </div>
                 <div class="sg-alert-inline" id="sgClientError" role="alert" hidden></div>
@@ -110,30 +103,33 @@
     <section class="card sg-card">
         <header class="sg-hist-head">
             <div>
-                <h3>{{ ($selfOnly ?? false) ? __('My salary sheets') : __('Requests') }}</h3>
-                <p>{{ ($selfOnly ?? false) ? __('Only your own line is shown. Pay is view only.') : __('Pending requests wait for approval. Approved requests unlock the Bank Payout Excel (Account & Net only).') }}</p>
+                @if($selfOnly ?? false)
+                    <h3>{{ __('My salary sheets') }}</h3>
+                    <p>{{ __('Approved salary cycles only. Attendance counts, cutoff, overtime, and advance deductions are view only — download your PDF copy anytime.') }}</p>
+                @else
+                    <h3>{{ __('Monthly Approved Payroll') }}</h3>
+                    <p>{{ __('Approved month-wise summary up to today. Click View to filter by department & employee or export Kotak & Payout Excel.') }}</p>
+                @endif
             </div>
             <div class="sg-hist-tools">
-                <div class="sg-field sg-search">
-                    <label for="sgStatus">Status</label>
-                    <select class="in" id="sgStatus" data-search>
-                        <option value="">All</option>
-                        <option value="pending" @selected(request('status') === 'pending')>Pending</option>
-                        <option value="approved" @selected(request('status') === 'approved')>Approved</option>
-                        <option value="rejected" @selected(request('status') === 'rejected')>Rejected</option>
-                    </select>
-                </div>
                 <label class="sg-search">
                     <span>Search</span>
-                    <input class="in" id="sgQ" type="search" placeholder="{{ __('Name or code') }}" value="{{ request('q') }}">
+                    <input class="in" id="sgQ" type="search" placeholder="{{ ($selfOnly ?? false) ? __('Month or date (e.g. 2026-12)') : __('Month, name or code') }}" value="{{ request('q') }}">
                 </label>
             </div>
         </header>
         <div id="sgHistory">
-            @include('operations.salary-sheets._history')
+            @if($selfOnly ?? false)
+                @include('operations.salary-sheets._history')
+            @else
+                @include('operations.salary-sheets._monthly')
+            @endif
         </div>
     </section>
     @include('operations.salary-sheets._reject')
+    @unless($selfOnly ?? false)
+        @include('operations.salary-sheets._month-modal')
+    @endunless
 @endsection
 
 @push('scripts')
@@ -141,8 +137,14 @@
 (function ($) {
     var historyUrl = @json(route('salary-sheets.index'));
     var peopleUrl = @json(route('salary-sheets.people'));
+    var confirmUrl = @json(route('salary-sheets.confirm'));
+    var maxPayDate = @json($maxDate ?? now()->toDateString());
+    var monthOptionsBaseUrl = @json(url('salary-sheets/months'));
     var current = null;
     var peopleReq = null;
+    var activeMonth = null;
+    var monthOptReq = null;
+    var monthRecReq = null;
     var lastSubmitKind = 'generate';
 
     function loadHistory(page) {
@@ -168,9 +170,11 @@
             var id = row.attr('data-employee-id');
             if (!id) return;
             var check = row.find('.sg-pick');
+            var deduct = row.find('.sg-deduct-in');
             drafts[id] = {
                 checked: check.length ? check.prop('checked') : null,
-                amount: row.find('.sg-piece-amount').val()
+                amount: row.find('.sg-piece-amount').val(),
+                deduction: deduct.length ? deduct.val() : null
             };
         });
         return drafts;
@@ -186,8 +190,39 @@
             if (saved.checked !== null) {
                 row.find('.sg-pick').prop('checked', !!saved.checked);
             }
-            if (saved.amount !== undefined && saved.amount !== '') row.find('.sg-piece-amount').val(saved.amount);
+            if (saved.amount !== undefined && saved.amount !== '') {
+                row.find('.sg-piece-amount').val(saved.amount);
+            }
+            if (saved.deduction !== null && saved.deduction !== undefined && saved.deduction !== '') {
+                var deductEl = row.find('.sg-deduct-in');
+                if (deductEl.length) {
+                    var maxPending = parseFloat(row.attr('data-total-pending') || '0') || 0;
+                    var val = parseFloat(saved.deduction);
+                    if (!isNaN(val)) {
+                        deductEl.val(Math.min(Math.max(0, val), maxPending).toFixed(2));
+                    }
+                }
+            }
+            recalcRow(row);
         });
+    }
+
+    var activeTypeFilter = 'all';
+
+    function applyPeopleFilter() {
+        var q = String($('#sgFind').val() || '').toLowerCase();
+        $('#sgTypeFilter .sg-tf-btn').each(function () {
+            $(this).toggleClass('is-active', $(this).attr('data-type-filter') === activeTypeFilter);
+        });
+        var rows = document.querySelectorAll('#sgPeople tbody tr.sg-pick-row');
+        for (var i = 0; i < rows.length; i++) {
+            var row = rows[i];
+            var kind = row.getAttribute('data-kind') || '';
+            var typeOk = activeTypeFilter === 'all' || kind === activeTypeFilter;
+            var hay = row.getAttribute('data-label') || row.textContent || '';
+            var textOk = q === '' || hay.toLowerCase().indexOf(q) !== -1;
+            row.hidden = !(typeOk && textOk);
+        }
     }
 
     function daysBetween(a, b) {
@@ -232,6 +267,7 @@
             if (req !== peopleReq) return;
             $('#sgPeople').html(html).removeClass('is-loading');
             if (preserveDrafts) restorePieceDrafts(drafts);
+            applyPeopleFilter();
             paintCount();
             paintPieceTotal();
         }).fail(function (_xhr, status) {
@@ -288,6 +324,7 @@
             altFormat: 'd M Y',
             altInputClass: 'in sg-range-input',
             defaultDate: [startEl.value, endEl.value].filter(Boolean),
+            maxDate: maxPayDate,
             locale: { rangeSeparator: ' – ' },
             allowInput: false,
             disableMobile: true,
@@ -296,6 +333,9 @@
                 if (selectedDates.length !== 2) return;
                 var s = window.flatpickr.formatDate(selectedDates[0], 'Y-m-d');
                 var e = window.flatpickr.formatDate(selectedDates[1], 'Y-m-d');
+                if (maxPayDate && e > maxPayDate) {
+                    e = maxPayDate;
+                }
                 startEl.value = s;
                 endEl.value = e;
                 if (daysBetween(s, e) > 30) {
@@ -331,15 +371,72 @@
         $('#sgPeople .sg-piece-amount.is-invalid').removeClass('is-invalid');
     }
 
+    function formatRupees(val) {
+        return '₹' + Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function formatSignedRupees(val) {
+        var rounded = Math.round((Number(val) || 0) * 100) / 100;
+        if (Math.abs(rounded) < 0.005) rounded = 0;
+        var negative = rounded < 0;
+        return {
+            negative: negative,
+            text: (negative ? '-' : '+') + '₹' + Math.abs(rounded).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        };
+    }
+
+    /**
+     * Recalculate one preview row's live Net Salary and remaining advance balance:
+     *   Net = Base/Piece Salary + Overtime Pay - Advance Deduction
+     */
+    function recalcRow(row) {
+        var kind = row.attr('data-kind');
+        var baseSalary = kind === 'piece'
+            ? (parseFloat(row.find('.sg-piece-amount').val()) || 0)
+            : (parseFloat(row.attr('data-base-salary') || '0') || 0);
+        var otPay = parseFloat(row.attr('data-ot-pay') || '0') || 0;
+        var totalPending = parseFloat(row.attr('data-total-pending') || '0') || 0;
+        var deductEl = row.find('.sg-deduct-in');
+        var deduction = 0;
+
+        if (deductEl.length) {
+            var parsed = parseFloat(deductEl.val());
+            if (!isNaN(parsed)) {
+                deduction = Math.min(Math.max(0, parsed), totalPending);
+            }
+            var left = Math.max(0, Math.round((totalPending - deduction) * 100) / 100);
+            row.find('.js-row-adv-left').text(formatRupees(left));
+        }
+
+        var net = Math.round((baseSalary + otPay - deduction) * 100) / 100;
+        var formatted = formatSignedRupees(net);
+        row.find('.js-row-net')
+            .text(formatted.text)
+            .toggleClass('is-neg', formatted.negative)
+            .toggleClass('is-pos', !formatted.negative);
+
+        return { kind: kind, baseSalary: baseSalary, net: net, ready: row.attr('data-ready') === '1' };
+    }
+
     function paintPieceTotal() {
-        var total = 0;
+        var pieceTotal = 0;
+        var hoursTotal = 0;
+
         $('#sgPeople .sg-pick-row').each(function () {
             var row = $(this);
-            if (!row.find('.sg-pick').prop('checked')) return;
-            var val = parseFloat(row.find('.sg-piece-amount').val());
-            if (!isNaN(val) && val > 0) total += val;
+            var info = recalcRow(row);
+            var checked = row.find('.sg-pick').prop('checked');
+            if (!checked) return;
+
+            if (info.kind === 'piece') {
+                pieceTotal += info.net;
+            } else if (info.kind === 'hours' && info.ready) {
+                hoursTotal += info.net;
+            }
         });
-        $('#sgPieceTotal').text('₹' + total.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+        $('#sgPieceTotal').text(formatRupees(pieceTotal));
+        $('#sgHoursTotal').text(formatRupees(hoursTotal));
     }
 
     function paintCount() {
@@ -402,6 +499,131 @@
         lastSubmitKind = 'generate';
     });
 
+    function collectConfirmPayload(reviewOk) {
+        var data = {
+            _token: $('meta[name="csrf-token"]').attr('content'),
+            starts_on: $('#sgStartsOn').val(),
+            ends_on: $('#sgEndsOn').val(),
+            department_ids: $('#sgDept').val() || [],
+            employee_ids: [],
+            piece_amounts: {},
+            advance_deductions: {},
+            q: $('#sgQ').val() || ''
+        };
+        if (reviewOk) {
+            data.review_ok = 1;
+        }
+        $('#sgPeople .sg-pick:checked').each(function () {
+            var box = $(this);
+            var id = box.val();
+            var row = box.closest('.sg-pick-row');
+            data.employee_ids.push(id);
+            var pieceEl = row.find('.sg-piece-amount');
+            if (pieceEl.length && pieceEl.val() !== '') {
+                data.piece_amounts[id] = pieceEl.val();
+            }
+            var deductEl = row.find('.sg-deduct-in');
+            if (deductEl.length && deductEl.val() !== '') {
+                data.advance_deductions[id] = deductEl.val();
+            }
+        });
+        return data;
+    }
+
+    function sendConfirmRequest(reviewOk) {
+        var btn = $('#sgConfirmApproveBtn');
+        var prevHtml = btn.data('prev-html') || btn.html();
+        btn.data('prev-html', prevHtml).prop('disabled', true).text(@json(__('Confirming...')));
+
+        $.ajax({
+            url: confirmUrl,
+            method: 'POST',
+            dataType: 'json',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            data: collectConfirmPayload(reviewOk)
+        }).done(function (res) {
+            hideClientError();
+            if (res.people_html) {
+                $('#sgPeople').html(res.people_html).removeClass('is-loading');
+                applyPeopleFilter();
+                paintCount();
+                paintPieceTotal();
+            }
+            if (res.monthly_html) {
+                $('#sgHistory').html(res.monthly_html);
+            }
+            if (window.toast && res.message) {
+                window.toast(res.message, 'ok');
+            }
+        }).fail(function (xhr) {
+            var payload = xhr.responseJSON || {};
+            if (payload.review && !reviewOk) {
+                window.askConfirm(payload.message, { label: @json(__('Confirm anyway')) }).then(function (ok) {
+                    if (ok) sendConfirmRequest(true);
+                });
+                return;
+            }
+            var msg = payload.message
+                || (payload.errors && Object.values(payload.errors)[0] && Object.values(payload.errors)[0][0])
+                || @json(__('Could not confirm payroll for these dates.'));
+            showClientError(msg);
+            if (window.toast) window.toast(msg, 'er');
+        }).always(function () {
+            btn.prop('disabled', false).html(prevHtml);
+        });
+    }
+
+    $('#sgConfirmApproveBtn').on('click', function () {
+        var deptIds = $('#sgDept').val() || [];
+        if (!deptIds.length) {
+            showClientError('Please select at least one department (or All Departments).');
+            return;
+        }
+        var checked = $('#sgPeople .sg-pick:checked');
+        if (checked.length === 0) {
+            showClientError('Please select at least one eligible employee to confirm salary.');
+            return;
+        }
+        var starts = $('#sgStartsOn').val();
+        var ends = $('#sgEndsOn').val();
+        if (starts && ends && daysBetween(starts, ends) > 30) {
+            showClientError('Choose 31 days or fewer. One sheet covers up to 31 days.');
+            return;
+        }
+        if (maxPayDate && ends && ends > maxPayDate) {
+            showClientError('Future dates cannot be confirmed. Choose dates up to today.');
+            return;
+        }
+        var missing = [];
+        var firstInput = null;
+        checked.filter('[data-kind="piece"]').each(function () {
+            var row = $(this).closest('.sg-pick-row');
+            var amountEl = row.find('.sg-piece-amount');
+            var amountVal = parseFloat(amountEl.val());
+            if (isNaN(amountVal) || amountVal <= 0) {
+                row.addClass('is-missing-pay');
+                amountEl.addClass('is-invalid');
+                missing.push(row.attr('data-label') || 'Employee');
+                if (!firstInput) firstInput = amountEl[0];
+            }
+        });
+        if (missing.length > 0) {
+            showClientError('Please add salary first for selected piece-based employee(s): ' + missing.join(', ') + '.');
+            if (firstInput) {
+                firstInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                firstInput.focus();
+            }
+            return;
+        }
+        hideClientError();
+        var askText = checked.length + ' selected ' + (checked.length === 1 ? 'employee' : 'employees')
+            + ' (' + starts + ' – ' + ends + '). Confirm & approve salary directly and post advance deductions?';
+        window.askConfirm(askText, { label: @json(__('Confirm & Approve')) }).then(function (ok) {
+            if (!ok) return;
+            sendConfirmRequest(false);
+        });
+    });
+
     $('#sgGenerateForm').on('submit', function (event) {
         var submitter = event.originalEvent && event.originalEvent.submitter ? event.originalEvent.submitter : null;
         var isAttendance = (submitter && submitter.id === 'sgAttendanceBtn') || (!submitter && lastSubmitKind === 'attendance');
@@ -462,14 +684,83 @@
         }
     });
 
-    $(document).on('input', '#sgFind', function () {
-        var q = String(this.value || '').toLowerCase();
-        var rows = document.querySelectorAll('#sgPeople tbody tr');
-        for (var i = 0; i < rows.length; i++) {
-            var row = rows[i];
-            var hay = row.getAttribute('data-label') || row.textContent || '';
-            row.hidden = q !== '' && hay.toLowerCase().indexOf(q) === -1;
+    $(document).on('input', '.sg-deduct-in', function () {
+        var row = $(this).closest('.sg-pick-row');
+        var maxPending = parseFloat(row.attr('data-total-pending') || '0') || 0;
+        var val = parseFloat(this.value);
+        if (!isNaN(val) && val > maxPending) {
+            this.value = maxPending.toFixed(2);
         }
+        paintPieceTotal();
+    });
+
+    $(document).on('blur', '.sg-deduct-in', function () {
+        var row = $(this).closest('.sg-pick-row');
+        var maxPending = parseFloat(row.attr('data-total-pending') || '0') || 0;
+        var val = parseFloat(this.value);
+        if (isNaN(val) || val < 0) val = 0;
+        val = Math.min(val, maxPending);
+        this.value = val.toFixed(2);
+        paintPieceTotal();
+    });
+
+    $(document).on('click', '.sg-preset-btn', function () {
+        var row = $(this).closest('.sg-pick-row');
+        var preset = parseFloat($(this).attr('data-deduct-preset') || '0') || 0;
+        row.find('.sg-deduct-in').val(preset.toFixed(2)).trigger('input');
+    });
+
+    $(document).on('click', '#sgTypeFilter .sg-tf-btn', function () {
+        activeTypeFilter = $(this).attr('data-type-filter') || 'all';
+        applyPeopleFilter();
+    });
+
+    $(document).on('click', '.sg-view-btn', function () {
+        var btn = $(this);
+        var row = btn.closest('.sg-pick-row');
+        var url = btn.attr('data-url');
+        var empId = btn.attr('data-employee-id');
+        var starts = $('#sgStartsOn').val();
+        var ends = $('#sgEndsOn').val();
+        var pieceAmount = row.find('.sg-piece-amount').val();
+        var advDeduct = row.find('.sg-deduct-in').val();
+        if (!url || !empId || !starts || !ends || btn.prop('disabled')) return;
+
+        var labelEl = btn.find('span');
+        var prevLabel = labelEl.text();
+        btn.prop('disabled', true);
+        if (labelEl.length) labelEl.text(@json(__('Opening...')));
+
+        $.ajax({
+            url: url,
+            method: 'POST',
+            dataType: 'json',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            data: {
+                _token: $('meta[name="csrf-token"]').attr('content'),
+                employee_id: empId,
+                starts_on: starts,
+                ends_on: ends,
+                piece_amount: pieceAmount !== '' && pieceAmount !== undefined ? pieceAmount : null,
+                advance_deduction: advDeduct !== '' && advDeduct !== undefined ? advDeduct : null
+            }
+        }).done(function (res) {
+            if (res && res.redirect) {
+                window.location.assign(res.redirect);
+                return;
+            }
+            btn.prop('disabled', false);
+            if (labelEl.length) labelEl.text(prevLabel);
+        }).fail(function (xhr) {
+            btn.prop('disabled', false);
+            if (labelEl.length) labelEl.text(prevLabel);
+            var msg = (xhr.responseJSON && xhr.responseJSON.message) || @json(__('Could not open employee sheet.'));
+            if (window.toast) window.toast(msg, 'er');
+        });
+    });
+
+    $(document).on('input', '#sgFind', function () {
+        applyPeopleFilter();
     });
 
     $(document).on('change', '#sgPieceFile', function () {
@@ -530,6 +821,140 @@
     });
     $('#sgStatus').on('change', function () { loadHistory(1); });
 
+    function populateMonthSelect($el, items, selectedVal, allLabel) {
+        var html = '<option value="">' + $('<div/>').text(allLabel).html() + '</option>';
+        (items || []).forEach(function (item) {
+            var sel = String(item.id) === String(selectedVal || '') ? ' selected' : '';
+            var text = item.label || item.name || '';
+            html += '<option value="' + item.id + '"' + sel + '>' + $('<div/>').text(text).html() + '</option>';
+        });
+        $el.html(html);
+        if ($.fn && $.fn.select2) {
+            if ($el.data('select2')) {
+                $el.select2('destroy');
+            }
+            $el.select2({
+                dropdownParent: $('#sgMonthViewModal'),
+                width: '100%'
+            });
+        }
+    }
+
+    function loadMonthOptions(month, departmentId, keepEmployeeId) {
+        if (monthOptReq && monthOptReq.readyState !== 4) {
+            monthOptReq.abort();
+        }
+        var url = monthOptionsBaseUrl + '/' + encodeURIComponent(month) + '/options';
+        var req = $.getJSON(url, { department_id: departmentId || '' });
+        monthOptReq = req;
+        req.done(function (res) {
+            if (req !== monthOptReq) return;
+            if (!departmentId) {
+                populateMonthSelect($('#sgMonthDept'), res.departments || [], '', @json(__('All Departments')));
+            }
+            populateMonthSelect($('#sgMonthEmp'), res.employees || [], keepEmployeeId || '', @json(__('All Employees')));
+        });
+    }
+
+    function loadMonthRecords(month, departmentId, employeeId) {
+        if (!month) return;
+        if (monthRecReq && monthRecReq.readyState !== 4) {
+            monthRecReq.abort();
+        }
+        var box = $('#sgMonthModalResults');
+        box.addClass('is-loading');
+        var url = monthOptionsBaseUrl + '/' + encodeURIComponent(month) + '/records';
+        var req = $.ajax({
+            url: url,
+            data: { department_id: departmentId || '', employee_id: employeeId || '' },
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        monthRecReq = req;
+        req.done(function (html) {
+            if (req !== monthRecReq) return;
+            box.html(html).removeClass('is-loading');
+        }).fail(function (_xhr, status) {
+            if (status === 'abort') return;
+            box.removeClass('is-loading').html('<p class="sg-empty">' + @json(__('Could not load monthly salary records.')) + '</p>');
+        });
+    }
+
+    $(document).on('click', '.sg-month-view-btn', function () {
+        var btn = $(this);
+        activeMonth = btn.attr('data-month');
+        if (!activeMonth) return;
+
+        $('#sgMonthModalTitle').text(btn.attr('data-label') || @json(__('Monthly Salary Records')));
+        $('#sgMonthModalDates').text(btn.attr('data-dates') || '');
+        $('#sgMonthModalResults').html('<p class="sg-empty">' + @json(__('Loading monthly salary records...')) + '</p>');
+        populateMonthSelect($('#sgMonthDept'), [], '', @json(__('All Departments')));
+        populateMonthSelect($('#sgMonthEmp'), [], '', @json(__('All Employees')));
+
+        var modalEl = document.getElementById('sgMonthViewModal');
+        if (modalEl && window.bootstrap && window.bootstrap.Modal) {
+            window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+        loadMonthOptions(activeMonth, '', '');
+        loadMonthRecords(activeMonth, '', '');
+    });
+
+    $(document).on('change', '#sgMonthDept', function () {
+        if (!activeMonth) return;
+        loadMonthOptions(activeMonth, $(this).val() || '', '');
+    });
+
+    $(document).on('click', '#sgMonthViewApply', function () {
+        if (!activeMonth) return;
+        loadMonthRecords(activeMonth, $('#sgMonthDept').val() || '', $('#sgMonthEmp').val() || '');
+    });
+
+    $(document).on('click', '.sg-month-line-del', function () {
+        var btn = $(this);
+        var url = btn.attr('data-url');
+        var name = btn.attr('data-name') || 'this employee salary';
+        if (!url || btn.prop('disabled')) return;
+
+        window.askConfirm(
+            'Delete generated salary for ' + name + '? Any posted advance deductions will be restored so you can regenerate cleanly.',
+            { label: @json(__('Delete')) }
+        ).then(function (ok) {
+            if (!ok) return;
+            btn.prop('disabled', true);
+            $.ajax({
+                url: url,
+                method: 'DELETE',
+                dataType: 'json',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                data: {
+                    _token: $('meta[name="csrf-token"]').attr('content'),
+                    department_id: $('#sgMonthDept').val() || '',
+                    employee_id: $('#sgMonthEmp').val() || '',
+                    q: $('#sgQ').val() || ''
+                }
+            }).done(function (res) {
+                if (res.modal_html) {
+                    $('#sgMonthModalResults').html(res.modal_html);
+                }
+                if (res.monthly_html) {
+                    $('#sgHistory').html(res.monthly_html);
+                }
+                if (res.options) {
+                    var curDept = $('#sgMonthDept').val() || '';
+                    populateMonthSelect($('#sgMonthDept'), res.options.departments || [], curDept, @json(__('All Departments')));
+                    populateMonthSelect($('#sgMonthEmp'), res.options.employees || [], $('#sgMonthEmp').val() || '', @json(__('All Employees')));
+                }
+                loadPeople(true);
+                if (window.toast && res.message) {
+                    window.toast(res.message, 'ok');
+                }
+            }).fail(function (xhr) {
+                btn.prop('disabled', false);
+                var msg = (xhr.responseJSON && xhr.responseJSON.message) || @json(__('Could not delete salary record.'));
+                if (window.toast) window.toast(msg, 'er');
+            });
+        });
+    });
+
     var pinned = false;
     var infoBtn = document.getElementById('sgInfo');
     var infoPop = document.getElementById('sgPop');
@@ -581,5 +1006,6 @@
     paintPieceTotal();
 })(jQuery);
 </script>
+@include('operations.salary-sheets._tip-script')
 @include('operations.salary-sheets._decide-script')
 @endpush

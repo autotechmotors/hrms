@@ -8,6 +8,7 @@ use App\Support\SalarySheetMoney;
 use Carbon\Carbon;
 use Dompdf\Dompdf;
 use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
@@ -64,6 +65,18 @@ class SalarySheetExporter
     public function payoutExcel(SalarySheet $sheet): StreamedResponse
     {
         $sheet->loadMissing(['lines.employee.activeBankAccount', 'department']);
+
+        return $this->payoutExcelFromLines($sheet->lines, 'payout-'.$this->filename($sheet, 'xlsx'));
+    }
+
+    /**
+     * Export a clean 6-column Bank Payout Excel from an arbitrary collection of SalarySheetLine rows.
+     *
+     * @param  Collection<int, SalarySheetLine>  $lines
+     */
+    public function payoutExcelFromLines(Collection $lines, string $filename): StreamedResponse
+    {
+        $lines->each->loadMissing(['employee.activeBankAccount']);
         $book = new Spreadsheet;
         $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
 
@@ -85,7 +98,7 @@ class SalarySheetExporter
         $tab->getRowDimension(1)->setRowHeight(22);
 
         $row = 2;
-        foreach ($sheet->lines as $line) {
+        foreach ($lines as $line) {
             if ((float) $line->net <= 0) {
                 continue;
             }
@@ -114,7 +127,7 @@ class SalarySheetExporter
             $tab->getColumnDimension($column)->setAutoSize(true);
         }
 
-        return $this->xlsxDownload($book, 'payout-'.$this->filename($sheet, 'xlsx'));
+        return $this->xlsxDownload($book, $filename);
     }
 
     private function xlsxDownload(Spreadsheet $book, string $name): StreamedResponse

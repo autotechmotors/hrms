@@ -379,7 +379,7 @@
     let analyticsOpen = false;
     let detUnlocked = false;
 
-    const phone = function () { return window.matchMedia('(max-width: 700px)').matches; };
+    const phone = function () { return window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches; };
     let loadingMore = false;
 
     function keepDevModeInUrl() {

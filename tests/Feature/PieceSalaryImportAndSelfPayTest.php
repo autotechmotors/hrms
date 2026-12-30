@@ -87,19 +87,54 @@ class PieceSalaryImportAndSelfPayTest extends TestCase
             [(int) $mine->id => ['amount' => 5000], (int) $other->id => ['amount' => 7000]],
         );
 
+        // Pending sheet is hidden from the employee self-view until approved.
         $this->actingAsScoped($login)
             ->get(route('salary-sheets.index'))
             ->assertOk()
             ->assertSee('My salary sheets')
             ->assertDontSee('Generate salary')
-            ->assertSee('December');
+            ->assertDontSee('December');
+        $this->actingAsScoped($login)
+            ->get(route('salary-sheets.show', $sheet))
+            ->assertNotFound();
+
+        // Approve the sheet so it appears in the employee's own login as view-only with PDF only.
+        $sheet->update([
+            'status' => 'approved',
+            'decided_by' => $hr->id,
+            'decided_at' => now(),
+        ]);
+
+        $mineLine = $sheet->lines->firstWhere('employee_id', $mine->id);
+
+        $this->actingAsScoped($login)
+            ->get(route('salary-sheets.index'))
+            ->assertOk()
+            ->assertSee('My salary sheets')
+            ->assertDontSee('Generate salary')
+            ->assertDontSee('id="sgStatus"', false)
+            ->assertSee('December')
+            ->assertSee('01 Dec 2026')
+            ->assertSee('Download PDF')
+            ->assertSee(route('salary-sheets.line.pdf', [$sheet, $mineLine]), false)
+            ->assertDontSee(route('salary-sheets.line.excel', [$sheet, $mineLine]), false);
 
         $this->actingAsScoped($login)
             ->get(route('salary-sheets.show', $sheet))
             ->assertOk()
             ->assertSee('ME1')
-            ->assertDontSee('OT1');
+            ->assertSee('01 Dec 2026')
+            ->assertSee(route('salary-sheets.line.pdf', [$sheet, $mineLine]), false)
+            ->assertDontSee('OT1')
+            ->assertDontSee(route('salary-sheets.line.excel', [$sheet, $mineLine]), false)
+            ->assertDontSee('Change net');
 
+        $pdf = $this->actingAsScoped($login)
+            ->get(route('salary-sheets.line.pdf', [$sheet, $mineLine]))
+            ->assertOk();
+        $this->assertStringStartsWith('%PDF-', $pdf->streamedContent());
+
+        $this->actingAsScoped($login)->get(route('salary-sheets.line.excel', [$sheet, $mineLine]))->assertForbidden();
         $this->actingAsScoped($login)->get(route('salary-sheets.excel', $sheet))->assertForbidden();
         $this->actingAsScoped($login)->get(route('hours-pay.index'))->assertForbidden();
         $this->actingAsScoped($this->makeUser('manager', $org['company']))

@@ -214,6 +214,11 @@ class Employee extends Model
         return $this->hasMany(Advance::class);
     }
 
+    public function latestAdvance(): HasOne
+    {
+        return $this->hasOne(Advance::class)->latestOfMany('id');
+    }
+
     public function currentSalary(): HasOne
     {
         return $this->hasOne(EmployeeSalary::class)->ofMany(

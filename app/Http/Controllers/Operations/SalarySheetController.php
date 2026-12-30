@@ -17,8 +17,11 @@ use App\Services\Operations\AdvanceRecoveryService;
 use App\Services\Operations\AttendanceCalculator;
 use App\Services\Operations\AttendanceListExporter;
 use App\Services\Operations\AttendanceSessions;
+use App\Services\Operations\KotakBankExporter;
+use App\Services\Operations\MonthlySalaryService;
 use App\Services\Operations\PayDayMath;
 use App\Services\Operations\PieceSalaryImport;
+use App\Services\Operations\SalaryPreviewService;
 use App\Services\Operations\SalarySheetBuilder;
 use App\Services\Operations\SalarySheetExporter;
 use App\Support\PayAccess;
@@ -28,6 +31,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -40,8 +44,10 @@ class SalarySheetController extends Controller
         private readonly SalarySheetExporter $exporter,
         private readonly AttendanceListExporter $attendanceExporter,
         private readonly PayDayMath $pay,
+        private readonly SalaryPreviewService $preview,
         private readonly AdvanceRecoveryService $recoveries,
         private readonly PieceSalaryImport $pieceImport,
+        private readonly MonthlySalaryService $monthly,
     ) {}
 
     public function index(Request $request): View
@@ -49,6 +55,7 @@ class SalarySheetController extends Controller
         $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $user = $request->user();
         $selfOnly = PayAccess::selfSalary($user);
+        $isSuperAdmin = $user->isSuperAdmin();
         $departments = $selfOnly
             ? collect()
             : Department::query()->visibleTo($user)->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
@@ -59,25 +66,51 @@ class SalarySheetController extends Controller
             : $this->resolveDepartmentScope($request, $departments, ! $hasExplicitInput);
         $selected = (int) ($deptScope['single']?->id ?? ($deptScope['ids'][0] ?? 0));
 
-        $sheets = $this->history($request);
         $canDecide = $user->hasPermission('salary.decide');
         $canDelete = $user->hasPermission('salary.manage');
+
+        if ($selfOnly) {
+            $sheets = $this->history($request);
+            $months = collect();
+        } else {
+            $sheets = collect();
+            $months = $this->monthly->summaryRows(
+                $user,
+                $this->companyId(),
+                trim((string) $request->input('q', '')),
+            );
+        }
+
         if ($request->ajax() || $request->boolean('partial')) {
-            return view('operations.salary-sheets._history', [
-                'sheets' => $sheets,
-                'canDecide' => $canDecide,
-                'canDelete' => $canDelete,
-                'selfOnly' => $selfOnly,
+            if ($selfOnly) {
+                return view('operations.salary-sheets._history', [
+                    'sheets' => $sheets,
+                    'canDecide' => $canDecide,
+                    'canDelete' => $canDelete,
+                    'selfOnly' => true,
+                ]);
+            }
+
+            return view('operations.salary-sheets._monthly', [
+                'months' => $months,
+                'isSuperAdmin' => $isSuperAdmin,
             ]);
         }
 
+        $today = now()->toDateString();
         $starts = (string) $request->input('starts_on', now()->startOfMonth()->toDateString());
-        $ends = (string) $request->input('ends_on', now()->endOfMonth()->toDateString());
+        $ends = (string) $request->input('ends_on', $today);
+        if ($ends > $today) {
+            $ends = $today;
+        }
+        if ($starts > $ends) {
+            $starts = Carbon::parse($ends)->startOfMonth()->toDateString();
+        }
         [$startDate, $endDate] = $this->resolveRange($starts, $ends);
 
-        $people = (! $selfOnly && $deptScope['ids'] !== [])
+        $previewSummary = (! $selfOnly && $deptScope['ids'] !== [])
             ? $this->peopleFor($request, $deptScope['ids'], $startDate, $endDate)
-            : collect();
+            : ['people' => collect(), 'hours_total' => 0.0, 'piece_total' => 0.0, 'hours_count' => 0, 'piece_count' => 0];
 
         return view('operations.salary-sheets.index', [
             'departments' => $departments,
@@ -86,14 +119,18 @@ class SalarySheetController extends Controller
             'selectedAll' => $deptScope['all'],
             'hasDepartmentSelection' => $deptScope['ids'] !== [],
             'showDepartmentTag' => count($deptScope['ids']) > 1,
-            'people' => $people,
+            'people' => $previewSummary['people'],
+            'previewSummary' => $previewSummary,
             'sheets' => $sheets,
+            'months' => $months,
             'canGenerate' => $canDelete,
             'canDecide' => $canDecide,
             'canDelete' => $canDelete,
+            'isSuperAdmin' => $isSuperAdmin,
             'selfOnly' => $selfOnly,
             'starts' => $starts,
             'ends' => $ends,
+            'maxDate' => $today,
         ]);
     }
 
@@ -103,98 +140,161 @@ class SalarySheetController extends Controller
         $departments = Department::query()->visibleTo($request->user())->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
         $deptScope = $this->resolveDepartmentScope($request, $departments, false);
         [$startDate, $endDate] = $this->resolveRange($request->input('starts_on'), $request->input('ends_on'));
+        $previewSummary = $deptScope['ids'] !== []
+            ? $this->peopleFor($request, $deptScope['ids'], $startDate, $endDate)
+            : ['people' => collect(), 'hours_total' => 0.0, 'piece_total' => 0.0, 'hours_count' => 0, 'piece_count' => 0];
 
         return view('operations.salary-sheets._people', [
-            'people' => $deptScope['ids'] !== []
-                ? $this->peopleFor($request, $deptScope['ids'], $startDate, $endDate)
-                : collect(),
+            'people' => $previewSummary['people'],
+            'previewSummary' => $previewSummary,
             'hasSelection' => $deptScope['ids'] !== [],
             'showDepartmentTag' => count($deptScope['ids']) > 1,
         ]);
     }
 
+    /**
+     * Load a single employee's full attendance day-grid & advance breakdown preview modal via AJAX
+     * (reusing the same layout/math as `/salary-sheets/{sheet}` without persisting a sheet).
+     */
+    public function previewEmployee(Request $request): View
+    {
+        $this->authorizeAny('salary.manage', 'salary.view', 'salary.decide');
+        abort_if(PayAccess::selfSalary($request->user()), 403);
+
+        $data = $request->validate([
+            'employee_id' => ['required', 'integer'],
+            'starts_on' => ['required', 'date'],
+            'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
+            'piece_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'advance_deduction' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+        ]);
+
+        [$start, $end] = $this->resolveRange($data['starts_on'], $data['ends_on']);
+        abort_unless($start && $end, 422, 'Choose 31 days or fewer. One sheet covers up to 31 days.');
+
+        $employee = $this->activeEmployees()->findOrFail((int) $data['employee_id']);
+        $pieceInput = $employee->isPieceSalary()
+            ? ['amount' => round((float) ($data['piece_amount'] ?? 0), 2)]
+            : null;
+        $advanceOverride = array_key_exists('advance_deduction', $data) && $data['advance_deduction'] !== null && $data['advance_deduction'] !== ''
+            ? round((float) $data['advance_deduction'], 2)
+            : null;
+
+        return view(
+            'operations.salary-sheets._preview-employee',
+            $this->builder->previewLine($employee, $start, $end, $pieceInput, $advanceOverride),
+        );
+    }
+
+    /**
+     * Find or create a single-employee SalarySheet for the chosen dates (with optional live
+     * piece_amount and advance_deduction from `.sg-people-wrap`) and open `/salary-sheets/{sheet}`.
+     */
+    public function openEmployee(Request $request): JsonResponse|RedirectResponse
+    {
+        $this->authorizeAny('salary.manage');
+        abort_if(PayAccess::selfSalary($request->user()), 403);
+
+        $data = $request->validate([
+            'employee_id' => ['required', 'integer'],
+            'starts_on' => ['required', 'date'],
+            'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
+            'piece_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'advance_deduction' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+        ]);
+
+        [$start, $end] = $this->resolveRange($data['starts_on'], $data['ends_on']);
+        if (! $start || ! $end) {
+            $message = 'Choose 31 days or fewer. One sheet covers up to 31 days.';
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $message], 422);
+            }
+
+            return back()->withErrors(['ends_on' => $message]);
+        }
+
+        $employee = $this->activeEmployees()
+            ->with(['department:id,name', 'currentSalary'])
+            ->findOrFail((int) $data['employee_id']);
+
+        if (! $employee->isHoursSalary() && ! $employee->isPieceSalary()) {
+            $message = $employee->full_name.' ('.$employee->employee_code.') needs a salary type on the employee profile first.';
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $message], 422);
+            }
+
+            return back()->withErrors(['employee_id' => $message]);
+        }
+
+        $companyId = (int) $employee->company_id;
+        $hasPieceInput = array_key_exists('piece_amount', $data) && $data['piece_amount'] !== null && $data['piece_amount'] !== '';
+        $pieceInput = $employee->isPieceSalary()
+            ? ['amount' => round((float) ($hasPieceInput ? $data['piece_amount'] : 0.0), 2)]
+            : null;
+        $hasAdvanceInput = array_key_exists('advance_deduction', $data) && $data['advance_deduction'] !== null && $data['advance_deduction'] !== '';
+        $advanceOverride = $hasAdvanceInput ? round((float) $data['advance_deduction'], 2) : null;
+
+        // 1. Reuse an existing pending single-employee sheet for these exact dates and sync row drafts.
+        $pendingSheet = SalarySheet::query()
+            ->where('company_id', $companyId)
+            ->whereDate('starts_on', $start->toDateString())
+            ->whereDate('ends_on', $end->toDateString())
+            ->where('status', 'pending')
+            ->whereHas('lines', fn ($query) => $query->where('employee_id', $employee->id))
+            ->has('lines', '=', 1)
+            ->latest('id')
+            ->first();
+
+        if ($pendingSheet) {
+            $this->builder->syncPendingSingleLine($pendingSheet, $employee, $pieceInput, $advanceOverride, $request->user()->id);
+            $sheet = $pendingSheet;
+        } else {
+            // 2. If any approved sheet already overlaps this employee & dates, open it directly (never duplicate).
+            $approvedOverlaps = $this->monthly->approvedOverlapsForEmployees($companyId, [(int) $employee->id], $start, $end);
+            if (isset($approvedOverlaps[(int) $employee->id])) {
+                $sheet = SalarySheet::query()->findOrFail((int) $approvedOverlaps[(int) $employee->id]['sheet_id']);
+            } else {
+                $piecePay = $pieceInput !== null ? [(int) $employee->id => $pieceInput] : [];
+                $advanceOverrides = $advanceOverride !== null ? [(int) $employee->id => $advanceOverride] : [];
+                $sheet = $this->builder->make(
+                    $companyId,
+                    $employee->department_id ? (int) $employee->department_id : null,
+                    [(int) $employee->id],
+                    $start->toDateString(),
+                    $end->toDateString(),
+                    $request->user()->id,
+                    $employee->full_name.' · '.$employee->employee_code,
+                    $piecePay,
+                    $advanceOverrides,
+                );
+                $this->notify($sheet, 'requested', $request->user()->id);
+            }
+        }
+
+        $target = route('salary-sheets.show', $sheet);
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'sheet_id' => $sheet->id,
+                'redirect' => $target,
+            ]);
+        }
+
+        return redirect()->to($target);
+    }
+
     public function store(Request $request): RedirectResponse
     {
         $this->authorizeAny('salary.manage');
-        $data = $request->validate([
-            'starts_on' => ['required', 'date'],
-            'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
-            'department_id' => ['nullable'],
-            'department_ids' => ['nullable'],
-            'employee_ids' => ['required', 'array', 'min:1'],
-            'employee_ids.*' => ['integer'],
-            'piece_amounts' => ['nullable', 'array'],
-            'piece_amounts.*' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
-            'overlap_ok' => ['nullable', 'boolean'],
-        ]);
+        $validated = $this->validateBulkSelection($request, false);
+        $data = $validated['data'];
+        $start = $validated['start'];
+        $end = $validated['end'];
+        $deptScope = $validated['deptScope'];
+        $companyId = $validated['companyId'];
+        $allowed = $validated['allowed'];
+        $piecePay = $validated['piecePay'];
+        $advanceOverrides = $validated['advanceOverrides'];
 
-        $start = Carbon::parse($data['starts_on'])->startOfDay();
-        $end = Carbon::parse($data['ends_on'])->startOfDay();
-        if ($end->gt($start->copy()->addDays(30))) {
-            return back()->withErrors(['ends_on' => 'Choose 31 days or fewer. One sheet covers one month.'])->withInput();
-        }
-
-        $visibleDepartments = Department::query()->visibleTo($request->user())->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
-        $deptScope = $this->resolveDepartmentScope($request, $visibleDepartments, false);
-        if ($deptScope['ids'] === []) {
-            return back()->withErrors(['department_ids' => 'Choose one, multiple, or All Departments.'])->withInput();
-        }
-
-        $people = $this->activeEmployees()
-            ->whereIn('department_id', $deptScope['ids'])
-            ->whereIn('id', $data['employee_ids'])
-            ->with('currentSalary')
-            ->reorder('employees.employee_code')
-            ->get(['employees.id', 'employees.department_id', 'employees.employee_code', 'employees.first_name', 'employees.middle_name', 'employees.last_name', 'employees.salary_type']);
-
-        if ($people->isEmpty()) {
-            return back()->withErrors(['employee_ids' => 'Choose at least one person in the selected department(s).'])->withInput();
-        }
-
-        $hoursPeople = $people->filter(fn ($person) => $person->isHoursSalary())->values();
-        $piecePeople = $people->filter(fn ($person) => $person->isPieceSalary())->values();
-        $unsetPeople = $people->reject(fn ($person) => $person->isHoursSalary() || $person->isPieceSalary())->values();
-
-        if ($unsetPeople->isNotEmpty()) {
-            $names = $unsetPeople->map(fn ($person) => $person->full_name.' ('.$person->employee_code.')')->implode(', ');
-
-            return back()->withErrors(['employee_ids' => $names.' need a salary type on the employee profile.'])->withInput();
-        }
-
-        $errors = [];
-        $fieldErrors = [];
-        foreach ($hoursPeople as $person) {
-            $amount = (float) ($person->currentSalary?->gross_monthly ?? 0);
-            if ($amount <= 0) {
-                $errors[] = $person->full_name.' ('.$person->employee_code.') needs a monthly salary amount on Hours & pay before generate.';
-            }
-        }
-
-        $pieceAmounts = $data['piece_amounts'] ?? [];
-        $piecePay = [];
-        $missingPiece = [];
-        foreach ($piecePeople as $person) {
-            $id = (int) $person->id;
-            $amount = isset($pieceAmounts[$id]) && $pieceAmounts[$id] !== '' ? round((float) $pieceAmounts[$id], 2) : 0.0;
-            if ($amount <= 0) {
-                $missingPiece[] = $person->full_name.' ('.$person->employee_code.')';
-                $fieldErrors['piece_amounts.'.$id] = 'Please add salary first.';
-                continue;
-            }
-            $piecePay[$id] = [
-                'amount' => $amount,
-            ];
-        }
-        if ($missingPiece !== []) {
-            $errors[] = 'Please add salary first for selected piece-based employee(s): '.implode(', ', $missingPiece).'.';
-        }
-
-        if ($errors !== []) {
-            return back()->withErrors(array_merge(['employee_ids' => implode(' ', $errors)], $fieldErrors))->withInput();
-        }
-
-        $companyId = (int) ($deptScope['departments']->first()?->company_id ?? $this->companyId());
-        $allowed = $people->pluck('id')->map(fn ($id) => (int) $id)->all();
         $overlaps = $this->overlappingSheets($companyId, $allowed, $start, $end);
         if ($overlaps->isNotEmpty() && ! $request->boolean('overlap_ok')) {
             $titles = $overlaps->map(fn (SalarySheet $sheet) => $sheet->title.' ('.$sheet->status.', '.$sheet->starts_on->format('d M').'–'.$sheet->ends_on->format('d M Y').')')->implode('; ');
@@ -214,6 +314,7 @@ class SalarySheetController extends Controller
             $request->user()->id,
             $deptScope['label'],
             $piecePay,
+            $advanceOverrides,
         );
 
         $this->notify($sheet, 'requested', $request->user()->id);
@@ -223,6 +324,388 @@ class SalarySheetController extends Controller
         return redirect()
             ->route('salary-sheets.show', $sheet)
             ->with('status', $status);
+    }
+
+    /**
+     * Confirm & directly approve selected employees' salary for a date range up to today,
+     * rejecting any date-range overlap with previously approved salaries (e.g. half-month protection).
+     */
+    public function confirmBulk(Request $request): JsonResponse
+    {
+        $this->authorizeAny('salary.manage', 'salary.decide');
+        abort_if(PayAccess::selfSalary($request->user()), 403);
+
+        try {
+            $validated = $this->validateBulkSelection($request, true);
+        } catch (ValidationException $exception) {
+            $errors = $exception->errors();
+
+            return response()->json([
+                'message' => (string) collect($errors)->flatten()->first(),
+                'errors' => $errors,
+            ], 422);
+        }
+
+        $user = $request->user();
+        $start = $validated['start'];
+        $end = $validated['end'];
+        $deptScope = $validated['deptScope'];
+        $companyId = $validated['companyId'];
+        $allowed = $validated['allowed'];
+        $piecePay = $validated['piecePay'];
+        $advanceOverrides = $validated['advanceOverrides'];
+        $reviewOk = $request->boolean('review_ok');
+
+        $reviewError = null;
+        $sheet = null;
+
+        DB::transaction(function () use ($companyId, $deptScope, $allowed, $start, $end, $user, $piecePay, $advanceOverrides, $reviewOk, &$reviewError, &$sheet): void {
+            // Release any pending draft sheets covering the same people so planned advance reservations stay accurate.
+            $pendingDrafts = SalarySheet::query()
+                ->where('company_id', $companyId)
+                ->where('status', 'pending')
+                ->whereDate('starts_on', '<=', $end->toDateString())
+                ->whereDate('ends_on', '>=', $start->toDateString())
+                ->whereHas('lines', fn ($query) => $query->whereIn('employee_id', $allowed))
+                ->with('lines')
+                ->get();
+
+            foreach ($pendingDrafts as $draft) {
+                $draftEmployeeIds = $draft->lines->pluck('employee_id')->map(fn ($id) => (int) $id)->all();
+                $allDraftEmployeesIncluded = array_diff($draftEmployeeIds, $allowed) === [];
+                if ($allDraftEmployeesIncluded) {
+                    $this->recoveries->cancelSheet($draft, $user->id);
+                    $draft->lines()->delete();
+                    $draft->delete();
+                }
+            }
+
+            $created = $this->builder->make(
+                $companyId,
+                $deptScope['single'] ? (int) $deptScope['single']->id : null,
+                $allowed,
+                $start->toDateString(),
+                $end->toDateString(),
+                $user->id,
+                $deptScope['label'],
+                $piecePay,
+                $advanceOverrides,
+            );
+
+            if (! $reviewOk) {
+                $created->loadMissing('lines.employee');
+                $negative = $created->lines->filter(fn (SalarySheetLine $line) => (float) $line->net < 0);
+                if ($negative->isNotEmpty()) {
+                    $names = $negative->map(fn (SalarySheetLine $line) => $line->employee?->full_name ?: 'Employee')->implode(', ');
+                    $reviewError = 'Advance deduction exceeds payable salary for '.$names.'. Confirm anyway to carry the balance cleanly.';
+                    $this->recoveries->cancelSheet($created, $user->id);
+                    $created->lines()->delete();
+                    $created->delete();
+
+                    return;
+                }
+            }
+
+            $created->update([
+                'status' => 'approved',
+                'decided_by' => $user->id,
+                'decided_at' => now(),
+            ]);
+            $this->builder->settleAdvances($created, $user->id);
+            $sheet = $created;
+        });
+
+        if ($reviewError !== null || ! $sheet) {
+            return response()->json([
+                'message' => $reviewError ?: 'Could not confirm salary.',
+                'review' => true,
+            ], 422);
+        }
+
+        $this->notify($sheet->fresh(['author', 'decider']), 'approved', $user->id);
+
+        $previewSummary = $this->peopleFor($request, $deptScope['ids'], $start, $end);
+        $peopleHtml = view('operations.salary-sheets._people', [
+            'people' => $previewSummary['people'],
+            'previewSummary' => $previewSummary,
+            'hasSelection' => $deptScope['ids'] !== [],
+            'showDepartmentTag' => count($deptScope['ids']) > 1,
+        ])->render();
+
+        $months = $this->monthly->summaryRows(
+            $user,
+            $this->companyId(),
+            trim((string) $request->input('q', '')),
+        );
+        $monthlyHtml = view('operations.salary-sheets._monthly', [
+            'months' => $months,
+            'isSuperAdmin' => $user->isSuperAdmin(),
+        ])->render();
+
+        return response()->json([
+            'message' => count($allowed).' '.(count($allowed) === 1 ? 'employee' : 'employees').' confirmed & approved for '.$start->format('d M').' – '.$end->format('d M Y').'.',
+            'sheet_id' => $sheet->id,
+            'people_html' => $peopleHtml,
+            'monthly_html' => $monthlyHtml,
+        ]);
+    }
+
+    /**
+     * Filter dropdown options (Departments first, Employees filtered by selected department)
+     * for the Monthly Approved Payroll View popup modal.
+     */
+    public function monthOptions(Request $request, string $month): JsonResponse
+    {
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        abort_if(PayAccess::selfSalary($request->user()), 403);
+
+        $departmentId = $request->filled('department_id') ? (int) $request->input('department_id') : null;
+
+        return response()->json(
+            $this->monthly->monthFilterOptions($request->user(), $this->companyId(), $month, $departmentId),
+        );
+    }
+
+    /**
+     * Approved employee salary records inside the selected month popup modal.
+     */
+    public function monthRecords(Request $request, string $month): View
+    {
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        abort_if(PayAccess::selfSalary($request->user()), 403);
+
+        $user = $request->user();
+        $departmentId = $request->filled('department_id') ? (int) $request->input('department_id') : null;
+        $employeeId = $request->filled('employee_id') ? (int) $request->input('employee_id') : null;
+        $period = $this->monthly->parseMonth($month);
+        $lines = $this->monthly->monthLines($user, $this->companyId(), $month, $departmentId, $employeeId);
+
+        return view('operations.salary-sheets._month-records', [
+            'month' => $month,
+            'period' => $period,
+            'lines' => $lines,
+            'summary' => $this->monthly->summarizeLines($lines),
+            'isSuperAdmin' => $user->isSuperAdmin(),
+        ]);
+    }
+
+    public function monthKotak(Request $request, string $month): StreamedResponse|RedirectResponse
+    {
+        return $this->downloadMonthExport($request, $month, KotakBankExporter::FORMAT_KOTAK);
+    }
+
+    public function monthOther(Request $request, string $month): StreamedResponse|RedirectResponse
+    {
+        return $this->downloadMonthExport($request, $month, KotakBankExporter::FORMAT_OTHER);
+    }
+
+    public function monthPayout(Request $request, string $month): StreamedResponse|RedirectResponse
+    {
+        return $this->downloadMonthExport($request, $month, 'payout');
+    }
+
+    /**
+     * Super Admin only: remove a wrongly generated approved employee salary line from the monthly register,
+     * reversing any posted advance recoveries so the salary can be regenerated cleanly.
+     */
+    public function destroyMonthLine(Request $request, string $month, SalarySheetLine $line): JsonResponse
+    {
+        abort_unless($request->user()->isSuperAdmin(), 403, 'Only Super Admin can delete generated approved salaries.');
+
+        $user = $request->user();
+        $name = (string) ($line->employee?->full_name ?: 'Employee');
+        $this->monthly->deleteApprovedMonthLine($user, $this->companyId(), $month, $line);
+
+        $departmentId = $request->filled('department_id') ? (int) $request->input('department_id') : null;
+        $employeeId = $request->filled('employee_id') ? (int) $request->input('employee_id') : null;
+        $period = $this->monthly->parseMonth($month);
+        $lines = $this->monthly->monthLines($user, $this->companyId(), $month, $departmentId, $employeeId);
+
+        $modalHtml = view('operations.salary-sheets._month-records', [
+            'month' => $month,
+            'period' => $period,
+            'lines' => $lines,
+            'summary' => $this->monthly->summarizeLines($lines),
+            'isSuperAdmin' => true,
+        ])->render();
+
+        $months = $this->monthly->summaryRows(
+            $user,
+            $this->companyId(),
+            trim((string) $request->input('q', '')),
+        );
+        $monthlyHtml = view('operations.salary-sheets._monthly', [
+            'months' => $months,
+            'isSuperAdmin' => true,
+        ])->render();
+
+        return response()->json([
+            'message' => 'Removed generated salary for '.$name.'. Advance balances were restored so you can regenerate.',
+            'modal_html' => $modalHtml,
+            'monthly_html' => $monthlyHtml,
+            'options' => $this->monthly->monthFilterOptions($user, $this->companyId(), $month, $departmentId),
+        ]);
+    }
+
+    private function downloadMonthExport(Request $request, string $month, string $format): StreamedResponse|RedirectResponse
+    {
+        $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
+        $this->guardCompanyExport($request);
+
+        try {
+            return $this->monthly->exportMonth($request->user(), $this->companyId(), $month, $format);
+        } catch (\RuntimeException $exception) {
+            return back()->withErrors(['month' => $exception->getMessage()]);
+        }
+    }
+
+    /**
+     * Validate bulk selection fields, date boundaries, department scope, salary figures, and approved date overlaps.
+     *
+     * @return array{
+     *     data: array<string, mixed>,
+     *     start: Carbon,
+     *     end: Carbon,
+     *     deptScope: array<string, mixed>,
+     *     companyId: int,
+     *     allowed: list<int>,
+     *     piecePay: array<int, array{amount: float}>,
+     *     advanceOverrides: array<int, float>
+     * }
+     */
+    private function validateBulkSelection(Request $request, bool $enforceTodayMax): array
+    {
+        $data = $request->validate([
+            'starts_on' => ['required', 'date'],
+            'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
+            'department_id' => ['nullable'],
+            'department_ids' => ['nullable'],
+            'employee_ids' => ['required', 'array', 'min:1'],
+            'employee_ids.*' => ['integer'],
+            'piece_amounts' => ['nullable', 'array'],
+            'piece_amounts.*' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'advance_deductions' => ['nullable', 'array'],
+            'advance_deductions.*' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'overlap_ok' => ['nullable', 'boolean'],
+            'review_ok' => ['nullable', 'boolean'],
+        ]);
+
+        $start = Carbon::parse($data['starts_on'])->startOfDay();
+        $end = Carbon::parse($data['ends_on'])->startOfDay();
+        if ($end->gt($start->copy()->addDays(30))) {
+            throw ValidationException::withMessages([
+                'ends_on' => 'Choose 31 days or fewer. One sheet covers one month.',
+            ]);
+        }
+        if ($enforceTodayMax && $end->gt(now()->startOfDay())) {
+            throw ValidationException::withMessages([
+                'ends_on' => 'Future dates cannot be confirmed. Choose dates up to today ('.now()->format('d M Y').').',
+            ]);
+        }
+
+        $visibleDepartments = Department::query()->visibleTo($request->user())->where('is_active', true)->orderBy('name')->get(['id', 'company_id', 'name', 'code']);
+        $deptScope = $this->resolveDepartmentScope($request, $visibleDepartments, false);
+        if ($deptScope['ids'] === []) {
+            throw ValidationException::withMessages([
+                'department_ids' => 'Choose one, multiple, or All Departments.',
+            ]);
+        }
+
+        $people = $this->activeEmployees()
+            ->whereIn('department_id', $deptScope['ids'])
+            ->whereIn('id', $data['employee_ids'])
+            ->with('currentSalary')
+            ->reorder('employees.employee_code')
+            ->get(['employees.id', 'employees.department_id', 'employees.employee_code', 'employees.first_name', 'employees.middle_name', 'employees.last_name', 'employees.salary_type']);
+
+        if ($people->isEmpty()) {
+            throw ValidationException::withMessages([
+                'employee_ids' => 'Choose at least one person in the selected department(s).',
+            ]);
+        }
+
+        $unsetPeople = $people->reject(fn ($person) => $person->isHoursSalary() || $person->isPieceSalary())->values();
+        if ($unsetPeople->isNotEmpty()) {
+            $names = $unsetPeople->map(fn ($person) => $person->full_name.' ('.$person->employee_code.')')->implode(', ');
+            throw ValidationException::withMessages([
+                'employee_ids' => $names.' need a salary type on the employee profile.',
+            ]);
+        }
+
+        $hoursPeople = $people->filter(fn ($person) => $person->isHoursSalary())->values();
+        $piecePeople = $people->filter(fn ($person) => $person->isPieceSalary())->values();
+
+        $errors = [];
+        $fieldErrors = [];
+        foreach ($hoursPeople as $person) {
+            if ((float) ($person->currentSalary?->gross_monthly ?? 0) <= 0) {
+                $errors[] = $person->full_name.' ('.$person->employee_code.') needs a monthly salary amount on Hours & pay before confirming.';
+            }
+        }
+
+        $pieceAmounts = $data['piece_amounts'] ?? [];
+        $piecePay = [];
+        $missingPiece = [];
+        foreach ($piecePeople as $person) {
+            $id = (int) $person->id;
+            $amount = isset($pieceAmounts[$id]) && $pieceAmounts[$id] !== '' ? round((float) $pieceAmounts[$id], 2) : 0.0;
+            if ($amount <= 0) {
+                $missingPiece[] = $person->full_name.' ('.$person->employee_code.')';
+                $fieldErrors['piece_amounts.'.$id] = 'Please add salary first.';
+                continue;
+            }
+            $piecePay[$id] = ['amount' => $amount];
+        }
+        if ($missingPiece !== []) {
+            $errors[] = 'Please add salary first for selected piece-based employee(s): '.implode(', ', $missingPiece).'.';
+        }
+        if ($errors !== []) {
+            throw ValidationException::withMessages(array_merge(['employee_ids' => implode(' ', $errors)], $fieldErrors));
+        }
+
+        $companyId = (int) ($deptScope['departments']->first()?->company_id ?? $this->companyId());
+        $allowed = $people->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $approvedOverlaps = $this->monthly->approvedOverlapsForEmployees($companyId, $allowed, $start, $end);
+        if ($approvedOverlaps !== []) {
+            $byId = $people->keyBy('id');
+            $details = [];
+            foreach ($approvedOverlaps as $empId => $info) {
+                $person = $byId->get((int) $empId);
+                $label = $person ? ($person->full_name.' ('.$person->employee_code.')') : ('Employee #'.$empId);
+                $nextDay = Carbon::parse($info['ends_on'])->addDay()->format('d M Y');
+                $details[] = $label.' already approved for '.$info['label'].' (select dates from '.$nextDay.' onwards)';
+                if (count($details) >= 3) {
+                    $remaining = count($approvedOverlaps) - 3;
+                    if ($remaining > 0) {
+                        $details[] = 'and '.$remaining.' more';
+                    }
+                    break;
+                }
+            }
+
+            throw ValidationException::withMessages([
+                'overlap' => 'Already approved salary exists on selected dates: '.implode('; ', $details).'. Change the date range for unpaid days only or uncheck already-approved employees.',
+            ]);
+        }
+
+        $advanceOverrides = [];
+        foreach (($data['advance_deductions'] ?? []) as $empId => $val) {
+            if ($val !== null && $val !== '') {
+                $advanceOverrides[(int) $empId] = round((float) $val, 2);
+            }
+        }
+
+        return [
+            'data' => $data,
+            'start' => $start,
+            'end' => $end,
+            'deptScope' => $deptScope,
+            'companyId' => $companyId,
+            'allowed' => $allowed,
+            'piecePay' => $piecePay,
+            'advanceOverrides' => $advanceOverrides,
+        ];
     }
 
     public function attendance(Request $request): View|RedirectResponse
@@ -314,6 +797,7 @@ class SalarySheetController extends Controller
         $user = $request->user();
         $selfOnly = PayAccess::selfSalary($user);
         if ($selfOnly) {
+            abort_unless($salarySheet->status === 'approved', 404);
             $ownId = PayAccess::ownEmployeeId($user);
             abort_unless($ownId, 403);
             $salarySheet->setRelation(
@@ -327,9 +811,12 @@ class SalarySheetController extends Controller
             || $user->hasPermission('bank_accounts.view')
             || $user->hasPermission('bank_accounts.manage')
             || $user->hasPermission('payments.release');
+        $advanceHistories = $this->recoveries->historiesForEmployees($salarySheet->lines->pluck('employee_id'));
 
         return view('operations.salary-sheets.show', [
             'sheet' => $salarySheet,
+            'advanceHistories' => $advanceHistories,
+            'canViewAdvanceRecords' => $user->hasAnyPermission(['advances.view', 'advances.manage', 'advances.decide', 'salary.manage']),
             'canDecide' => ! $selfOnly && $user->hasPermission('salary.decide'),
             'canAdjustNet' => ! $selfOnly && $user->hasPermission('salary.manage'),
             'canEditAdvance' => ! $selfOnly && ($user->hasPermission('salary.manage') || $user->hasPermission('advances.manage')),
@@ -374,6 +861,7 @@ class SalarySheetController extends Controller
     {
         $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $this->guard($request, $salarySheet);
+        $this->guardCompanyExport($request);
         abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
         $this->guardOwnLine($request, $line);
 
@@ -385,6 +873,9 @@ class SalarySheetController extends Controller
         $this->authorizeAny('salary.view', 'salary.decide', 'salary.manage');
         $this->guard($request, $salarySheet);
         abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
+        if (PayAccess::selfSalary($request->user())) {
+            abort_unless($salarySheet->status === 'approved', 404);
+        }
         $this->guardOwnLine($request, $line);
 
         return $this->exporter->pdfPerson($salarySheet, $line);
@@ -433,7 +924,7 @@ class SalarySheetController extends Controller
             return response()->json(['message' => 'The file has no employee rows.'], 422);
         }
 
-        $people = $this->peopleFor($request, $deptScope['ids'], $start, $end);
+        $people = $this->peopleFor($request, $deptScope['ids'], $start, $end)['people'];
         $byCode = $people->keyBy(fn (Employee $person) => strtoupper((string) $person->employee_code));
         $byId = $people->keyBy(fn (Employee $person) => (string) $person->id);
         $companyPeople = $this->activeEmployees()
@@ -602,10 +1093,13 @@ class SalarySheetController extends Controller
         }
         $line->load(['employee.department', 'employee.employeeType']);
         $user = $request->user();
+        $advanceHistories = $this->recoveries->historiesForEmployees(collect([(int) $line->employee_id]));
         $html = view('operations.salary-sheets._line', [
             'sheet' => $sheet,
             'line' => $line,
             'dates' => $dates,
+            'advanceHistory' => $advanceHistories[(int) $line->employee_id] ?? [],
+            'canViewAdvanceRecords' => $user->hasAnyPermission(['advances.view', 'advances.manage', 'advances.decide', 'salary.manage']),
             'canAdjustNet' => $user->hasPermission('salary.manage'),
             'canEditAdvance' => $user->hasPermission('salary.manage') || $user->hasPermission('advances.manage'),
             'canEditPunch' => true,
@@ -673,14 +1167,38 @@ class SalarySheetController extends Controller
             : 'Salary rejected.';
 
         if ($request->expectsJson()) {
+            $sheet->load(['lines.employee.department', 'lines.employee.employeeType']);
+            $user = $request->user();
+            $selfOnly = PayAccess::selfSalary($user);
+            $dates = [];
+            $cursor = $sheet->starts_on->copy();
+            while ($cursor->lte($sheet->ends_on)) {
+                $dates[] = $cursor->toDateString();
+                $cursor->addDay();
+            }
+            $advanceHistories = $this->recoveries->historiesForEmployees($sheet->lines->pluck('employee_id'));
+            $linesHtml = $sheet->lines->map(fn (SalarySheetLine $line): string => view('operations.salary-sheets._line', [
+                'sheet' => $sheet,
+                'line' => $line,
+                'dates' => $dates,
+                'advanceHistory' => $advanceHistories[(int) $line->employee_id] ?? [],
+                'canViewAdvanceRecords' => $user->hasAnyPermission(['advances.view', 'advances.manage', 'advances.decide', 'salary.manage']),
+                'canAdjustNet' => ! $selfOnly && $user->hasPermission('salary.manage'),
+                'canEditAdvance' => ! $selfOnly && ($user->hasPermission('salary.manage') || $user->hasPermission('advances.manage')),
+                'canEditPunch' => false,
+                'canExportLine' => ! $selfOnly,
+            ])->render())->implode('');
+
             return response()->json([
                 'message' => $message,
+                'status' => $sheet->status,
                 'payout_url' => $status === 'approved' ? route('salary-sheets.payout-excel', $sheet) : null,
                 'bank_url' => $status === 'approved' ? route('bank.index', ['salary_sheet_id' => $sheet->id]) : null,
                 'decision' => view('operations.salary-sheets._decision', [
                     'sheet' => $sheet,
                     'canDecide' => true,
                 ])->render(),
+                'lines_html' => $linesHtml,
             ]);
         }
 
@@ -709,6 +1227,22 @@ class SalarySheetController extends Controller
             $recipients->push($sheet->author);
         }
 
+        if ($event === 'approved') {
+            $empIds = $sheet->lines()->pluck('employee_id');
+            if ($empIds->isNotEmpty()) {
+                Employee::query()
+                    ->whereIn('id', $empIds)
+                    ->whereNotNull('user_id')
+                    ->with('user')
+                    ->get()
+                    ->each(function (Employee $emp) use ($recipients, $exceptUserId): void {
+                        if ($emp->user && $emp->user->is_active && (int) $emp->user->id !== (int) $exceptUserId) {
+                            $recipients->push($emp->user);
+                        }
+                    });
+            }
+        }
+
         $recipients->unique('id')->each(fn (User $user) => $user->notify(new SalarySheetNotice($sheet, $event)));
     }
 
@@ -720,9 +1254,12 @@ class SalarySheetController extends Controller
             ->withCount('lines')
             ->withSum('lines', 'net');
 
-        if (PayAccess::selfSalary($request->user())) {
+        $selfOnly = PayAccess::selfSalary($request->user());
+        if ($selfOnly) {
             $ownId = PayAccess::ownEmployeeId($request->user()) ?: 0;
-            $query->whereHas('lines', fn ($lines) => $lines->where('employee_id', $ownId))
+            $query->where('status', 'approved')
+                ->whereHas('lines', fn ($lines) => $lines->where('employee_id', $ownId))
+                ->with(['lines' => fn ($lines) => $lines->where('employee_id', $ownId)])
                 ->withCount(['lines as lines_count' => fn ($lines) => $lines->where('employee_id', $ownId)])
                 ->withSum(['lines as lines_sum_net' => fn ($lines) => $lines->where('employee_id', $ownId)], 'net');
         }
@@ -730,15 +1267,19 @@ class SalarySheetController extends Controller
         if ($search = trim((string) $request->input('q', ''))) {
             $query->where(function ($inner) use ($search) {
                 $inner->where('title', 'like', '%'.$search.'%')
+                    ->orWhere('starts_on', 'like', '%'.$search.'%')
+                    ->orWhere('ends_on', 'like', '%'.$search.'%')
                     ->orWhereHas('lines.employee', fn ($people) => $people->search($search));
             });
         }
         $status = (string) $request->input('status', '');
-        if (in_array($status, ['pending', 'approved', 'rejected'], true)) {
+        if (! $selfOnly && in_array($status, ['pending', 'approved', 'rejected'], true)) {
             $query->where('status', $status);
         }
 
-        return $query->latest('id')->paginate(\App\Support\PageSize::resolve($request, 12))->withQueryString();
+        return ($selfOnly ? $query->latest('ends_on')->latest('id') : $query->latest('id'))
+            ->paginate(\App\Support\PageSize::resolve($request, 12))
+            ->withQueryString();
     }
 
     private function guardCompanyExport(Request $request): void
@@ -847,11 +1388,18 @@ class SalarySheetController extends Controller
 
     /**
      * @param  list<int>  $departmentIds
+     * @return array{
+     *     people: \Illuminate\Support\Collection<int, Employee>,
+     *     hours_total: float,
+     *     piece_total: float,
+     *     hours_count: int,
+     *     piece_count: int
+     * }
      */
-    private function peopleFor(Request $request, array $departmentIds, ?Carbon $start = null, ?Carbon $end = null)
+    private function peopleFor(Request $request, array $departmentIds, ?Carbon $start = null, ?Carbon $end = null): array
     {
         if ($departmentIds === []) {
-            return collect();
+            return ['people' => collect(), 'hours_total' => 0.0, 'piece_total' => 0.0, 'hours_count' => 0, 'piece_count' => 0];
         }
 
         $people = $this->activeEmployees()
@@ -870,20 +1418,7 @@ class SalarySheetController extends Controller
                 'employees.salary_type',
             ]);
 
-        if ($start && $end) {
-            $piecePeople = $people->filter(fn ($person) => $person->isPieceSalary())->values();
-            $summaries = $this->pay->pieceAttendanceSummaries($piecePeople, $start, $end);
-            foreach ($piecePeople as $person) {
-                $person->setAttribute('attendance_summary', $summaries[(int) $person->id] ?? [
-                    'present' => 0,
-                    'absent' => 0.0,
-                    'leave' => 0.0,
-                    'attended_minutes' => 0,
-                ]);
-            }
-        }
-
-        return $people;
+        return $this->preview->enrich($people, $start, $end);
     }
 
     /**
@@ -1039,10 +1574,13 @@ class SalarySheetController extends Controller
             $cursor->addDay();
         }
         $user = $request->user();
+        $advanceHistories = $this->recoveries->historiesForEmployees(collect([(int) $line->employee_id]));
         $html = view('operations.salary-sheets._line', [
             'sheet' => $sheet,
             'line' => $line,
             'dates' => $dates,
+            'advanceHistory' => $advanceHistories[(int) $line->employee_id] ?? [],
+            'canViewAdvanceRecords' => $user->hasAnyPermission(['advances.view', 'advances.manage', 'advances.decide', 'salary.manage']),
             'canAdjustNet' => $user->hasPermission('salary.manage'),
             'canEditAdvance' => $user->hasPermission('salary.manage') || $user->hasPermission('advances.manage'),
             'canEditPunch' => $user->hasPermission('attendance.edit'),

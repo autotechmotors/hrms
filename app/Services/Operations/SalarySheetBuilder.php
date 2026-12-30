@@ -2,9 +2,12 @@
 
 namespace App\Services\Operations;
 
+use App\Models\Advance;
+use App\Models\AdvanceRecovery;
 use App\Models\Employee;
 use App\Models\SalarySheet;
 use App\Models\SalarySheetLine;
+use App\Support\PayrollMath;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -20,8 +23,9 @@ class SalarySheetBuilder
      *
      * @param  list<int>  $employeeIds
      * @param  array<int, array{amount: float}>  $piecePay
+     * @param  array<int, float>  $advanceOverrides
      */
-    public function make(int $companyId, ?int $departmentId, array $employeeIds, string $start, string $end, ?int $userId, ?string $title = null, array $piecePay = []): SalarySheet
+    public function make(int $companyId, ?int $departmentId, array $employeeIds, string $start, string $end, ?int $userId, ?string $title = null, array $piecePay = [], array $advanceOverrides = []): SalarySheet
     {
         $from = Carbon::parse($start)->startOfDay();
         $to = Carbon::parse($end)->startOfDay();
@@ -34,7 +38,7 @@ class SalarySheetBuilder
             ->orderBy('employee_code')
             ->get();
 
-        return DB::transaction(function () use ($companyId, $departmentId, $employees, $from, $to, $userId, $title, $piecePay) {
+        return DB::transaction(function () use ($companyId, $departmentId, $employees, $from, $to, $userId, $title, $piecePay, $advanceOverrides) {
             $sheet = SalarySheet::query()->create([
                 'company_id' => $companyId,
                 'department_id' => $departmentId,
@@ -46,13 +50,125 @@ class SalarySheetBuilder
             ]);
 
             foreach ($employees as $employee) {
-                $payload = $this->line($sheet, $employee, $from, $to, $piecePay[(int) $employee->id] ?? null);
+                $empId = (int) $employee->id;
+                $override = array_key_exists($empId, $advanceOverrides) ? (float) $advanceOverrides[$empId] : null;
+                $payload = $this->line($sheet, $employee, $from, $to, $piecePay[$empId] ?? null, null, $override);
                 $line = SalarySheetLine::query()->create($payload);
                 $this->recoveries->persistPlan($sheet, $line, $payload['breakdown']['advances'] ?? [], $userId);
             }
 
             return $sheet->load('lines');
         });
+    }
+
+    /**
+     * Build an unsaved SalarySheet + SalarySheetLine pair for live single-employee preview modal
+     * (`/salary-sheets/preview-employee`), matching `/salary-sheets/{sheet}` day grid & math.
+     *
+     * @param  array{amount: float}|null  $pieceInput
+     * @return array{sheet: SalarySheet, line: SalarySheetLine, dates: list<string>, advance_partition: array<string, mixed>}
+     */
+    public function previewLine(Employee $employee, Carbon $from, Carbon $to, ?array $pieceInput = null, ?float $advanceOverride = null): array
+    {
+        $employee->loadMissing(['department.workHour', 'employeeType', 'workHour', 'shiftSpans']);
+        $sheet = new SalarySheet([
+            'company_id' => $employee->company_id,
+            'department_id' => $employee->department_id,
+            'title' => $employee->department?->name ?: 'Salary preview',
+            'starts_on' => $from->toDateString(),
+            'ends_on' => $to->toDateString(),
+            'status' => 'preview',
+        ]);
+
+        $advances = Advance::query()
+            ->where('employee_id', $employee->id)
+            ->whereIn('status', ['active', 'completed', 'closed'])
+            ->whereDate('starts_on', '<=', $to->toDateString())
+            ->with([
+                'author:id,name',
+                'author.employee:id,user_id,employee_code',
+                'decider:id,name',
+                'decider.employee:id,user_id,employee_code',
+                'recoveries' => fn ($query) => $query->where('status', 'posted')->with('sheet:id,title,starts_on,ends_on'),
+            ])
+            ->orderBy('starts_on')
+            ->orderBy('id')
+            ->get();
+
+        $reserved = AdvanceRecovery::query()
+            ->where('employee_id', $employee->id)
+            ->where('status', 'planned')
+            ->selectRaw('advance_id, SUM(amount) as reserved')
+            ->groupBy('advance_id')
+            ->pluck('reserved', 'advance_id')
+            ->map(fn ($val) => round((float) $val, 2))
+            ->all();
+
+        $partition = PayrollMath::computeAdvancePartition($advances, $from, $to, $reserved);
+        $cutAmount = $advanceOverride !== null
+            ? round(min(max(0.0, $advanceOverride), $partition['total_pending']), 2)
+            : PayrollMath::defaultPreviewDeduction($partition['total_pending']);
+
+        $isPiece = $employee->isPieceSalary();
+        $pay = $this->pay->range($employee, $from, $to, $isPiece);
+        $plannedAdvances = PayrollMath::allocateDeductionAcrossAdvances($partition['items'], $cutAmount);
+
+        $linePayload = $this->assembleLinePayload(null, $employee, $pay, $plannedAdvances, $pieceInput, null);
+        $line = new SalarySheetLine($linePayload);
+        $line->setRelation('employee', $employee);
+        $line->setRelation('sheet', $sheet);
+
+        $dates = [];
+        $cursor = $from->copy();
+        while ($cursor->lte($to)) {
+            $dates[] = $cursor->toDateString();
+            $cursor->addDay();
+        }
+
+        return [
+            'sheet' => $sheet,
+            'line' => $line,
+            'dates' => $dates,
+            'advance_partition' => $partition,
+        ];
+    }
+
+    /**
+     * Sync an existing single-employee pending sheet with optional piece amount & advance override
+     * passed from clicking View on `/salary-sheets`.
+     *
+     * @param  array{amount: float}|null  $pieceInput
+     */
+    public function syncPendingSingleLine(SalarySheet $sheet, Employee $employee, ?array $pieceInput = null, ?float $advanceOverride = null, ?int $userId = null): SalarySheet
+    {
+        $line = $sheet->lines()->where('employee_id', $employee->id)->first();
+        if (! $line) {
+            return $this->refreshSheet($sheet);
+        }
+
+        $employee->loadMissing(['department.workHour', 'employeeType', 'workHour', 'shiftSpans']);
+        $existing = is_array($line->breakdown) ? $line->breakdown : [];
+        if ($pieceInput === null && $employee->isPieceSalary()) {
+            $pieceInput = ['amount' => (float) ($existing['piece_amount'] ?? $line->earned)];
+        }
+
+        $payload = $this->line(
+            $sheet,
+            $employee,
+            Carbon::parse($sheet->starts_on)->startOfDay(),
+            Carbon::parse($sheet->ends_on)->startOfDay(),
+            $pieceInput,
+            $existing,
+            $advanceOverride,
+        );
+        unset($payload['salary_sheet_id'], $payload['employee_id']);
+        $line->update($payload);
+
+        if ($sheet->isPending()) {
+            $this->recoveries->persistPlan($sheet, $line->fresh(), $payload['breakdown']['advances'] ?? [], $userId);
+        }
+
+        return $sheet->fresh(['lines.employee.department', 'lines.employee.employeeType', 'department', 'company', 'author', 'decider']);
     }
 
     public function refreshLine(SalarySheetLine $line): SalarySheetLine
@@ -147,19 +263,60 @@ class SalarySheetBuilder
      * @param  array<string, mixed>|null  $existingBreakdown
      * @return array<string, mixed>
      */
-    private function line(SalarySheet $sheet, Employee $employee, Carbon $from, Carbon $to, ?array $pieceInput = null, ?array $existingBreakdown = null): array
+    private function line(SalarySheet $sheet, Employee $employee, Carbon $from, Carbon $to, ?array $pieceInput = null, ?array $existingBreakdown = null, ?float $advanceOverride = null): array
     {
         $isPiece = $employee->isPieceSalary();
         $pay = $this->pay->range($employee, $from, $to, $isPiece);
         $payable = $isPiece
             ? round((float) ($pieceInput['amount'] ?? 0), 2)
             : round((float) $pay['earned'] + (float) $pay['overtime_pay'], 2);
-        $advances = $this->recoveries->rowsForSheet($sheet, $employee, $from, $to, $payable);
+
+        if ($advanceOverride !== null && $sheet->isPending()) {
+            $activeAdvances = Advance::query()
+                ->where('employee_id', $employee->id)
+                ->whereIn('status', ['active', 'completed', 'closed'])
+                ->whereDate('starts_on', '<=', $to->toDateString())
+                ->orderBy('starts_on')
+                ->orderBy('id')
+                ->get();
+            $reserved = AdvanceRecovery::query()
+                ->where('employee_id', $employee->id)
+                ->where('status', 'planned')
+                ->where('salary_sheet_id', '!=', $sheet->id)
+                ->selectRaw('advance_id, SUM(amount) as reserved')
+                ->groupBy('advance_id')
+                ->pluck('reserved', 'advance_id')
+                ->map(fn ($v) => round((float) $v, 2))
+                ->all();
+            $partition = PayrollMath::computeAdvancePartition($activeAdvances, $from, $to, $reserved);
+            $advances = PayrollMath::allocateDeductionAcrossAdvances(
+                $partition['items'],
+                round(min(max(0.0, $advanceOverride), $partition['total_pending']), 2),
+            );
+        } else {
+            $advances = $this->recoveries->rowsForSheet($sheet, $employee, $from, $to, $payable);
+        }
+
+        return $this->assembleLinePayload($sheet, $employee, $pay, $advances, $pieceInput, $existingBreakdown);
+    }
+
+    /**
+     * Build one SalarySheetLine attributes array from computed PayDayMath + planned advance rows.
+     *
+     * @param  array<string, mixed>  $pay
+     * @param  list<array<string, mixed>>  $advances
+     * @param  array{amount: float}|null  $pieceInput
+     * @param  array<string, mixed>|null  $existingBreakdown
+     * @return array<string, mixed>
+     */
+    private function assembleLinePayload(?SalarySheet $sheet, Employee $employee, array $pay, array $advances, ?array $pieceInput = null, ?array $existingBreakdown = null): array
+    {
+        $isPiece = $employee->isPieceSalary();
         $advanceTotal = round(array_sum(array_column($advances, 'amount')), 2);
 
         if ($isPiece) {
             $earned = round((float) ($pieceInput['amount'] ?? 0), 2);
-            $computedNet = round($earned - $advanceTotal, 2);
+            $computedNet = PayrollMath::computeNetPay($earned, 0.0, $advanceTotal);
             $presentDays = collect($pay['days'])->filter(fn ($cell) => ($cell['status'] ?? '') === 'P')->count();
             $breakdown = [
                 'salary_type' => Employee::SALARY_PIECE,
@@ -184,7 +341,7 @@ class SalarySheetBuilder
             }
 
             return [
-                'salary_sheet_id' => $sheet->id,
+                'salary_sheet_id' => $sheet?->id,
                 'employee_id' => $employee->id,
                 'monthly_salary' => 0,
                 'hours_per_day' => $pay['hours_per_day'],
@@ -223,10 +380,10 @@ class SalarySheetBuilder
         $deductionLines = [];
         $deductions = 0.0;
         $overtimePay = round((float) $pay['overtime_pay'], 2);
-        $net = round($earned - $deductions - $advanceTotal + $overtimePay, 2);
+        $net = PayrollMath::computeNetPay($earned, $overtimePay, $advanceTotal, $deductions);
 
         return [
-            'salary_sheet_id' => $sheet->id,
+            'salary_sheet_id' => $sheet?->id,
             'employee_id' => $employee->id,
             'monthly_salary' => $monthly,
             'hours_per_day' => $hoursPerDay,

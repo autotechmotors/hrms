@@ -12,7 +12,7 @@ The same Blade site installs on iPhone and Android. Icons come only from `docs/b
 - `scope: /`
 - `background_color: #ffffff`
 - `theme_color` the icon red
-- `orientation: portrait-primary` is a preference. Do not lock desktop.
+- `orientation: portrait-primary` is a preference. Do not lock desktop. Phone landscape switches to the desktop shell without a reload. See `docs/prompts/HRMS-ORIENTATION.md`.
 
 ## Icons
 

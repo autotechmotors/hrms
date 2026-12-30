@@ -14,21 +14,26 @@
         $net = (float) $sheet->lines->sum('net');
     @endphp
 
-    <div class="ph">
+    <div class="ph sg-show-head">
         <div>
             <div class="sg-title">
                 <h1>{{ $sheet->title }}</h1>
-                @include('operations.salary-sheets._help', ['id' => 'sgSheetHelp', 'wide' => true])
+                @unless($selfOnly ?? false)
+                    @include('operations.salary-sheets._help', ['id' => 'sgSheetHelp', 'wide' => true])
+                @endunless
             </div>
-            <p>{{ $sheet->starts_on->format('d M Y') }} – {{ $sheet->ends_on->format('d M Y') }} · {{ $sheet->lines->count() }} {{ $sheet->lines->count() === 1 ? 'person' : 'people' }}</p>
+            <p class="sg-show-sub">{{ $sheet->starts_on->format('d M Y') }} – {{ $sheet->ends_on->format('d M Y') }} · {{ $sheet->lines->count() }} {{ $sheet->lines->count() === 1 ? 'person' : 'people' }}</p>
         </div>
         <div class="sg-ops" id="sgShowOps">
-            <a class="btn" href="{{ route('salary-sheets.index') }}">History</a>
-            @if($canExportSheet ?? true)
-            <a class="btn" href="{{ route('salary-sheets.excel', $sheet) }}">Excel</a>
-            <a class="btn pr" href="{{ route('salary-sheets.pdf', $sheet) }}">PDF</a>
+            <a class="btn" href="{{ route('salary-sheets.index') }}">{{ ($selfOnly ?? false) ? __('My salary sheets') : __('Salary sheets') }}</a>
+            @if(($selfOnly ?? false) && $sheet->lines->first())
+                <a class="btn pr" href="{{ route('salary-sheets.line.pdf', [$sheet, $sheet->lines->first()]) }}"><x-i name="file" :size="14" /> {{ __('Download PDF') }}</a>
             @endif
-            @if(in_array($sheet->status, ['approved', 'pending'], true) && auth()->user()->hasAnyPermission(['salary_slips.view', 'salary_slips.export', 'salary.manage', 'salary.decide']))
+            @if($canExportSheet ?? true)
+                <a class="btn" href="{{ route('salary-sheets.excel', $sheet) }}">Excel</a>
+                <a class="btn pr" href="{{ route('salary-sheets.pdf', $sheet) }}">PDF</a>
+            @endif
+            @if(! ($selfOnly ?? false) && in_array($sheet->status, ['approved', 'pending'], true) && auth()->user()->hasAnyPermission(['salary_slips.view', 'salary_slips.export', 'salary.manage', 'salary.decide']))
                 <a class="btn" href="{{ route('salary-slips.index', ['salary_sheet_id' => $sheet->id]) }}">{{ __('Salary slips') }}</a>
             @endif
             @if(($canExportSheet ?? true) && $sheet->status === 'approved')
@@ -69,11 +74,25 @@
         <div class="card kp"><small>{{ __('Net') }}</small><b data-stat="net">{{ $rs($net) }}</b><span>{{ __('Earned minus advances and other deductions') }}</span></div>
     </div>
 
-    @foreach($sheet->lines as $line)
-        @include('operations.salary-sheets._line', ['sheet' => $sheet, 'line' => $line, 'dates' => $dates, 'canAdjustNet' => $canAdjustNet ?? false, 'canEditAdvance' => $canEditAdvance ?? false, 'canEditPunch' => $canEditPunch ?? false, 'canExportLine' => ! ($selfOnly ?? false)])
-    @endforeach
-    @include('operations.salary-sheets._reject')
-    @include('operations.salary-sheets._advance-modal')
+    <div id="sgLinesWrap">
+        @foreach($sheet->lines as $line)
+            @include('operations.salary-sheets._line', [
+                'sheet' => $sheet,
+                'line' => $line,
+                'dates' => $dates,
+                'advanceHistory' => $advanceHistories[(int) $line->employee_id] ?? [],
+                'canViewAdvanceRecords' => $canViewAdvanceRecords ?? false,
+                'canAdjustNet' => $canAdjustNet ?? false,
+                'canEditAdvance' => $canEditAdvance ?? false,
+                'canEditPunch' => $canEditPunch ?? false,
+                'canExportLine' => ! ($selfOnly ?? false),
+                'selfOnly' => $selfOnly ?? false,
+            ])
+        @endforeach
+    </div>
+    @unless($selfOnly ?? false)
+        @include('operations.salary-sheets._reject')
+        @include('operations.salary-sheets._advance-modal')
 
     <div class="modal fade" id="sgPunchModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered modal-sm">
@@ -141,10 +160,14 @@
             </form>
         </div>
     </div>
+    @endunless
 @endsection
 
 @push('scripts')
-    @include('operations.salary-sheets._decide-script')
-    @include('operations.salary-sheets._advance-script')
-    @include('operations.salary-sheets._punch-script')
+    @include('operations.salary-sheets._tip-script')
+    @unless($selfOnly ?? false)
+        @include('operations.salary-sheets._decide-script')
+        @include('operations.salary-sheets._advance-script')
+        @include('operations.salary-sheets._punch-script')
+    @endunless
 @endpush

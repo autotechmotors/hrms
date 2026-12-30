@@ -399,7 +399,7 @@
     }
     if (!form.length) return;
 
-    const phone = () => window.matchMedia('(max-width: 700px)').matches;
+    const phone = () => (window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches);
     const sheet = document.getElementById('attFilterSheet');
     const sheetBg = document.getElementById('attFilterBg');
     const filterOpen = document.getElementById('attFilterOpen');

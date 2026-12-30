@@ -27,7 +27,7 @@ Match `resources/views/employees/index.blade.php`.
 - POST, PUT, and DELETE send `_token` and `_method`. On success, reload the partial. On failure, `window.toast`.
 - Confirm with `window.askConfirm` before a destructive call. Do not use `window.confirm`.
 - Intercept pagination links inside the partial. Do not follow them as a full navigation.
-- Every list uses `partials/list-footer.blade.php` (same range line and page buttons). The list root has `data-live-list`, and the repeating rows sit in `data-list-rows`. `app.js` turns a page click into an ajax swap. On a phone (700px and under) the number buttons hide and the next page is appended when the list end reaches the screen.
+- Every list uses `partials/list-footer.blade.php` (same range line and page buttons). The list root has `data-live-list`, and the repeating rows sit in `data-list-rows`. `app.js` turns a page click into an ajax swap. On a phone in portrait the number buttons hide and the next page is appended when the list end reaches the screen. Landscape uses the desktop page buttons. See `docs/prompts/HRMS-ORIENTATION.md`.
 - Abort the previous list request when a new filter starts.
 
 ## Livewire

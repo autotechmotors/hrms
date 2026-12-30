@@ -15,43 +15,10 @@
         const apInput = form.querySelector('[name="ap"]');
         let active = null;
 
-        // ---- Info card for Sessions, Cutoff and OT (hover or click) ----
-        let tip = null;
+        // ---- Info tooltips live in shared _tip-script ----
         const closeTip = () => {
-            if (tip) tip.remove();
-            tip = null;
-            $('.sg-i.is-on').removeClass('is-on');
+            if (typeof window.__sgCloseTip === 'function') window.__sgCloseTip();
         };
-        const openTip = ($button, pinned) => {
-            closeTip();
-            tip = $('<div class="sg-tip" role="tooltip"></div>').html($button.find('.sg-tipbox').html()).appendTo(document.body);
-            tip.data('pinned', pinned);
-            const rect = $button[0].getBoundingClientRect();
-            const width = tip.outerWidth();
-            const left = Math.max(8, Math.min(rect.left + window.scrollX - 8, window.scrollX + document.documentElement.clientWidth - width - 8));
-            tip.css({left: left, top: rect.bottom + window.scrollY + 6});
-            $button.toggleClass('is-on', pinned);
-        };
-        $(document).on('mouseenter', '.sg-i', function () {
-            if (tip && tip.data('pinned')) return;
-            openTip($(this), false);
-        });
-        $(document).on('mouseleave', '.sg-i', function () {
-            if (tip && !tip.data('pinned')) closeTip();
-        });
-        $(document).on('click', '.sg-i', function (event) {
-            event.stopPropagation();
-            const $button = $(this);
-            if ($button.hasClass('is-on')) {
-                closeTip();
-                return;
-            }
-            openTip($button, true);
-        });
-        $(document).on('click', function (event) {
-            if (!$(event.target).closest('.sg-tip, .sg-i').length) closeTip();
-        });
-        document.addEventListener('scroll', closeTip, true);
 
         // ---- Double-click opens the edit popup ----
         const split = (time) => {

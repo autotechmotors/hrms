@@ -5,7 +5,7 @@ alwaysApply: true
 
 # HRMS liquid glass
 
-Before a layout, CSS, PWA, nav, attendance, or employee UI edit, read `docs/prompts/HRMS-SYSTEM.md` and the one module file for that screen. The index is `docs/README.md`.
+Before a layout, CSS, PWA, nav, attendance, or employee UI edit, read `docs/prompts/HRMS-SYSTEM.md` and the one module file for that screen. The index is `docs/README.md`. Phone orientation is `docs/prompts/HRMS-ORIENTATION.md`.
 
 ## Future notes
 

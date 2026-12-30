@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link href="{{ asset('assets/css/pass.css') }}?v=10" rel="stylesheet">
+<link href="{{ asset('assets/css/pass.css') }}?v=11" rel="stylesheet">
 @endpush
 
 <div class="pass-screen">

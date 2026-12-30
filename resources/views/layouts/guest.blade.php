@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    @include('partials.shell-orient')
     @include('partials.pwa-head')
     @php
         $pageTitle = trim($__env->yieldContent('title', 'Sign in'));
@@ -20,7 +21,7 @@
     <link rel="stylesheet" href="{{ asset('assets/vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/select2/select2.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/flatpickr/flatpickr.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=168">
+    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=241">
 </head>
 <body class="guest-body">
     <div class="auth-stage" aria-hidden="true">
@@ -54,6 +55,6 @@
     <script src="{{ asset('assets/vendor/select2/select2.min.js') }}"></script>
     <script src="{{ asset('assets/vendor/flatpickr/flatpickr.min.js') }}"></script>
     <script src="{{ asset('assets/vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
-    <script src="{{ asset('assets/js/app.js') }}?v=178"></script>
+    <script src="{{ asset('assets/js/app.js') }}?v=184"></script>
 </body>
 </html>

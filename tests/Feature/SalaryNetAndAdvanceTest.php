@@ -160,4 +160,101 @@ class SalaryNetAndAdvanceTest extends TestCase
         $this->assertSame('active', $second->status);
         $this->assertSame($accounts->id, (int) $second->decided_by);
     }
+
+    public function test_advance_shows_creator_and_approver_ids_and_super_admin_can_edit_and_delete_any_status(): void
+    {
+        $org = $this->makeCompany('SUP');
+        $superAdmin = $this->makeUser('super-admin', $org['company']);
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $accounts = $this->makeUser('accounts', $org['company']);
+
+        $reqEmp = $this->makeEmployee($org, 'REQ01');
+        $reqEmp->update(['user_id' => $hr->id]);
+        $accEmp = $this->makeEmployee($org, 'ACC01');
+        $accEmp->update(['user_id' => $accounts->id]);
+        $worker = $this->makeEmployee($org, 'WRK01');
+        $worker->update(['salary_type' => 'piece']);
+
+        $activeAdvance = Advance::query()->create([
+            'employee_id' => $worker->id,
+            'created_by' => $hr->id,
+            'decided_by' => $accounts->id,
+            'decided_at' => '2026-12-05 14:20:00',
+            'title' => 'Active Loan',
+            'amount' => 4000,
+            'emi' => 4000,
+            'balance' => 4000,
+            'starts_on' => '2026-12-05',
+            'status' => 'active',
+        ]);
+
+        // Creator/Approver Name & ID appear across /advances, /advances/records, and /advances/records/{employee}.
+        $this->actingAsScoped($hr)->get(route('advances.index'))
+            ->assertOk()
+            ->assertSee('REQ01')
+            ->assertSee('ACC01');
+
+        $this->actingAsScoped($hr)->get(route('advances.records'))
+            ->assertOk()
+            ->assertSee('REQ01')
+            ->assertSee('ACC01');
+
+        $this->actingAsScoped($hr)->get(route('advances.records.show', $worker))
+            ->assertOk()
+            ->assertSee('REQ01')
+            ->assertSee('ACC01')
+            ->assertDontSee('ar-edit', false);
+
+        // Non-Super Admin remains blocked from editing or deleting active advances.
+        $this->actingAsScoped($hr)
+            ->putJson(route('advances.update', $activeAdvance), ['title' => 'Hack', 'amount' => 1000])
+            ->assertStatus(422);
+        $this->actingAsScoped($hr)
+            ->deleteJson(route('advances.destroy', $activeAdvance))
+            ->assertStatus(422);
+
+        // Build a pending salary sheet that plans this advance so we also verify auto-replan on Super Admin edit & delete.
+        $sheet = app(\App\Services\Operations\SalarySheetBuilder::class)->make(
+            (int) $org['company']->id,
+            (int) $org['department']->id,
+            [(int) $worker->id],
+            '2026-12-01',
+            '2026-12-31',
+            $hr->id,
+            'Dec Piece',
+            [(int) $worker->id => ['amount' => 8000]],
+        );
+        $this->assertSame(4000.0, (float) $sheet->lines->first()->advance);
+
+        // Super Admin sees Edit & Delete on advance records detail and can update active/completed advance.
+        $this->actingAsScoped($superAdmin)->get(route('advances.records.show', $worker))
+            ->assertOk()
+            ->assertSee('ar-edit', false)
+            ->assertSee('ar-delete', false);
+
+        $this->actingAsScoped($superAdmin)
+            ->putJson(route('advances.update', $activeAdvance), [
+                'title' => 'Adjusted Loan',
+                'amount' => 2500,
+                'balance' => 2500,
+                'starts_on' => '2026-12-04',
+            ])
+            ->assertOk();
+
+        $activeAdvance->refresh();
+        $this->assertSame('Adjusted Loan', $activeAdvance->title);
+        $this->assertSame(2500.0, (float) $activeAdvance->amount);
+        $this->assertSame(2500.0, (float) $activeAdvance->balance);
+        $this->assertSame(2500.0, (float) $sheet->lines->first()->fresh()->advance);
+        $this->assertSame(5500.0, (float) $sheet->lines->first()->fresh()->net);
+
+        // Super Admin can also delete the active advance and pending sheet recalculates to 0 advance / 8000 net.
+        $this->actingAsScoped($superAdmin)
+            ->deleteJson(route('advances.destroy', $activeAdvance))
+            ->assertOk();
+
+        $this->assertDatabaseMissing('advances', ['id' => $activeAdvance->id]);
+        $this->assertSame(0.0, (float) $sheet->lines->first()->fresh()->advance);
+        $this->assertSame(8000.0, (float) $sheet->lines->first()->fresh()->net);
+    }
 }

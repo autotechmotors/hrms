@@ -19,6 +19,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `docs/prompts/HRMS-BRAND.md` | App icon and colour tokens |
 | `docs/prompts/HRMS-LIQUID-GLASS.md` | iPhone liquid-glass chrome and breakpoints |
 | `docs/prompts/HRMS-PWA.md` | Installable app shell |
+| `docs/prompts/HRMS-ORIENTATION.md` | Phone portrait keeps the mobile UI; landscape uses the desktop shell |
 | `docs/prompts/HRMS-WORK-ORDER.md` | Order of work and done check |
 | `docs/prompts/HRMS-LIVE-UI.md` | Ajax, jQuery, and Livewire without a full page load |
 | `docs/prompts/HRMS-PAY-DAYS.md` | Per person clocks, Sunday, day or night, and gate-pass cutoff |

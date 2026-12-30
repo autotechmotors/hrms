@@ -549,7 +549,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     document.getElementById('mb')?.addEventListener('click', () => {
-        document.body.classList.toggle(window.innerWidth > 900 ? 'col' : 'mo');
+        const desktop = window.hrmsDesktopShell ? window.hrmsDesktopShell() : window.innerWidth > 900;
+        document.body.classList.toggle(desktop ? 'col' : 'mo');
+    });
+    window.addEventListener('hrms:shell', () => {
+        document.body.classList.remove('mo');
     });
     document.body.addEventListener('click', (event) => {
         if (event.target === document.body && document.body.classList.contains('mo')) {
@@ -697,7 +701,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 (function () {
-    const phone = () => window.matchMedia('(max-width: 700px)').matches;
+    const phone = () => (window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches);
     const loads = new WeakMap();
 
     function listNode(html, key) {
