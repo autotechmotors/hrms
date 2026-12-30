@@ -11,7 +11,7 @@ This does not use the Blocked switch. Blocked closes IN, OUT, and the login toge
 - **IN switch (`in_suspended`)**: On (`in_suspended = false`) opens the IN terminal; Off (`in_suspended = true`) suspends that person on the IN terminal. The change is UserInfo/SetUp, so the face and the fingerprint stay. Turn IN On from Employees to reopen; a later punch does not clear it by itself. Each minute the IN and OUT block lists are read back, and the switches update to match.
 - **OUT switch (`out_door_closed` / `out_door_forced`)**: On (`out_door_closed = false`) opens OUT / returns the person to the normal shift & gate-pass OUT rule; Off (`out_door_closed = true`, manually forced) keeps that person blocked on the OUT terminal even when a gate pass or the minutes-before-out window would open it. When the shift window opens, OUT flips back On automatically unless someone closed it (turned it Off) by hand. The same SetUp call is used. See `docs/attendance/GATE-PASS.md` and `docs/devices/IN-OUT-MACHINES.md`.
 
-Settings can pause that OUT lock. While Pause OUT lock is on, an IN does not close OUT, so people can go in and out. A person closed by hand stays closed. Turning the pause off applies the shift window and the approved gate pass again. `faces:sync` does that on save and each minute after.
+Settings can pause that OUT lock. Super Admin owns that switch. See `docs/employees/OUT-LOCK-PAUSE.md`.
 
 Saving with the rule on suspends everyone already over their own limit. `employees:block-inactive` does the same once each day, the first time the scheduler is awake. It does not suspend again until the next date.
 

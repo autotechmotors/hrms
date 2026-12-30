@@ -84,12 +84,28 @@
                         />
                         <p class="form-text">After the morning IN, that person stays blocked on the OUT device until this many minutes before the shift end. Shift end 6:00 and 5 minutes opens OUT at 5:55. An approved gate pass opens OUT at the time written on the pass. Company work still counts in pay. Personal work outside the break does not.</p>
                     </div>
-                    <x-flag-switch
-                        name="out_lock_paused"
-                        :label="__('Pause OUT lock')"
-                        hint="On for a game or a test: an IN does not close the OUT door, so people can go in and out. Off puts the rule back. OUT stays closed until the minutes above, and it opens only for an approved gate pass or that time. A person closed by hand stays closed."
-                        :checked="$setting->out_lock_paused"
-                    />
+                    @if($canManageOutLock)
+                        <div class="rl-rule" id="stOutLock">
+                            <span class="rl-k">{{ __('Pause OUT lock') }}</span>
+                            <label class="rl-switch" for="out_lock_paused-switch">
+                                <input type="checkbox" id="out_lock_paused-switch" value="1" @checked($setting->out_lock_paused) data-rl-switch data-on="{{ __('On') }}" data-off="{{ __('Off') }}">
+                                <span class="rl-ui"></span>
+                                <span class="rl-txt">{{ $setting->out_lock_paused ? __('On') : __('Off') }}</span>
+                            </label>
+                            <p>{{ __('On for a game or a test: an IN does not close the OUT door, so people can go in and out. Off asks whether the lock returns for every employee or for one employee ID. A person closed by hand stays closed.') }}</p>
+                            <div class="st-out-lock-list" id="stOutLockList" @if($outLockEnforced->isEmpty()) hidden @endif>
+                                <p>{{ __('OUT lock is on for these people. Everyone else stays paused.') }}</p>
+                                <ul>
+                                    @foreach($outLockEnforced as $person)
+                                        <li>
+                                            <span>{{ $person->employee_code }} — {{ $person->full_name }}</span>
+                                            <button class="btn sm" type="button" data-out-lock-restore="{{ $person->id }}">{{ __('Pause again') }}</button>
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            </div>
+                        </div>
+                    @endif
                     <div class="st-days" style="margin-top:16px">
                         <label class="form-label">{{ __('Terminal public IPs (Multi-WAN)') }}</label>
                         <input type="hidden" name="hikvision_public_ips_present" value="1">
@@ -136,11 +152,13 @@
                     <b class="{{ $setting->block_inactive_enabled ? 'on' : '' }}">{{ $setting->block_inactive_enabled ? 'On' : 'Off' }}</b>
                     <span>{{ $setting->block_inactive_days }} days without a punch</span>
                 </section>
-                <section class="card st-stat">
+                @if($canManageOutLock)
+                <section class="card st-stat" id="stOutLockStat">
                     <small>OUT lock</small>
-                    <b class="{{ $setting->out_lock_paused ? '' : 'on' }}">{{ $setting->out_lock_paused ? 'Paused' : 'On' }}</b>
-                    <span>{{ $setting->out_lock_paused ? 'IN does not close OUT. Turn this off to use the shift and gate pass again.' : 'After IN, OUT stays closed until the saved minutes or an approved gate pass.' }}</span>
+                    <b class="{{ $setting->out_lock_paused && $outLockEnforced->isEmpty() ? '' : 'on' }}" id="stOutLockStatState">{{ $setting->out_lock_paused ? ($outLockEnforced->isEmpty() ? 'Paused' : 'Paused, with exceptions') : 'On' }}</b>
+                    <span id="stOutLockStatNote">{{ $setting->out_lock_paused ? ($outLockEnforced->isEmpty() ? 'IN does not close OUT. Turn this off to use the shift and gate pass again.' : 'Most people can go in and out. The listed employee IDs keep the OUT lock.') : 'After IN, OUT stays closed until the saved minutes or an approved gate pass.' }}</span>
                 </section>
+                @endif
                 <section class="card st-stat">
                     <small>Overdue now</small>
                     <b>{{ $overdueTotal }}</b>
@@ -215,6 +233,34 @@
             </div>
         </section>
     </div>
+
+    @if($canManageOutLock)
+        <div class="modal fade" id="stOutLockModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title">{{ __('Turn OUT lock on') }}</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p>{{ __('OUT lock will start again. Apply it for every employee, or only for one employee ID?') }}</p>
+                        <div class="st-out-lock-scope">
+                            <label class="lv-check"><input type="radio" name="stOutLockScope" value="all" checked><span>{{ __('All employees') }}</span></label>
+                            <label class="lv-check"><input type="radio" name="stOutLockScope" value="one"><span>{{ __('Only one employee') }}</span></label>
+                        </div>
+                        <div id="stOutLockPick" hidden>
+                            <label class="form-label" for="stOutLockEmployee">{{ __('Employee ID') }}</label>
+                            <select id="stOutLockEmployee" data-native data-placeholder="{{ __('Type an employee ID or name') }}"></select>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
+                        <button type="button" class="btn pr" id="stOutLockApply">{{ __('Apply') }}</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
 @endsection
 
 @push('scripts')
@@ -458,6 +504,153 @@
                         sessBtn.textContent = @json(__('Rebuilding...'));
                         run(days, 0, {employees: 0, sessions: 0});
                     });
+                });
+            }
+
+            const outLockSwitch = document.getElementById('out_lock_paused-switch');
+            const outLockModalEl = document.getElementById('stOutLockModal');
+            if (outLockSwitch && outLockModalEl && window.jQuery && window.bootstrap) {
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                const modal = bootstrap.Modal.getOrCreateInstance(outLockModalEl);
+                const pick = document.getElementById('stOutLockPick');
+                const applyBtn = document.getElementById('stOutLockApply');
+                const list = document.getElementById('stOutLockList');
+                const $employee = window.jQuery('#stOutLockEmployee');
+                let applying = false;
+
+                const paintSwitch = (paused) => {
+                    outLockSwitch.checked = !!paused;
+                    const txt = outLockSwitch.parentElement?.querySelector('.rl-txt');
+                    if (txt) txt.textContent = paused ? outLockSwitch.dataset.on : outLockSwitch.dataset.off;
+                };
+
+                const paintList = (rows) => {
+                    if (!list) return;
+                    const items = Array.isArray(rows) ? rows : [];
+                    list.hidden = items.length === 0;
+                    const ul = list.querySelector('ul');
+                    if (!ul) return;
+                    ul.innerHTML = items.map((row) => (
+                        '<li><span></span><button class="btn sm" type="button" data-out-lock-restore="' + row.id + '"></button></li>'
+                    )).join('');
+                    ul.querySelectorAll('li').forEach((item, index) => {
+                        item.querySelector('span').textContent = (items[index].code || '') + ' — ' + (items[index].name || '');
+                        item.querySelector('button').textContent = @json(__('Pause again'));
+                    });
+                };
+
+                const paintStat = (paused, rows) => {
+                    const state = document.getElementById('stOutLockStatState');
+                    const note = document.getElementById('stOutLockStatNote');
+                    const exceptions = Array.isArray(rows) && rows.length > 0;
+                    if (state) {
+                        state.textContent = paused ? (exceptions ? 'Paused, with exceptions' : 'Paused') : 'On';
+                        state.classList.toggle('on', !paused || exceptions);
+                    }
+                    if (note) {
+                        note.textContent = paused
+                            ? (exceptions
+                                ? @json(__('Most people can go in and out. The listed employee IDs keep the OUT lock.'))
+                                : @json(__('IN does not close OUT. Turn this off to use the shift and gate pass again.')))
+                            : @json(__('After IN, OUT stays closed until the saved minutes or an approved gate pass.'));
+                    }
+                };
+
+                const postLock = (payload) => window.jQuery.ajax({
+                    url: @json(route('settings.out-lock.update')),
+                    type: 'POST',
+                    dataType: 'json',
+                    data: payload,
+                    headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' }
+                });
+
+                const applyState = (res) => {
+                    paintSwitch(!!res.paused);
+                    paintList(res.enforced || []);
+                    paintStat(!!res.paused, res.enforced || []);
+                    if (window.toast) window.toast(res.message || @json(__('OUT lock updated.')), 'ok');
+                };
+
+                const fail = (xhr) => {
+                    const msg = xhr?.responseJSON?.message
+                        || xhr?.responseJSON?.errors?.employee_id?.[0]
+                        || @json(__('Could not update OUT lock.'));
+                    if (window.toast) window.toast(msg, 'er');
+                };
+
+                const initPick = () => {
+                    if (!$employee.length || !window.jQuery.fn.select2) return;
+                    if ($employee.hasClass('select2-hidden-accessible')) return;
+                    $employee.select2({
+                        width: '100%',
+                        dropdownParent: window.jQuery(outLockModalEl),
+                        placeholder: $employee.data('placeholder'),
+                        minimumInputLength: 0,
+                        ajax: {
+                            url: @json(route('settings.out-lock.employees')),
+                            dataType: 'json',
+                            delay: 200,
+                            data: (params) => ({ q: params.term || '' }),
+                            processResults: (data) => ({ results: data.results || [] })
+                        }
+                    });
+                };
+
+                outLockModalEl.querySelectorAll('input[name="stOutLockScope"]').forEach((input) => {
+                    input.addEventListener('change', () => {
+                        const one = outLockModalEl.querySelector('input[name="stOutLockScope"]:checked')?.value === 'one';
+                        if (pick) pick.hidden = !one;
+                        if (one) initPick();
+                    });
+                });
+
+                outLockSwitch.addEventListener('change', () => {
+                    if (applying) return;
+                    if (outLockSwitch.checked) {
+                        applying = true;
+                        postLock({ paused: 1, scope: 'all' }).done(applyState).fail((xhr) => {
+                            paintSwitch(false);
+                            fail(xhr);
+                        }).always(() => {
+                            applying = false;
+                        });
+                        return;
+                    }
+                    paintSwitch(true);
+                    const all = outLockModalEl.querySelector('input[name="stOutLockScope"][value="all"]');
+                    if (all) all.checked = true;
+                    if (pick) pick.hidden = true;
+                    modal.show();
+                });
+
+                applyBtn?.addEventListener('click', () => {
+                    const scope = outLockModalEl.querySelector('input[name="stOutLockScope"]:checked')?.value || 'all';
+                    const employeeId = $employee.val();
+                    if (scope === 'one' && !employeeId) {
+                        window.toast(@json(__('Select one employee.')), 'er');
+                        return;
+                    }
+                    applying = true;
+                    applyBtn.disabled = true;
+                    const payload = { paused: 0, scope: scope };
+                    if (scope === 'one') payload.employee_id = employeeId;
+                    postLock(payload).done((res) => {
+                        applyState(res);
+                        modal.hide();
+                    }).fail(fail).always(() => {
+                        applying = false;
+                        applyBtn.disabled = false;
+                    });
+                });
+
+                list?.addEventListener('click', (event) => {
+                    const btn = event.target.closest('[data-out-lock-restore]');
+                    if (!btn) return;
+                    applying = true;
+                    postLock({ paused: 1, scope: 'one', employee_id: btn.getAttribute('data-out-lock-restore') })
+                        .done(applyState)
+                        .fail(fail)
+                        .always(() => { applying = false; });
                 });
             }
 

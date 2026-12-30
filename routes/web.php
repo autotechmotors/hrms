@@ -290,6 +290,8 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
 
     Route::get('settings', [SettingController::class, 'edit'])->name('settings.edit');
     Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
+    Route::get('settings/out-lock/employees', [SettingController::class, 'searchOutLockEmployees'])->name('settings.out-lock.employees');
+    Route::post('settings/out-lock', [SettingController::class, 'updateOutLock'])->name('settings.out-lock.update');
     Route::post('settings/generate-passwords', [SettingController::class, 'generateMissingPasswords'])->name('settings.generate-passwords');
     Route::post('settings/rebuild-sessions', [SettingController::class, 'rebuildSessions'])->name('settings.rebuild-sessions');
     Route::post('settings/sync-missing-punches', [SettingController::class, 'syncMissingPunches'])->name('settings.sync-missing-punches');

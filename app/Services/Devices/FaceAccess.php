@@ -474,8 +474,13 @@ class FaceAccess
 
     private function outLockPaused(Employee $employee): bool
     {
-        return (bool) CompanySetting::query()
+        $paused = (bool) CompanySetting::query()
             ->where('company_id', $employee->company_id)
             ->value('out_lock_paused');
+        if (! $paused) {
+            return false;
+        }
+
+        return ! (bool) $employee->out_lock_enforced;
     }
 }

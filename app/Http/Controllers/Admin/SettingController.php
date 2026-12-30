@@ -11,7 +11,7 @@ use App\Models\Employee;
 use App\Services\Devices\DeviceSync;
 use App\Services\Devices\HikvisionAttendance;
 use Carbon\Carbon;
-use App\Services\Devices\FaceAccess;
+use App\Services\Devices\OutLockPause;
 use App\Services\Employees\EmployeeLoginService;
 use App\Services\Employees\InactivePunchBlocker;
 use Illuminate\Http\JsonResponse;
@@ -26,7 +26,7 @@ class SettingController extends Controller
 {
     use UsesWorkspace;
 
-    public function edit(Request $request, InactivePunchBlocker $blocker): View
+    public function edit(Request $request, InactivePunchBlocker $blocker, OutLockPause $outLock): View
     {
         abort_unless($request->user()->hasPermission('settings.manage'), 403);
 
@@ -77,6 +77,10 @@ class SettingController extends Controller
             'publicIps' => $publicIps,
             'envPublicIp' => $envPublicIp,
             'activePublicIp' => (string) Cache::get('hikvision.active_public_ip', ''),
+            'canManageOutLock' => $request->user()->isSuperAdmin(),
+            'outLockEnforced' => $request->user()->isSuperAdmin()
+                ? $outLock->enforcedPeople($this->companyId(), $request->user())
+                : collect(),
         ];
 
         if ($request->boolean('partial')) {
@@ -124,7 +128,6 @@ class SettingController extends Controller
             'block_inactive_enabled' => ['sometimes', 'boolean'],
             'block_inactive_days' => ['required', 'integer', 'min:1', 'max:365'],
             'out_inactive_minutes' => ['required', 'integer', 'min:0', 'max:240'],
-            'out_lock_paused' => ['sometimes', 'boolean'],
             'hikvision_public_ips' => ['nullable', 'array', 'max:20'],
             'hikvision_public_ips.*' => ['nullable', 'string', 'max:64'],
         ]);
@@ -138,18 +141,12 @@ class SettingController extends Controller
 
         $this->saveBrand($request);
 
-        $wasPaused = (bool) $setting->out_lock_paused;
-        $paused = $request->boolean('out_lock_paused');
         $setting->update([
             'block_inactive_enabled' => $request->boolean('block_inactive_enabled'),
             'block_inactive_days' => (int) $data['block_inactive_days'],
             'out_inactive_minutes' => (int) $data['out_inactive_minutes'],
-            'out_lock_paused' => $paused,
             'hikvision_public_ips' => $publicIps,
         ]);
-        if ($wasPaused !== $paused) {
-            app(FaceAccess::class)->syncOpen();
-        }
 
         $blocked = $setting->block_inactive_enabled
             ? $blocker->apply($setting->company_id)
@@ -158,13 +155,38 @@ class SettingController extends Controller
         $message = $setting->block_inactive_enabled
             ? ($blocked ? "Settings saved. {$blocked} employee(s) suspended on the IN device." : 'Settings saved. No employees needed suspending.')
             : 'Settings saved. Auto-suspend is off.';
-        if ($wasPaused !== $paused) {
-            $message .= $paused
-                ? ' OUT lock is paused, so an IN does not close the OUT door.'
-                : ' OUT lock is on again.';
-        }
 
         return redirect()->route('settings.edit')->with('success', $message);
+    }
+
+    public function searchOutLockEmployees(Request $request, OutLockPause $outLock): JsonResponse
+    {
+        abort_unless($request->user()->isSuperAdmin(), 403);
+
+        return response()->json([
+            'results' => $outLock->search($this->companyId(), $request->user(), (string) $request->query('q', '')),
+        ]);
+    }
+
+    public function updateOutLock(Request $request, OutLockPause $outLock): JsonResponse
+    {
+        abort_unless($request->user()->isSuperAdmin(), 403);
+
+        $data = $request->validate([
+            'paused' => ['required', 'boolean'],
+            'scope' => ['required', 'in:all,one'],
+            'employee_id' => ['nullable', 'integer'],
+        ]);
+
+        $state = $outLock->apply(
+            $this->companyId(),
+            $request->user(),
+            $request->boolean('paused'),
+            (string) $data['scope'],
+            isset($data['employee_id']) ? (int) $data['employee_id'] : null,
+        );
+
+        return response()->json($state);
     }
 
     public function generateMissingPasswords(Request $request, EmployeeLoginService $logins): JsonResponse|RedirectResponse

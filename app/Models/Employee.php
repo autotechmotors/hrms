@@ -53,6 +53,7 @@ class Employee extends Model
         'in_opened_at',
         'out_door_closed',
         'out_door_forced',
+        'out_lock_enforced',
     ];
 
     public const SALARY_HOURS = 'hours';
@@ -72,6 +73,7 @@ class Employee extends Model
             'in_opened_at' => 'datetime',
             'out_door_closed' => 'boolean',
             'out_door_forced' => 'boolean',
+            'out_lock_enforced' => 'boolean',
         ];
     }
 

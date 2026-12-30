@@ -14,7 +14,7 @@ Values and checks for starting gate passes. The rules themselves are in `docs/at
 | Gate Pass → Rules | Max duration (minutes) | 360 |
 | Gate Pass → Rules | Default duration (minutes) | 60 |
 
-While Pause OUT lock is On, anyone can go out without a pass.
+While Pause OUT lock is On, anyone can go out without a pass. Super Admin can turn it off for every employee or for one employee ID. See `docs/employees/OUT-LOCK-PAUSE.md`.
 
 ## Devices
 
