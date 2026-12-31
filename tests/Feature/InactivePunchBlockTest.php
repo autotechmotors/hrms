@@ -358,6 +358,36 @@ class InactivePunchBlockTest extends TestCase
             ->assertJsonPath('ids', [$first->id]);
     }
 
+    public function test_bulk_out_open_writes_the_terminal_in_the_same_request(): void
+    {
+        $org = $this->makeCompany('ST9B');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $person = $this->makeEmployee($org, 'BK9');
+        $person->update(['out_door_closed' => true, 'out_door_forced' => true]);
+
+        $this->mock(FaceAccess::class, function ($mock) use ($person): void {
+            $mock->shouldReceive('forgetDoorState')->once();
+            $mock->shouldReceive('syncNow')->once()->withArgs(
+                fn ($employee, $at = null, $trigger = null) => (int) $employee->id === (int) $person->id && $trigger === 'realtime'
+            );
+            $mock->shouldReceive('syncIn')->never();
+            $mock->shouldReceive('queueDoor')->never();
+        });
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('employees.doors'), [
+                'field' => 'out_door_closed',
+                'value' => 0,
+                'ids' => [$person->id],
+            ])
+            ->assertOk()
+            ->assertJsonPath('updated', 1)
+            ->assertJsonPath('rows.0.out_door_closed', false);
+
+        $this->assertFalse($person->fresh()->out_door_closed);
+        $this->assertFalse($person->fresh()->out_door_forced);
+    }
+
     public function test_a_list_can_show_more_than_twelve_rows_or_every_row(): void
     {
         $org = $this->makeCompany('ST11');

@@ -30,6 +30,23 @@ class EmployeeNoteService
     }
 
     /**
+     * @return array{view: bool, create: bool, edit: bool, delete: bool, readers: bool, manage: bool}
+     */
+    public function permissions(User $user): array
+    {
+        $manage = $user->hasPermission('employee_notes.manage');
+
+        return [
+            'view' => $user->hasPermission('employee_notes.view'),
+            'create' => $user->hasPermission('employee_notes.create'),
+            'edit' => $user->hasPermission('employee_notes.edit'),
+            'delete' => $user->hasPermission('employee_notes.delete'),
+            'readers' => $user->hasAnyPermission(['employee_notes.readers', 'employee_notes.manage']),
+            'manage' => $manage,
+        ];
+    }
+
+    /**
      * All active subordinate employees the sender is allowed to send notes to.
      *
      * @return Collection<int, Employee>
@@ -39,6 +56,7 @@ class EmployeeNoteService
         $user->loadMissing(['roles', 'employee.role']);
 
         $isBroadOwner = $user->isSuperAdmin()
+            || $user->hasPermission('employee_notes.manage')
             || ($user->hasRole('hr-admin') && ! $user->employee)
             || ($user->employee && $user->employee->reporting_manager_id === null && $user->employee->isSupervisor());
 
@@ -136,6 +154,17 @@ class EmployeeNoteService
      */
     public function composeOptions(User $user, int $companyId): array
     {
+        if (! $user->hasPermission('employee_notes.create')) {
+            return [
+                'can_compose' => false,
+                'all_count' => 0,
+                'departments' => collect(),
+                'roles' => collect(),
+                'employees' => collect(),
+                'oversight' => collect(),
+            ];
+        }
+
         $downward = $this->downwardEmployees($user, $companyId);
         if ($downward->isEmpty()) {
             return [
@@ -413,11 +442,14 @@ class EmployeeNoteService
         if ((int) $note->company_id !== $companyId) {
             return false;
         }
-        if ((int) $note->sender_user_id === (int) $user->id) {
+        if ($user->isSuperAdmin() || $user->hasPermission('employee_notes.manage')) {
             return true;
         }
-        if ($user->isSuperAdmin()) {
-            return true;
+        if ((int) $note->sender_user_id === (int) $user->id) {
+            return $user->hasAnyPermission(['employee_notes.view', 'employee_notes.create', 'employee_notes.edit', 'employee_notes.delete']);
+        }
+        if (! $user->hasPermission('employee_notes.view')) {
+            return false;
         }
 
         return EmployeeNoteRecipient::query()
@@ -426,11 +458,65 @@ class EmployeeNoteService
             ->exists();
     }
 
+    public function canEditNote(User $user, int $companyId, EmployeeNote $note): bool
+    {
+        if ((int) $note->company_id !== $companyId) {
+            return false;
+        }
+        if (! $user->hasPermission('employee_notes.edit')) {
+            return false;
+        }
+
+        return $user->isSuperAdmin()
+            || $user->hasPermission('employee_notes.manage')
+            || (int) $note->sender_user_id === (int) $user->id;
+    }
+
+    public function canDeleteNote(User $user, int $companyId, EmployeeNote $note): bool
+    {
+        if ((int) $note->company_id !== $companyId) {
+            return false;
+        }
+        if (! $user->hasPermission('employee_notes.delete')) {
+            return false;
+        }
+
+        return $user->isSuperAdmin()
+            || $user->hasPermission('employee_notes.manage')
+            || (int) $note->sender_user_id === (int) $user->id;
+    }
+
+    public function canViewReaders(User $user, int $companyId, EmployeeNote $note): bool
+    {
+        if (! $user->hasAnyPermission(['employee_notes.readers', 'employee_notes.manage'])) {
+            return false;
+        }
+
+        return $this->canViewNote($user, $companyId, $note);
+    }
+
     public function feed(User $user, int $companyId, array $filters): LengthAwarePaginator
     {
-        $tab = in_array($filters['tab'] ?? 'inbox', ['inbox', 'sent', 'unread', 'pinned'], true)
-            ? (string) $filters['tab']
-            : 'inbox';
+        $perms = $this->permissions($user);
+        $allowedTabs = [];
+        if ($perms['view']) {
+            $allowedTabs = ['inbox', 'unread', 'pinned'];
+        }
+        if ($perms['create'] || $perms['edit'] || $perms['delete'] || $perms['manage']) {
+            $allowedTabs[] = 'sent';
+        }
+        if ($perms['manage']) {
+            $allowedTabs[] = 'all';
+        }
+        if ($allowedTabs === []) {
+            $allowedTabs = ['sent'];
+        }
+
+        $requestedTab = (string) ($filters['tab'] ?? '');
+        $tab = in_array($requestedTab, $allowedTabs, true)
+            ? $requestedTab
+            : ($perms['view'] ? 'inbox' : $allowedTabs[0]);
+
         $priority = (string) ($filters['priority'] ?? '');
         $search = trim((string) ($filters['q'] ?? ''));
 
@@ -449,7 +535,11 @@ class EmployeeNoteService
                 'recipients as ack_recipients_count' => fn ($q) => $q->whereNotNull('acknowledged_at'),
             ]);
 
-        if ($tab === 'sent') {
+        if ($tab === 'all' && $perms['manage']) {
+            // Manage All sees every company note.
+        } elseif ($tab === 'sent') {
+            $query->where('sender_user_id', $user->id);
+        } elseif (! $perms['view']) {
             $query->where('sender_user_id', $user->id);
         } elseif ($tab === 'unread') {
             $query->whereHas('recipients', fn ($q) => $q->where('user_id', $user->id)->whereNull('read_at'));
@@ -460,7 +550,7 @@ class EmployeeNoteService
                         ->orWhereHas('recipients', fn ($q) => $q->where('user_id', $user->id));
                 });
         } else {
-            // Inbox: direct notes + upward team oversight notes (or all company notes if Super Admin without exclusion).
+            // Inbox: direct notes + upward team oversight notes.
             $query->whereHas('recipients', fn ($q) => $q->where('user_id', $user->id));
         }
 

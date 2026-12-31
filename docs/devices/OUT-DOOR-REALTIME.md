@@ -2,7 +2,7 @@
 
 OUT authorization is one calculation: latest shift, the department Minutes before out (company value when the department is blank), approved gate pass, Pause OUT lock, block, and a hand-closed OUT switch. `app/Services/GatePass/OutDoorAuthorizationService.php` owns that write. A missed OUT from an earlier day still counts as inside, so today’s empty row does not open the door by mistake.
 
-A Gate Pass save, approve, reject, cancel, delete, or pending edit writes the door after the database commit. A shift, hours, roster, or Pause OUT lock save does the same for the affected people only. The Hikvision SetUp stays per employee. The door itself is not held open for everyone.
+A Gate Pass save, approve, reject, cancel, delete, or pending edit writes the door after the database commit. A shift, hours, roster, or Pause OUT lock save does the same for the affected people only. An employee IN or OUT switch, including OUT Open and OUT Close for many people, writes the terminal in that same request. The Hikvision SetUp stays per employee. The door itself is not held open for everyone.
 
 The write runs in the same request after the database commit. This path does not wait for cron, a Laravel queue worker, or a cached event list. A failed terminal write is logged and `faces:sync` tries again the next minute. A newer change raises that employee’s revision so an older write cannot leave the previous state. Reliability of that backup is `docs/devices/OUT-DOOR-SYNC.md`.
 

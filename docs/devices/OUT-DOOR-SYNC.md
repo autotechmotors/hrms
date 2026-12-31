@@ -18,7 +18,7 @@ The Hikvision write stays per employee with `UserInfo/SetUp`. IN suspend is unch
 
 `routes/console.php` names each mutex without a directory separator and keeps `withoutOverlapping(5)` for the minute jobs. `employees:block-inactive` expires after 20 minutes, not 24 hours. `onOneServer()` keeps two hosts from running the same command together when they share `CACHE_PREFIX`.
 
-`faces:sync` takes its own cache lock `out-door-faces-sync-run` for 180 seconds, so a second scheduler cannot send the same door write. It retries rows in `out_door_sync_failures`, writes people whose rule, switch, or last terminal read disagree, then reads the block lists. A terminal timeout is tried once more at once, then again the next minute. The command stops at 180 seconds so a hung read cannot hold the mutex all day.
+`faces:sync` takes its own cache lock `out-door-faces-sync-run` for 180 seconds, so a second scheduler cannot send the same door write. It retries rows in `out_door_sync_failures`, writes people whose rule, switch, or last terminal read disagree, then reads the block lists. A user-search page may take up to 25 seconds. A failed or incomplete search is not copied onto the employee switches. A terminal timeout is tried once more at once, then again the next minute. The command stops at 180 seconds so a hung read cannot hold the mutex all day.
 
 Every host that shares this database must use the same `CACHE_PREFIX`. The office PC runs `php artisan schedule:work` through `scripts/hrms-local-service.bat`, with `C:\xampp\php\php.exe`.
 

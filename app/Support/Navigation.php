@@ -31,7 +31,14 @@ class Navigation
                 self::link('Leave Management', 'leave.index', ['leave.*'], 'minus', ['leave.view'], 'leave management'),
                 self::link('Gate Pass', 'gate-passes.index', ['gate-passes.*'], 'clock', ['gate_passes.view'], 'gate pass'),
                 self::link('Holidays', 'holidays.index', ['holidays.*'], 'sun', ['holidays.view'], 'holidays'),
-                self::link('Employee Notes', 'notes.index', ['notes.*'], 'mail', ['employee_notes.view', 'employee_notes.create'], 'employee notes'),
+                self::link('Employee Notes', 'notes.index', ['notes.*'], 'mail', [
+                    'employee_notes.view',
+                    'employee_notes.create',
+                    'employee_notes.edit',
+                    'employee_notes.delete',
+                    'employee_notes.readers',
+                    'employee_notes.manage',
+                ], 'employee notes'),
             ],
             'Payroll' => [
                 self::link('Hours & pay', 'hours-pay.index', ['hours-pay.*'], 'clock', ['salary.manage', 'salary.decide'], 'hours & pay'),

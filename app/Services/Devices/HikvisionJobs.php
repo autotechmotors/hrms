@@ -57,6 +57,15 @@ class HikvisionJobs
                 if (($job['status'] ?? '') === 'running' && (int) ($job['started_at'] ?? 0) < time() - 90) {
                     $job['status'] = 'pending';
                 }
+                // Direct SetUp and faces:sync already wrote the door. An old queued
+                // face-access job must not undo a later switch.
+                if (($job['status'] ?? '') === 'pending' && (int) ($job['created_at'] ?? 0) < time() - 900) {
+                    $job['status'] = 'failed';
+                    $job['message'] = 'Stale terminal job dropped.';
+                    Cache::put($this->key((string) $id), $job, now()->addHours(3));
+
+                    continue;
+                }
                 if (($job['status'] ?? '') !== 'pending') {
                     continue;
                 }

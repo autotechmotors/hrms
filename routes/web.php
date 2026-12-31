@@ -256,6 +256,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::prefix('notes')->name('notes.')->group(function (): void {
         Route::get('/', [EmployeeNoteController::class, 'index'])->name('index');
         Route::post('/', [EmployeeNoteController::class, 'store'])->name('store');
+        Route::put('{employeeNote}', [EmployeeNoteController::class, 'update'])->name('update');
         Route::post('{employeeNote}/read', [EmployeeNoteController::class, 'markRead'])->name('read');
         Route::post('{employeeNote}/acknowledge', [EmployeeNoteController::class, 'acknowledge'])->name('acknowledge');
         Route::patch('{employeeNote}/pin', [EmployeeNoteController::class, 'togglePin'])->name('pin');

@@ -441,13 +441,16 @@ class HikvisionEvents
                     'searchResultPosition' => $position,
                     'maxResults' => 30,
                 ],
-            ]);
+            ], 25);
             if ($response['status'] === 401) {
                 throw new HikvisionAuthException('Hikvision login was refused for '.$base.'.');
             }
             $json = json_decode($response['body'], true);
             $search = is_array($json) ? ($json['UserInfoSearch'] ?? null) : null;
             if ($response['status'] !== 200 || ! is_array($search)) {
+                if ($people === []) {
+                    throw new \RuntimeException('Hikvision user search failed for '.$base.'.');
+                }
                 break;
             }
             $list = $search['UserInfo'] ?? [];

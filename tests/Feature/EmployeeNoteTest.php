@@ -291,4 +291,134 @@ class EmployeeNoteTest extends TestCase
         $this->assertDatabaseMissing('employee_notes', ['id' => $noteId]);
         $this->assertSame(0, User::query()->findOrFail($h['owner']->id)->notifications()->where('type', EmployeeNoteNotice::class)->count());
     }
+
+    public function test_role_permissions_for_employee_notes_strictly_control_view_create_edit_pin_delete_readers_and_manage(): void
+    {
+        $h = $this->buildHierarchy();
+
+        // Roles -> Edit displays all 6 granular Employee Notes actions.
+        $this->actingAsScoped($h['owner'])
+            ->get(route('roles.edit', $h['mgrRole']))
+            ->assertOk()
+            ->assertSee('Employee Notes')
+            ->assertSee('Create / Add')
+            ->assertSee('Edit &amp; Pin', false)
+            ->assertSee('View Readers')
+            ->assertSee('Manage All');
+
+        // Custom role assigned ONLY View + Create + Edit (NO Delete, NO Readers, NO Manage All).
+        $customRole = Role::query()->create([
+            'name' => 'Note Editor Lead',
+            'slug' => 'note-editor-lead',
+            'is_system' => false,
+            'requires_mfa' => false,
+            'has_parent' => true,
+            'has_child' => true,
+            'is_active' => true,
+        ]);
+        $permIds = \App\Models\Permission::query()
+            ->whereIn('slug', ['employee_notes.view', 'employee_notes.create', 'employee_notes.edit'])
+            ->pluck('id');
+        $customRole->permissions()->sync($permIds);
+
+        $h['mgrAUser']->roles()->sync([$customRole->id]);
+        $h['mgrAEmp']->update(['role_id' => $customRole->id]);
+        $mgrActor = $h['mgrAUser']->fresh();
+
+        // Creates note within reporting tree cleanly.
+        $created = $this->actingAsScoped($mgrActor)
+            ->postJson(route('notes.store'), [
+                'title' => 'Initial Shift Note',
+                'body' => 'Original instructions',
+                'priority' => 'important',
+                'target_type' => 'department',
+                'department_ids' => [$h['deptA']->id],
+            ])
+            ->assertCreated();
+        $note = EmployeeNote::query()->findOrFail((int) $created->json('note_id'));
+
+        // UI shows Edit modal & buttons, but HIDES Delete button & Readers modal/buttons for this role.
+        $this->actingAsScoped($mgrActor)
+            ->get(route('notes.index', ['tab' => 'sent']))
+            ->assertOk()
+            ->assertSee('Initial Shift Note')
+            ->assertSee('id="enEditModal"', false)
+            ->assertSee('class="btn sm en-edit-btn"', false)
+            ->assertSee('class="btn sm en-pin-btn"', false)
+            ->assertDontSee('class="ib er en-del-btn"', false)
+            ->assertDontSee('class="btn sm en-readers-btn"', false)
+            ->assertDontSee('id="enReadersModal"', false)
+            ->assertDontSee('data-tab="all"', false);
+
+        $this->actingAsScoped($mgrActor)
+            ->get(route('notes.index', ['tab' => 'sent', 'partial' => 1]))
+            ->assertOk()
+            ->assertSee('en-edit-btn', false)
+            ->assertDontSee('en-del-btn', false)
+            ->assertDontSee('en-readers-btn', false);
+
+        // Editing & pinning own note succeeds; deleting or reading Readers is strictly 403!
+        $this->actingAsScoped($mgrActor)
+            ->putJson(route('notes.update', $note), [
+                'title' => 'Updated Shift Note',
+                'body' => 'Revised instructions',
+                'priority' => 'urgent',
+                'is_pinned' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+
+        $note->refresh();
+        $this->assertSame('Updated Shift Note', $note->title);
+        $this->assertSame('Revised instructions', $note->body);
+        $this->assertSame('urgent', $note->priority);
+        $this->assertTrue($note->is_pinned);
+
+        $this->actingAsScoped($mgrActor)->patchJson(route('notes.pin', $note))->assertOk();
+        $this->actingAsScoped($mgrActor)->deleteJson(route('notes.destroy', $note))->assertForbidden();
+        $this->actingAsScoped($mgrActor)->getJson(route('notes.readers', $note))->assertForbidden();
+
+        // Removing employee_notes.edit also blocks PUT update & PATCH pin even on their own note.
+        $customRole->permissions()->sync(
+            \App\Models\Permission::query()->whereIn('slug', ['employee_notes.view', 'employee_notes.create'])->pluck('id')
+        );
+        $mgrActor = $h['mgrAUser']->fresh();
+        $this->actingAsScoped($mgrActor)
+            ->get(route('notes.index', ['tab' => 'sent']))
+            ->assertOk()
+            ->assertDontSee('id="enEditModal"', false)
+            ->assertDontSee('class="btn sm en-edit-btn"', false)
+            ->assertDontSee('class="btn sm en-pin-btn"', false);
+        $this->actingAsScoped($mgrActor)
+            ->get(route('notes.index', ['tab' => 'sent', 'partial' => 1]))
+            ->assertOk()
+            ->assertDontSee('en-edit-btn', false)
+            ->assertDontSee('en-pin-btn', false);
+        $this->actingAsScoped($mgrActor)->putJson(route('notes.update', $note), [
+            'title' => 'Blocked Edit',
+            'body' => 'Blocked',
+            'priority' => 'normal',
+        ])->assertForbidden();
+        $this->actingAsScoped($mgrActor)->patchJson(route('notes.pin', $note))->assertForbidden();
+
+        // Grant Manage All + Readers + Delete: role can now inspect Readers, see All Notes tab, and delete any company note.
+        $customRole->permissions()->sync(
+            \App\Models\Permission::query()
+                ->whereIn('slug', ['employee_notes.view', 'employee_notes.readers', 'employee_notes.delete', 'employee_notes.manage'])
+                ->pluck('id')
+        );
+        $mgrActor = $h['mgrAUser']->fresh();
+        $this->actingAsScoped($mgrActor)
+            ->get(route('notes.index', ['tab' => 'all']))
+            ->assertOk()
+            ->assertSee('data-tab="all"', false)
+            ->assertSee('id="enReadersModal"', false)
+            ->assertSee('class="btn sm en-readers-btn"', false)
+            ->assertSee('class="ib er en-del-btn"', false)
+            ->assertDontSee('Send Important Note');
+
+        $this->actingAsScoped($mgrActor)->getJson(route('notes.readers', $note))->assertOk();
+        $this->actingAsScoped($mgrActor)->deleteJson(route('notes.destroy', $note))->assertOk();
+        $this->assertDatabaseMissing('employee_notes', ['id' => $note->id]);
+    }
 }

@@ -1,6 +1,15 @@
 @php
-    $userId = (int) auth()->id();
-    $isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false;
+    $user = auth()->user();
+    $userId = (int) ($user?->id ?? 0);
+    $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+    $perms = $notePerms ?? ($user ? app(\App\Services\Employees\EmployeeNoteService::class)->permissions($user) : [
+        'view' => false,
+        'create' => false,
+        'edit' => false,
+        'delete' => false,
+        'readers' => false,
+        'manage' => false,
+    ]);
     $highlightId = (int) ($highlightId ?? 0);
 @endphp
 
@@ -28,7 +37,11 @@
                     'important' => __('Important'),
                     default => __('Normal'),
                 };
-                $canManage = $isSender || $isSuperAdmin;
+                $canManageScope = $isSender || ! empty($perms['manage']) || $isSuperAdmin;
+                $canEditNote = ! empty($perms['edit']) && $canManageScope;
+                $canDeleteNote = ! empty($perms['delete']) && $canManageScope;
+                $canViewReaders = ! empty($perms['readers']);
+                $canInteract = ! empty($perms['view']);
             @endphp
 
             <article
@@ -85,13 +98,13 @@
                     </div>
 
                     <div class="en-note-actions">
-                        @if($rec && $isUnread)
+                        @if($rec && $canInteract && $isUnread)
                             <button class="btn sm en-mark-read" type="button" data-url="{{ route('notes.read', $note) }}">
                                 <x-i name="check" :size="13" /> {{ __('Mark read') }}
                             </button>
                         @endif
 
-                        @if($rec)
+                        @if($rec && $canInteract)
                             @if($isAcked)
                                 <span class="en-acked-tag">
                                     <x-i name="check" :size="13" /> {{ __('Acknowledged') }}
@@ -103,15 +116,31 @@
                             @endif
                         @endif
 
-                        <button class="btn sm en-readers-btn" type="button" data-url="{{ route('notes.readers', $note) }}">
-                            <x-i name="eye" :size="13" />
-                            {{ __('Readers') }} ({{ (int) $note->read_recipients_count }}/{{ (int) $note->target_recipients_count + (int) $note->oversight_recipients_count }})
-                        </button>
+                        @if($canViewReaders)
+                            <button class="btn sm en-readers-btn" type="button" data-url="{{ route('notes.readers', $note) }}">
+                                <x-i name="eye" :size="13" />
+                                {{ __('Readers') }} ({{ (int) $note->read_recipients_count }}/{{ (int) $note->target_recipients_count + (int) $note->oversight_recipients_count }})
+                            </button>
+                        @endif
 
-                        @if($canManage)
+                        @if($canEditNote)
+                            <button
+                                class="btn sm en-edit-btn"
+                                type="button"
+                                data-url="{{ route('notes.update', $note) }}"
+                                data-title="{{ $note->title }}"
+                                data-body="{{ $note->body }}"
+                                data-priority="{{ $note->priority }}"
+                                data-pinned="{{ $note->is_pinned ? '1' : '0' }}"
+                            >
+                                <x-i name="pen" :size="13" /> {{ __('Edit') }}
+                            </button>
                             <button class="btn sm en-pin-btn" type="button" data-url="{{ route('notes.pin', $note) }}">
                                 {{ $note->is_pinned ? __('Unpin') : __('Pin') }}
                             </button>
+                        @endif
+
+                        @if($canDeleteNote)
                             <button class="ib er en-del-btn" type="button" data-url="{{ route('notes.destroy', $note) }}" data-confirm="{{ __('Delete note “:title”? This removes it for all recipients.', ['title' => $note->title]) }}" title="{{ __('Delete') }}" aria-label="{{ __('Delete') }}">
                                 <x-i name="trash" :size="14" />
                             </button>

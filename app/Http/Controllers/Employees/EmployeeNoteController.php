@@ -22,19 +22,28 @@ class EmployeeNoteController extends Controller
     public function index(Request $request): View
     {
         $user = $request->user();
-        abort_unless($user->hasAnyPermission(['employee_notes.view', 'employee_notes.create']), 403);
+        abort_unless($user->hasAnyPermission([
+            'employee_notes.view',
+            'employee_notes.create',
+            'employee_notes.edit',
+            'employee_notes.delete',
+            'employee_notes.readers',
+            'employee_notes.manage',
+        ]), 403);
         $companyId = $this->companyId();
+        $perms = $this->notes->permissions($user);
 
         $highlightId = (int) $request->input('note', 0);
-        if ($highlightId > 0) {
+        if ($highlightId > 0 && $perms['view']) {
             $target = EmployeeNote::query()->where('company_id', $companyId)->find($highlightId);
             if ($target && $this->notes->canViewNote($user, $companyId, $target)) {
                 $this->notes->markRead($user, $target);
             }
         }
 
+        $defaultTab = $perms['view'] ? 'inbox' : ($perms['manage'] ? 'all' : 'sent');
         $filters = [
-            'tab' => $request->input('tab', 'inbox'),
+            'tab' => $request->input('tab', $defaultTab),
             'priority' => $request->input('priority', ''),
             'q' => $request->input('q', ''),
         ];
@@ -47,6 +56,7 @@ class EmployeeNoteController extends Controller
                 'notes' => $feed,
                 'tab' => $filters['tab'],
                 'stats' => $stats,
+                'notePerms' => $perms,
                 'highlightId' => $highlightId,
             ]);
         }
@@ -59,6 +69,7 @@ class EmployeeNoteController extends Controller
             'priority' => $filters['priority'],
             'q' => $filters['q'],
             'stats' => $stats,
+            'notePerms' => $perms,
             'compose' => $compose,
             'highlightId' => $highlightId,
             'preselectEmployeeId' => (int) $request->input('employee_id', 0),
@@ -104,6 +115,37 @@ class EmployeeNoteController extends Controller
         ], 201);
     }
 
+    public function update(Request $request, EmployeeNote $employeeNote): JsonResponse
+    {
+        $user = $request->user();
+        $companyId = $this->companyId();
+        abort_unless((int) $employeeNote->company_id === $companyId, 404);
+        abort_unless($this->notes->canEditNote($user, $companyId, $employeeNote), 403);
+
+        $data = $request->validate([
+            'title' => ['required', 'string', 'min:2', 'max:160'],
+            'body' => ['required', 'string', 'min:2', 'max:4000'],
+            'priority' => ['required', 'in:normal,important,urgent'],
+            'is_pinned' => ['nullable', 'boolean'],
+        ]);
+
+        $employeeNote->update([
+            'title' => trim((string) $data['title']),
+            'body' => trim((string) $data['body']),
+            'priority' => (string) $data['priority'],
+            'is_pinned' => $request->has('is_pinned')
+                ? $request->boolean('is_pinned')
+                : (bool) $employeeNote->is_pinned,
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'message' => __('Note updated.'),
+            'note_id' => $employeeNote->id,
+            'stats' => $this->notes->stats($user, $companyId),
+        ]);
+    }
+
     public function markRead(Request $request, EmployeeNote $employeeNote): JsonResponse
     {
         $user = $request->user();
@@ -140,9 +182,9 @@ class EmployeeNoteController extends Controller
     public function togglePin(Request $request, EmployeeNote $employeeNote): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->hasPermission('employee_notes.view'), 403);
-        abort_unless((int) $employeeNote->company_id === $this->companyId(), 404);
-        abort_unless((int) $employeeNote->sender_user_id === (int) $user->id || $user->isSuperAdmin(), 403);
+        $companyId = $this->companyId();
+        abort_unless((int) $employeeNote->company_id === $companyId, 404);
+        abort_unless($this->notes->canEditNote($user, $companyId, $employeeNote), 403);
 
         $employeeNote->update(['is_pinned' => ! $employeeNote->is_pinned]);
 
@@ -156,14 +198,9 @@ class EmployeeNoteController extends Controller
     public function readers(Request $request, EmployeeNote $employeeNote): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->hasPermission('employee_notes.view'), 403);
-        abort_unless((int) $employeeNote->company_id === $this->companyId(), 404);
-        abort_unless(
-            (int) $employeeNote->sender_user_id === (int) $user->id
-            || $user->isSuperAdmin()
-            || $this->notes->canViewNote($user, $this->companyId(), $employeeNote),
-            403
-        );
+        $companyId = $this->companyId();
+        abort_unless((int) $employeeNote->company_id === $companyId, 404);
+        abort_unless($this->notes->canViewReaders($user, $companyId, $employeeNote), 403);
 
         $rows = EmployeeNoteRecipient::query()
             ->where('employee_note_id', $employeeNote->id)
@@ -201,14 +238,9 @@ class EmployeeNoteController extends Controller
     public function destroy(Request $request, EmployeeNote $employeeNote): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->hasAnyPermission(['employee_notes.delete', 'employee_notes.create', 'employee_notes.view']), 403);
-        abort_unless((int) $employeeNote->company_id === $this->companyId(), 404);
-        abort_unless(
-            $user->hasPermission('employee_notes.delete')
-            || (int) $employeeNote->sender_user_id === (int) $user->id
-            || $user->isSuperAdmin(),
-            403
-        );
+        $companyId = $this->companyId();
+        abort_unless((int) $employeeNote->company_id === $companyId, 404);
+        abort_unless($this->notes->canDeleteNote($user, $companyId, $employeeNote), 403);
 
         $noteId = (int) $employeeNote->id;
         DB::transaction(function () use ($employeeNote, $noteId): void {

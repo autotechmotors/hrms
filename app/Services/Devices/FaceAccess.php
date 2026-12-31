@@ -252,7 +252,7 @@ class FaceAccess
                 continue;
             }
             $this->push->faceAccess($employee, $device, $allow);
-            Cache::put($key, $next, now()->addDays(2));
+            Cache::put($key, $next, now()->addMinutes(10));
         }
     }
 

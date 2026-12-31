@@ -114,10 +114,14 @@ class PermissionCatalog
             [
                 'key' => 'employee_notes',
                 'label' => 'Employee Notes',
+                'description' => 'Controls viewing notes, creating/sending notes, editing & pinning notes, deleting notes, inspecting readers, and managing all company notes.',
                 'actions' => [
                     ['slug' => 'employee_notes.view', 'name' => 'View'],
-                    ['slug' => 'employee_notes.create', 'name' => 'Send notes'],
+                    ['slug' => 'employee_notes.create', 'name' => 'Create / Add'],
+                    ['slug' => 'employee_notes.edit', 'name' => 'Edit & Pin'],
                     ['slug' => 'employee_notes.delete', 'name' => 'Delete'],
+                    ['slug' => 'employee_notes.readers', 'name' => 'View Readers'],
+                    ['slug' => 'employee_notes.manage', 'name' => 'Manage All'],
                 ],
             ],
             [

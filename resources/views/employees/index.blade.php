@@ -1128,11 +1128,12 @@
             if (!ok) return;
             const buttons = results.find('.el-bulk [data-door]').prop('disabled', true);
             const progress = results.find('.el-bulk-progress');
+            let lastDoorMessage = '';
             const applyChunk = function (ids, doneCount) {
                 if (!ids.length) {
                     buttons.prop('disabled', false);
                     progress.text('');
-                    if (window.toast) toast(action + ' saved for ' + doneCount + ' people. The terminals are updating.', 'ok');
+                    if (window.toast) toast(lastDoorMessage || (action + ' saved for ' + doneCount + ' people.'), 'ok');
                     load();
                     return;
                 }
@@ -1141,9 +1142,11 @@
                 $.ajax({
                     url: results.find('.el-body').data('doors'),
                     method: 'POST',
+                    timeout: 120000,
                     data: { _token: csrf, field: field, value: value, ids: chunk },
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                }).done(function () {
+                }).done(function (res) {
+                    if (res && res.message) lastDoorMessage = res.message;
                     applyChunk(ids.slice(20), doneCount + chunk.length);
                 }).fail(function (xhr) {
                     buttons.prop('disabled', false);
@@ -1616,6 +1619,35 @@
     }
 
     bindRowActions();
+
+    function liveDoorSwitches() {
+        if (document.hidden || results.hasClass('is-loading')) return;
+        if (results.find('.el-bulk [data-door]:disabled').length) return;
+        if (String(results.find('.el-bulk-progress').text() || '').trim() !== '') return;
+        const query = params();
+        $.ajax({
+            url: url + (query ? '?' + query : ''),
+            method: 'GET',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            data: { partial: 1 },
+        }).done(function (html) {
+            const incoming = $('<div>').html(html);
+            incoming.find('[data-employee-row]').each(function () {
+                const srcRow = $(this);
+                const rowId = srcRow.attr('data-employee-row');
+                const rows = results.find('[data-employee-row="' + rowId + '"]');
+                if (!rows.length) return;
+                ['in_suspended', 'out_door_closed'].forEach(function (field) {
+                    const src = srcRow.find('.el-door-toggle[data-field="' + field + '"]').first();
+                    if (!src.length) return;
+                    applyDoorState(rows, field, !src.prop('checked'), src.prop('disabled'));
+                });
+            });
+        });
+    }
+    if (!window.__hrmsEmployeeDoorLive) {
+        window.__hrmsEmployeeDoorLive = window.setInterval(liveDoorSwitches, 8000);
+    }
 
     window.__hrmsApplyEmployeeTreeFilter = function (roleId, departmentId, blocked) {
         const roleEl = form.find('[name="role_id"]');

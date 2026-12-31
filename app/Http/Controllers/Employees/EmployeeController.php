@@ -791,10 +791,13 @@ class EmployeeController extends Controller
             ->orderBy('employee_code')
             ->get();
 
+        if (function_exists('set_time_limit')) {
+            set_time_limit(120);
+        }
+
         $updated = 0;
         $failed = 0;
         $rows = [];
-        $changing = [];
         foreach ($employees as $employee) {
             // A blocked person is only opened again by unblocking.
             if (! $request->user()->can('update', $employee) || ($employee->is_blocked && ! $next)) {
@@ -804,40 +807,39 @@ class EmployeeController extends Controller
             }
             $previous = (bool) $employee->{$field};
             $previousForced = (bool) $employee->out_door_forced;
-            $already = $inDoor
-                ? $previous === $next
-                : $previous === $next && $previousForced === $next;
-            if ($already) {
-                $updated++;
-                $rows[] = ['id' => $employee->id, $field => $previous];
+            $previousOpened = $employee->in_opened_at;
+            try {
+                $employee->update($inDoor
+                    ? ['in_suspended' => $next, 'in_opened_at' => $next ? null : now()]
+                    : ['out_door_forced' => $next, 'out_door_closed' => $next]);
+                $faces->forgetDoorState($employee);
+                $fresh = $employee->fresh() ?? $employee;
+                $inDoor ? $faces->syncIn($fresh) : $faces->syncNow($fresh, null, 'realtime');
+                $employee->refresh();
+            } catch (\Throwable) {
+                $employee->update($inDoor
+                    ? [$field => $previous, 'in_opened_at' => $previousOpened]
+                    : ['out_door_forced' => $previousForced, 'out_door_closed' => $previous]);
+                $failed++;
 
                 continue;
             }
-            $changing[] = $employee;
-        }
-
-        if ($changing !== []) {
-            $ids = array_map(fn (Employee $employee) => $employee->id, $changing);
-            try {
-                Employee::query()->whereIn('id', $ids)->update($inDoor
-                    ? ['in_suspended' => $next, 'in_opened_at' => $next ? null : now()]
-                    : ['out_door_forced' => $next, 'out_door_closed' => $next]);
-            } catch (\Throwable) {
-                return response()->json([
-                    'message' => 'The doors could not be saved. Try again.',
-                ], 422);
-            }
-            foreach ($changing as $employee) {
-                $faces->queueDoor($employee, $inDoor, $next);
-                $updated++;
-                $rows[] = ['id' => $employee->id, $field => $next];
-            }
+            $updated++;
+            $rows[] = [
+                'id' => $employee->id,
+                $field => (bool) $employee->{$field},
+                'in_suspended' => (bool) $employee->in_suspended,
+                'out_door_closed' => (bool) $employee->out_door_closed,
+            ];
         }
 
         $label = match ($field) {
             'in_suspended' => $next ? 'Suspended on the IN device.' : 'IN device opened.',
             default => $next ? 'OUT door closed.' : 'OUT door follows the shift again.',
         };
+        if ($failed > 0) {
+            $label .= ' '.$failed.' person(s) did not update on the terminal.';
+        }
 
         return response()->json([
             'message' => $label,
@@ -943,7 +945,9 @@ class EmployeeController extends Controller
         }
 
         try {
-            $inDoor ? $faces->syncIn($employee) : $faces->sync($employee);
+            $faces->forgetDoorState($employee);
+            $fresh = $employee->fresh() ?? $employee;
+            $inDoor ? $faces->syncIn($fresh) : $faces->syncNow($fresh, null, 'realtime');
         } catch (\Throwable $exception) {
             $employee->update($inDoor
                 ? [$field => $previous, 'in_opened_at' => $previousOpened]

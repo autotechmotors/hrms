@@ -34,19 +34,26 @@
         </div>
     </div>
 
-    @if(!empty($compose['can_compose']))
+    @if(!empty($compose['can_compose']) && !empty($notePerms['create']))
         @include('employees.notes._compose', ['compose' => $compose, 'preselectEmployeeId' => $preselectEmployeeId])
     @endif
 
     <section class="card en-board">
         <header class="en-board-head">
             <div class="en-tabs" role="tablist" aria-label="{{ __('Filter notes') }}">
-                <button type="button" class="en-tab {{ $tab === 'inbox' ? 'is-on' : '' }}" data-tab="inbox">{{ __('Inbox') }}</button>
-                @if(!empty($compose['can_compose']) || $stats['sent'] > 0)
+                @if(!empty($notePerms['view']))
+                    <button type="button" class="en-tab {{ $tab === 'inbox' ? 'is-on' : '' }}" data-tab="inbox">{{ __('Inbox') }}</button>
+                @endif
+                @if(!empty($compose['can_compose']) || $stats['sent'] > 0 || !empty($notePerms['create']) || !empty($notePerms['edit']) || !empty($notePerms['delete']))
                     <button type="button" class="en-tab {{ $tab === 'sent' ? 'is-on' : '' }}" data-tab="sent">{{ __('Sent by Me') }}</button>
                 @endif
-                <button type="button" class="en-tab {{ $tab === 'unread' ? 'is-on' : '' }}" data-tab="unread">{{ __('Unread') }}</button>
-                <button type="button" class="en-tab {{ $tab === 'pinned' ? 'is-on' : '' }}" data-tab="pinned">{{ __('Pinned') }}</button>
+                @if(!empty($notePerms['view']))
+                    <button type="button" class="en-tab {{ $tab === 'unread' ? 'is-on' : '' }}" data-tab="unread">{{ __('Unread') }}</button>
+                    <button type="button" class="en-tab {{ $tab === 'pinned' ? 'is-on' : '' }}" data-tab="pinned">{{ __('Pinned') }}</button>
+                @endif
+                @if(!empty($notePerms['manage']))
+                    <button type="button" class="en-tab {{ $tab === 'all' ? 'is-on' : '' }}" data-tab="all">{{ __('All Notes') }}</button>
+                @endif
             </div>
 
             <div class="en-filters">
@@ -64,26 +71,67 @@
         </header>
 
         <div id="enFeed">
-            @include('employees.notes._list', ['notes' => $notes, 'tab' => $tab, 'highlightId' => $highlightId])
+            @include('employees.notes._list', ['notes' => $notes, 'tab' => $tab, 'notePerms' => $notePerms, 'highlightId' => $highlightId])
         </div>
     </section>
 
-    <div class="modal fade" id="enReadersModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <div>
-                        <h5 class="modal-title" id="enReadersTitle">{{ __('Note Readers') }}</h5>
-                        <p class="sg-modal-sub" id="enReadersSub"></p>
+    @if(!empty($notePerms['edit']))
+        <div class="modal fade" id="enEditModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-lg">
+                <form class="modal-content" id="enEditForm">
+                    <div class="modal-header">
+                        <h5 class="modal-title">{{ __('Edit Note') }}</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
-                </div>
-                <div class="modal-body" id="enReadersBody">
-                    <p class="en-empty-text">{{ __('Loading…') }}</p>
+                    <div class="modal-body en-compose-body">
+                        <div class="en-field">
+                            <label for="enEditTitle">{{ __('Note Title') }} <em>*</em></label>
+                            <input class="in" type="text" id="enEditTitle" name="title" maxlength="160" required>
+                        </div>
+                        <div class="en-field">
+                            <label for="enEditPriority">{{ __('Priority') }}</label>
+                            <select class="in" id="enEditPriority" name="priority" data-native>
+                                <option value="normal">{{ __('Normal') }}</option>
+                                <option value="important">{{ __('Important') }}</option>
+                                <option value="urgent">{{ __('Urgent') }}</option>
+                            </select>
+                        </div>
+                        <div class="en-field">
+                            <label for="enEditBody">{{ __('Message / Instructions') }} <em>*</em></label>
+                            <textarea class="in en-textarea" id="enEditBody" name="body" rows="4" maxlength="4000" required></textarea>
+                        </div>
+                        <label class="en-pin-check">
+                            <input type="checkbox" id="enEditPinned" name="is_pinned" value="1">
+                            <span>{{ __('Pin note to top') }}</span>
+                        </label>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn" type="button" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
+                        <button class="btn pr" type="submit" id="enEditSaveBtn">{{ __('Save changes') }}</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    @if(!empty($notePerms['readers']))
+        <div class="modal fade" id="enReadersModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-lg">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <div>
+                            <h5 class="modal-title" id="enReadersTitle">{{ __('Note Readers') }}</h5>
+                            <p class="sg-modal-sub" id="enReadersSub"></p>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                    </div>
+                    <div class="modal-body" id="enReadersBody">
+                        <p class="en-empty-text">{{ __('Loading…') }}</p>
+                    </div>
                 </div>
             </div>
         </div>
-    </div>
+    @endif
 @endsection
 
 @push('scripts')
@@ -306,8 +354,56 @@
         }).done(function (res) {
             window.toast(res.message, 'ok');
             loadFeed(1);
-        }).fail(function () {
-            window.toast(@json(__('Could not update pin.')), 'er');
+        }).fail(function (xhr) {
+            var json = xhr.responseJSON || {};
+            window.toast(json.message || @json(__('Could not update pin.')), 'er');
+        });
+    });
+
+    $(document).on('click', '.en-edit-btn', function () {
+        var btn = $(this);
+        var modalEl = document.getElementById('enEditModal');
+        var form = $('#enEditForm');
+        if (!modalEl || !form.length) return;
+        form.data('url', btn.data('url'));
+        $('#enEditTitle').val(btn.attr('data-title') || '');
+        $('#enEditBody').val(btn.attr('data-body') || '');
+        $('#enEditPriority').val(btn.attr('data-priority') || 'important');
+        $('#enEditPinned').prop('checked', btn.attr('data-pinned') === '1');
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    });
+
+    $('#enEditForm').on('submit', function (event) {
+        event.preventDefault();
+        var form = $(this);
+        var saveBtn = $('#enEditSaveBtn');
+        var url = form.data('url');
+        if (!url || saveBtn.prop('disabled')) return;
+        saveBtn.prop('disabled', true);
+        $.ajax({
+            url: url,
+            method: 'POST',
+            data: {
+                _token: csrf,
+                _method: 'PUT',
+                title: $('#enEditTitle').val(),
+                body: $('#enEditBody').val(),
+                priority: $('#enEditPriority').val(),
+                is_pinned: $('#enEditPinned').is(':checked') ? 1 : 0
+            },
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+        }).done(function (res) {
+            var modalEl = document.getElementById('enEditModal');
+            if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            window.toast(res.message || @json(__('Note updated.')), 'ok');
+            applyStats(res.stats);
+            loadFeed(1);
+        }).fail(function (xhr) {
+            var json = xhr.responseJSON || {};
+            var firstErr = json.errors ? Object.values(json.errors).flat()[0] : null;
+            window.toast(firstErr || json.message || @json(__('Could not update note.')), 'er');
+        }).always(function () {
+            saveBtn.prop('disabled', false);
         });
     });
 
