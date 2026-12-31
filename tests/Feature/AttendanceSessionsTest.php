@@ -6,15 +6,18 @@ use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
 use App\Models\AttendanceRule;
 use App\Models\AttendanceSession;
+use App\Models\DepartmentWorkHour;
 use App\Models\Device;
 use App\Models\Employee;
 use App\Models\EmployeeSalary;
+use App\Models\GatePass;
 use App\Models\SalaryHead;
 use App\Models\SalaryStructure;
 use App\Models\SalaryStructureLine;
 use App\Services\Devices\DeviceSync;
 use App\Services\Operations\AttendanceCalculator;
 use App\Services\Operations\AttendanceSessions;
+use App\Services\Operations\GatePassAccess;
 use App\Services\Operations\PayDayMath;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -46,6 +49,12 @@ class AttendanceSessionsTest extends TestCase
         $this->in = Device::query()->create(['company_id' => $this->org['company']->id, 'name' => 'IN', 'register_id' => 'SES-IN', 'punch_role' => 'in', 'status' => 'online']);
         $this->out = Device::query()->create(['company_id' => $this->org['company']->id, 'name' => 'OUT', 'register_id' => 'SES-OUT', 'punch_role' => 'out', 'status' => 'online']);
         AttendanceRule::query()->create(['company_id' => $this->org['company']->id, 'grace_minutes' => 0, 'mark_absent_without_punch' => true]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
     }
 
     public function test_scenario_a_day_session_plus_night_session_count_on_the_in_date(): void
@@ -700,6 +709,126 @@ class AttendanceSessionsTest extends TestCase
         $this->assertTrue($labels->contains('Net ₹'));
     }
 
+    public function test_an_early_leave_out_closes_the_session_and_fills_the_day_out(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-08 16:00:00', 'Asia/Kolkata'));
+        $this->hours();
+        $employee = $this->makeEmployee($this->org, 'EL1');
+        $this->clock($employee, '2026-12-08 09:00:00', 'in');
+        $pass = $this->pass($employee, true);
+        $out = $this->clock($employee, '2026-12-08 15:10:00', 'out');
+
+        $this->assertSame($pass->id, $out->gate_pass_id);
+        $this->assertSame('15:10:00', $pass->fresh()->out_at->timezone('Asia/Kolkata')->format('H:i:s'));
+        $session = $this->sessionsOn($employee, '2026-12-08')->first();
+        $this->assertNotNull($session?->out_at);
+        $this->assertSame('15:10:00', $session->out_at->timezone('Asia/Kolkata')->format('H:i:s'));
+        $this->assertSame($out->id, $session->out_punch_id);
+        $day = $this->day($employee, '2026-12-08');
+        $this->assertSame('09:00:00', $day->punch_in);
+        $this->assertSame('15:10:00', $day->punch_out);
+        $this->assertSame('half_day', $day->status);
+
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', ['date' => '2026-12-08', 'status' => 'missing_out', 'partial' => 1]))
+            ->assertOk()
+            ->assertDontSee('EL1');
+        Carbon::setTestNow();
+    }
+
+    public function test_a_return_pass_out_does_not_fill_the_day_out(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-08 16:00:00', 'Asia/Kolkata'));
+        $this->hours();
+        $employee = $this->makeEmployee($this->org, 'RT1');
+        $this->clock($employee, '2026-12-08 09:00:00', 'in');
+        $pass = $this->pass($employee, false);
+        $out = $this->clock($employee, '2026-12-08 15:10:00', 'out');
+
+        $this->assertSame($pass->id, $out->gate_pass_id);
+        $session = $this->sessionsOn($employee, '2026-12-08')->first();
+        $this->assertNull($session?->out_at);
+        $this->assertNull($this->day($employee, '2026-12-08')?->punch_out);
+
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+        $feed = collect($this->actingAsScoped($hr)
+            ->getJson(route('attendance.employee.feed', ['employee' => $employee, 'month' => '2026-12']))
+            ->assertOk()
+            ->json('days'))->firstWhere('date', '2026-12-08');
+        $this->assertNull($feed['out']);
+        Carbon::setTestNow();
+    }
+
+    public function test_an_early_leave_return_keeps_the_later_shift_out(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-08 18:10:00', 'Asia/Kolkata'));
+        $this->hours();
+        $employee = $this->makeEmployee($this->org, 'EL2');
+        $this->clock($employee, '2026-12-08 09:00:00', 'in');
+        $pass = $this->pass($employee, true);
+        $this->clock($employee, '2026-12-08 15:10:00', 'out');
+        $this->clock($employee, '2026-12-08 15:40:00', 'in');
+        $this->clock($employee, '2026-12-08 18:00:00', 'out');
+
+        $this->assertNotNull($pass->fresh()->in_at);
+        $session = $this->sessionsOn($employee, '2026-12-08')->last();
+        $this->assertSame('18:00:00', $session?->out_at?->timezone('Asia/Kolkata')->format('H:i:s'));
+        $this->assertSame('18:00:00', $this->day($employee, '2026-12-08')?->punch_out);
+        Carbon::setTestNow();
+    }
+
+    public function test_opening_attendance_closes_an_old_early_leave_session(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-08 17:00:00', 'Asia/Kolkata'));
+        $this->hours();
+        $employee = $this->makeEmployee($this->org, 'EL3');
+        $employee->update(['first_name' => 'EarlyOut']);
+        AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $this->in->id,
+            'punched_at' => '2026-12-08 09:00:00',
+            'direction' => 'in',
+            'external_key' => 'early|'.$employee->id.'|in',
+        ]);
+        $pass = $this->pass($employee, true, '2026-12-08 15:10:00');
+        $out = AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $this->out->id,
+            'gate_pass_id' => $pass->id,
+            'punched_at' => '2026-12-08 15:10:00',
+            'direction' => 'out',
+            'external_key' => 'early|'.$employee->id.'|out',
+        ]);
+        AttendanceDay::query()->create([
+            'employee_id' => $employee->id,
+            'work_date' => '2026-12-08',
+            'punch_in' => '09:00:00',
+            'punch_out' => '15:10:00',
+            'status' => 'half_day',
+            'source' => 'device',
+        ]);
+        AttendanceSession::query()->create([
+            'employee_id' => $employee->id,
+            'work_date' => '2026-12-08',
+            'in_at' => '2026-12-08 09:00:00',
+            'minutes' => 0,
+            'source' => 'device',
+        ]);
+
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', ['date' => '2026-12-08']))
+            ->assertOk()
+            ->assertSee('EarlyOut');
+
+        $session = $this->sessionsOn($employee, '2026-12-08')->first();
+        $this->assertSame('15:10:00', $session?->out_at?->timezone('Asia/Kolkata')->format('H:i:s'));
+        $this->assertSame($out->id, $session->out_punch_id);
+        $this->assertSame('15:10:00', $this->day($employee, '2026-12-08')?->punch_out);
+        Carbon::setTestNow();
+    }
+
     public function test_the_grid_header_splits_day_and_night_minutes(): void
     {
         $employee = $this->makeEmployee($this->org, 'DN1');
@@ -756,6 +885,50 @@ class AttendanceSessionsTest extends TestCase
     private function day(Employee $employee, string $date): ?AttendanceDay
     {
         return AttendanceDay::query()->where('employee_id', $employee->id)->whereDate('work_date', $date)->first();
+    }
+
+    private function hours(): void
+    {
+        DepartmentWorkHour::query()->firstOrCreate(
+            ['department_id' => $this->org['department']->id],
+            ['hours_per_day' => 9, 'weekday_start' => '09:00:00', 'weekday_end' => '18:00:00'],
+        );
+    }
+
+    private function pass(Employee $employee, bool $early, ?string $outAt = null): GatePass
+    {
+        return GatePass::query()->create([
+            'company_id' => $this->org['company']->id,
+            'number' => 'GP-'.$employee->employee_code,
+            'employee_id' => $employee->id,
+            'date' => '2026-12-08',
+            'out_time' => '15:00:00',
+            'duration_minutes' => 180,
+            'is_early_leave' => $early,
+            'work_type' => 'personal',
+            'reason' => 'Home',
+            'status' => GatePass::STATUS_APPROVED,
+            'expires_at' => '2026-12-08 18:00:00',
+            'out_at' => $outAt,
+        ]);
+    }
+
+    private function clock(Employee $employee, string $at, string $role): AttendancePunch
+    {
+        $time = Carbon::parse($at, 'Asia/Kolkata');
+        $device = $role === 'in' ? $this->in : $this->out;
+        $punch = AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $device->id,
+            'punched_at' => $time,
+            'direction' => $role,
+            'external_key' => 'gate|'.$employee->id.'|'.(++$this->seq),
+        ]);
+        app(GatePassAccess::class)->attachPunch($employee, $punch->fresh(), $device);
+        $method = new \ReflectionMethod(DeviceSync::class, 'applyPunchDay');
+        $method->invoke(app(DeviceSync::class), $employee, $time->copy()->startOfDay());
+
+        return $punch->fresh();
     }
 
     private function pay(Employee $employee, float $amount): void

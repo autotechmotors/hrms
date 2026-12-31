@@ -19,7 +19,7 @@ class AdvanceRecoveryService
      *
      * @return list<array<string, mixed>>
      */
-    public function rowsForSheet(?SalarySheet $sheet, Employee $employee, Carbon $from, Carbon $to, float $payable): array
+    public function rowsForSheet(?SalarySheet $sheet, Employee $employee, Carbon $from, Carbon $to, float $payable, ?SalarySheetLine $line = null): array
     {
         if (! $sheet) {
             return [];
@@ -29,7 +29,7 @@ class AdvanceRecoveryService
             return $this->postedRows($sheet, $employee);
         }
 
-        return $this->plan($employee, (int) $sheet->id, $to, $payable);
+        return $this->plan($employee, (int) $sheet->id, $to, $payable, $line);
     }
 
     /**
@@ -37,45 +37,79 @@ class AdvanceRecoveryService
      */
     public function persistPlan(SalarySheet $sheet, SalarySheetLine $line, array $rows, ?int $userId = null): void
     {
-        $keep = [];
-        foreach ($rows as $row) {
-            $advanceId = (int) ($row['advance_id'] ?? 0);
-            if ($advanceId <= 0) {
-                continue;
+        DB::transaction(function () use ($sheet, $line, $rows, $userId): void {
+            $lockedSheet = SalarySheet::query()->whereKey($sheet->id)->lockForUpdate()->first();
+            if (! $lockedSheet || ! $lockedSheet->isPending()) {
+                return;
             }
-            $keep[] = $advanceId;
-            $recovery = AdvanceRecovery::query()->firstOrNew([
-                'advance_id' => $advanceId,
-                'salary_sheet_id' => $sheet->id,
-            ]);
-            $wasNew = ! $recovery->exists;
-            $recovery->fill([
-                'salary_sheet_line_id' => $line->id,
-                'employee_id' => $line->employee_id,
-                'opening_balance' => $row['opening'],
-                'default_amount' => $row['default_amount'],
-                'amount' => $row['amount'],
-                'closing_balance' => $row['remaining'],
-                'reason' => $row['reason'] ?? $recovery->reason,
-                'status' => 'planned',
-            ]);
-            $recovery->save();
-            if ($wasNew) {
-                $this->event($recovery, 'planned', null, (float) $recovery->amount, null, $userId);
-            }
-        }
 
-        AdvanceRecovery::query()
-            ->where('salary_sheet_id', $sheet->id)
-            ->where('employee_id', $line->employee_id)
-            ->where('status', 'planned')
-            ->when($keep !== [], fn ($query) => $query->whereNotIn('advance_id', $keep))
-            ->when($keep === [], fn ($query) => $query)
-            ->get()
-            ->each(function (AdvanceRecovery $recovery) use ($userId): void {
-                $this->event($recovery, 'cancelled', (float) $recovery->amount, null, 'Removed from this pending sheet.', $userId);
-                $recovery->update(['status' => 'cancelled', 'amount' => 0, 'closing_balance' => $recovery->opening_balance]);
-            });
+            $advanceIds = collect($rows)
+                ->map(fn ($row) => (int) ($row['advance_id'] ?? 0))
+                ->filter(fn ($id) => $id > 0)
+                ->unique()
+                ->sort()
+                ->values()
+                ->all();
+
+            if ($advanceIds !== []) {
+                Advance::query()->whereIn('id', $advanceIds)->orderBy('id')->lockForUpdate()->get();
+            }
+
+            $keep = [];
+            foreach ($rows as $row) {
+                $advanceId = (int) ($row['advance_id'] ?? 0);
+                if ($advanceId <= 0) {
+                    continue;
+                }
+                $keep[] = $advanceId;
+                $recovery = AdvanceRecovery::query()
+                    ->where('advance_id', $advanceId)
+                    ->where('salary_sheet_id', $lockedSheet->id)
+                    ->lockForUpdate()
+                    ->first() ?? new AdvanceRecovery([
+                        'advance_id' => $advanceId,
+                        'salary_sheet_id' => $lockedSheet->id,
+                    ]);
+
+                if ($recovery->exists && $recovery->status === 'posted') {
+                    continue;
+                }
+
+                $wasNew = ! $recovery->exists;
+                $editedBy = $recovery->edited_by;
+                if (! empty($row['edited']) && $userId) {
+                    $editedBy = $editedBy ?: $userId;
+                }
+
+                $recovery->fill([
+                    'salary_sheet_line_id' => $line->id,
+                    'employee_id' => $line->employee_id,
+                    'opening_balance' => $row['opening'],
+                    'default_amount' => $row['default_amount'],
+                    'amount' => $row['amount'],
+                    'closing_balance' => $row['remaining'],
+                    'reason' => $row['reason'] ?? $recovery->reason,
+                    'edited_by' => $editedBy,
+                    'status' => 'planned',
+                ]);
+                $recovery->save();
+                if ($wasNew) {
+                    $this->event($recovery, 'planned', null, (float) $recovery->amount, null, $userId);
+                }
+            }
+
+            AdvanceRecovery::query()
+                ->where('salary_sheet_id', $lockedSheet->id)
+                ->where('employee_id', $line->employee_id)
+                ->where('status', 'planned')
+                ->when($keep !== [], fn ($query) => $query->whereNotIn('advance_id', $keep))
+                ->lockForUpdate()
+                ->get()
+                ->each(function (AdvanceRecovery $recovery) use ($userId): void {
+                    $this->event($recovery, 'cancelled', (float) $recovery->amount, null, 'Removed from this pending sheet.', $userId);
+                    $recovery->update(['status' => 'cancelled', 'amount' => 0, 'closing_balance' => $recovery->opening_balance]);
+                });
+        });
     }
 
     /**
@@ -90,7 +124,7 @@ class AdvanceRecoveryService
 
         $breakdown = is_array($line->breakdown) ? $line->breakdown : [];
         $payable = round((float) $line->earned + (float) ($breakdown['overtime_pay'] ?? 0), 2);
-        $rows = $this->plan($line->employee, (int) $sheet->id, Carbon::parse($sheet->ends_on)->startOfDay(), $payable);
+        $rows = $this->plan($line->employee, (int) $sheet->id, Carbon::parse($sheet->ends_on)->startOfDay(), $payable, $line);
         $total = round(array_sum(array_column($rows, 'amount')), 2);
         $before = collect((array) ($breakdown['advances'] ?? []))->map(fn ($row) => [(int) ($row['advance_id'] ?? 0), round((float) ($row['amount'] ?? 0), 2), round((float) ($row['remaining'] ?? 0), 2)])->values()->all();
         $after = collect($rows)->map(fn ($row) => [(int) ($row['advance_id'] ?? 0), round((float) ($row['amount'] ?? 0), 2), round((float) ($row['remaining'] ?? 0), 2)])->values()->all();
@@ -116,19 +150,20 @@ class AdvanceRecoveryService
     public function change(SalarySheet $sheet, SalarySheetLine $line, Advance $advance, float $amount, ?string $reason, int $userId): AdvanceRecovery
     {
         return DB::transaction(function () use ($sheet, $line, $advance, $amount, $reason, $userId) {
-            abort_unless($sheet->isPending(), 422, 'This salary request is already decided.');
+            $lockedSheet = SalarySheet::query()->whereKey($sheet->id)->lockForUpdate()->firstOrFail();
+            abort_unless($lockedSheet->isPending(), 422, 'This salary request is already decided.');
             $lockedAdvance = Advance::query()->whereKey($advance->id)->lockForUpdate()->firstOrFail();
             abort_unless((int) $lockedAdvance->employee_id === (int) $line->employee_id, 404);
             abort_unless($lockedAdvance->status === 'active', 422, 'Only an approved advance can be recovered.');
 
             $recovery = AdvanceRecovery::query()
                 ->where('advance_id', $lockedAdvance->id)
-                ->where('salary_sheet_id', $sheet->id)
+                ->where('salary_sheet_id', $lockedSheet->id)
                 ->lockForUpdate()
                 ->first();
             abort_unless($recovery && $recovery->status === 'planned', 422, 'This advance is not on the pending sheet.');
 
-            $available = $this->available($lockedAdvance, (int) $sheet->id);
+            $available = $this->available($lockedAdvance, (int) $lockedSheet->id);
             $amount = round($amount, 2);
             if ($amount < 0) {
                 throw ValidationException::withMessages(['amount' => 'Deduction cannot be negative.']);
@@ -153,7 +188,7 @@ class AdvanceRecoveryService
                 'edited_by' => $userId,
             ]);
             $this->event($recovery, 'edited', $old, $amount, $recovery->reason, $userId);
-            $this->syncLine($line->fresh());
+            $this->syncLine($line->fresh(), true);
 
             return $recovery->fresh();
         });
@@ -162,28 +197,51 @@ class AdvanceRecoveryService
     public function postSheet(SalarySheet $sheet, ?int $userId): void
     {
         DB::transaction(function () use ($sheet, $userId): void {
+            SalarySheet::query()->whereKey($sheet->id)->lockForUpdate()->first();
+
             $recoveries = AdvanceRecovery::query()
                 ->where('salary_sheet_id', $sheet->id)
                 ->where('status', 'planned')
+                ->orderBy('advance_id')
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
 
+            $touchedLines = [];
             foreach ($recoveries as $recovery) {
+                if ($recovery->status !== 'planned') {
+                    continue;
+                }
+
                 $advance = Advance::query()->whereKey($recovery->advance_id)->lockForUpdate()->first();
                 if (! $advance || $advance->status !== 'active') {
                     $recovery->update(['status' => 'cancelled']);
 
                     continue;
                 }
-                $take = round(min((float) $recovery->amount, (float) $advance->balance), 2);
-                $advance->balance = round(max(0, (float) $advance->balance - $take), 2);
-                if ((float) $advance->balance <= 0) {
+
+                $postedElsewhere = round((float) AdvanceRecovery::query()
+                    ->where('advance_id', $advance->id)
+                    ->where('status', 'posted')
+                    ->where('salary_sheet_id', '!=', $sheet->id)
+                    ->lockForUpdate()
+                    ->sum('amount'), 2);
+                $ledgerAvailable = round(max(0.0, (float) $advance->amount - $postedElsewhere), 2);
+                $beforeBalance = round(min((float) $advance->balance, $ledgerAvailable), 2);
+
+                $plannedAmount = round(max(0.0, (float) $recovery->amount), 2);
+                $take = round(min($plannedAmount, $beforeBalance), 2);
+                $afterBalance = round(max(0.0, $beforeBalance - $take), 2);
+
+                $advance->balance = $afterBalance;
+                if ($afterBalance <= 0.001) {
                     $advance->balance = 0;
                     $advance->status = 'completed';
                 }
                 $advance->save();
+
                 $recovery->update([
+                    'opening_balance' => $beforeBalance,
                     'amount' => $take,
                     'closing_balance' => (float) $advance->balance,
                     'status' => 'posted',
@@ -194,31 +252,115 @@ class AdvanceRecoveryService
                 if ($advance->status === 'completed') {
                     $this->event($recovery, 'completed', (float) $advance->amount, 0, null, $userId, $userId);
                 }
+
+                if (abs($take - $plannedAmount) > 0.001 && $recovery->salary_sheet_line_id) {
+                    $touchedLines[(int) $recovery->salary_sheet_line_id] = true;
+                }
+            }
+
+            foreach (array_keys($touchedLines) as $lineId) {
+                $line = SalarySheetLine::query()->whereKey($lineId)->lockForUpdate()->first();
+                if ($line) {
+                    $this->syncLineStatus($line, 'posted');
+                }
+            }
+        });
+    }
+
+    /**
+     * Cancel planned recoveries AND reverse posted recoveries when deleting an entire sheet
+     * so advance balances remain consistent with finalized transactions.
+     */
+    public function reverseSheet(SalarySheet $sheet, ?int $userId = null): void
+    {
+        DB::transaction(function () use ($sheet, $userId): void {
+            $lockedSheet = SalarySheet::query()->whereKey($sheet->id)->lockForUpdate()->first();
+            if (! $lockedSheet) {
+                return;
+            }
+
+            $recoveries = AdvanceRecovery::query()
+                ->where('salary_sheet_id', $lockedSheet->id)
+                ->orderBy('advance_id')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($recoveries as $recovery) {
+                if ($recovery->status === 'planned') {
+                    $this->event($recovery, 'cancelled', (float) $recovery->amount, null, 'Salary sheet deleted without posting.', $userId);
+                    $recovery->update(['status' => 'cancelled']);
+
+                    continue;
+                }
+
+                if ($recovery->status === 'posted') {
+                    $advance = Advance::query()->whereKey($recovery->advance_id)->lockForUpdate()->first();
+                    $recovery->delete();
+                    if ($advance) {
+                        $oldBalance = round((float) $advance->balance, 2);
+                        $remainingPosted = round((float) AdvanceRecovery::query()
+                            ->where('advance_id', $advance->id)
+                            ->where('status', 'posted')
+                            ->lockForUpdate()
+                            ->sum('amount'), 2);
+                        $restored = round(min(
+                            (float) $advance->amount,
+                            max(0.0, min($oldBalance + (float) $recovery->amount, (float) $advance->amount - $remainingPosted))
+                        ), 2);
+                        $advance->balance = $restored;
+                        if ($advance->status === 'completed' && $restored > 0.001) {
+                            $advance->status = 'active';
+                        }
+                        $advance->save();
+
+                        AdvanceRecoveryEvent::query()->create([
+                            'advance_id' => $advance->id,
+                            'salary_sheet_id' => $lockedSheet->id,
+                            'employee_id' => $recovery->employee_id,
+                            'event' => 'reversed',
+                            'old_amount' => $oldBalance,
+                            'new_amount' => $restored,
+                            'reason' => 'Reversed when salary sheet “'.$lockedSheet->title.'” was deleted.',
+                            'changed_by' => $userId,
+                            'created_at' => now(),
+                        ]);
+                    }
+                }
             }
         });
     }
 
     public function cancelSheet(SalarySheet $sheet, ?int $userId = null): void
     {
-        AdvanceRecovery::query()
-            ->where('salary_sheet_id', $sheet->id)
-            ->where('status', 'planned')
-            ->get()
-            ->each(function (AdvanceRecovery $recovery) use ($userId): void {
-                $this->event($recovery, 'cancelled', (float) $recovery->amount, null, 'Salary sheet closed without posting.', $userId);
-                $recovery->update(['status' => 'cancelled']);
-            });
+        DB::transaction(function () use ($sheet, $userId): void {
+            AdvanceRecovery::query()
+                ->where('salary_sheet_id', $sheet->id)
+                ->where('status', 'planned')
+                ->lockForUpdate()
+                ->get()
+                ->each(function (AdvanceRecovery $recovery) use ($userId): void {
+                    $this->event($recovery, 'cancelled', (float) $recovery->amount, null, 'Salary sheet closed without posting.', $userId);
+                    $recovery->update(['status' => 'cancelled']);
+                });
+        });
     }
 
     public function available(Advance $advance, ?int $exceptSheetId = null): float
     {
+        $posted = round((float) AdvanceRecovery::query()
+            ->where('advance_id', $advance->id)
+            ->where('status', 'posted')
+            ->sum('amount'), 2);
+        $ledgerBalance = round(min((float) $advance->balance, max(0.0, (float) $advance->amount - $posted)), 2);
+
         $reserved = (float) AdvanceRecovery::query()
             ->where('advance_id', $advance->id)
             ->where('status', 'planned')
             ->when($exceptSheetId, fn ($query) => $query->where('salary_sheet_id', '!=', $exceptSheetId))
             ->sum('amount');
 
-        return round(max(0, (float) $advance->balance - $reserved), 2);
+        return round(max(0, $ledgerBalance - $reserved), 2);
     }
 
     public function hasPendingRecovery(Advance $advance): bool
@@ -321,7 +463,7 @@ class AdvanceRecoveryService
     /**
      * @return list<array<string, mixed>>
      */
-    private function plan(Employee $employee, int $sheetId, Carbon $to, float $payable): array
+    private function plan(Employee $employee, int $sheetId, Carbon $to, float $payable, ?SalarySheetLine $line = null): array
     {
         $advances = Advance::query()
             ->where('employee_id', $employee->id)
@@ -330,27 +472,45 @@ class AdvanceRecoveryService
             ->orderBy('id')
             ->get();
 
+        $existingRecoveries = AdvanceRecovery::query()
+            ->where('salary_sheet_id', $sheetId)
+            ->where('status', 'planned')
+            ->whereIn('advance_id', $advances->pluck('id')->all() ?: [0])
+            ->get()
+            ->keyBy('advance_id');
+
+        $manualInLine = collect((array) (is_array($line?->breakdown) ? ($line->breakdown['advances'] ?? []) : []))
+            ->keyBy('advance_id');
+
         $left = round(max(0, $payable), 2);
         $rows = [];
         foreach ($advances as $advance) {
+            $existing = $existingRecoveries->get($advance->id);
             $available = $this->available($advance, $sheetId);
-            if ($available <= 0 && ! AdvanceRecovery::query()->where('advance_id', $advance->id)->where('salary_sheet_id', $sheetId)->where('status', 'planned')->exists()) {
+            if ($available <= 0 && ! $existing) {
                 continue;
             }
             $default = round(min($available, $left), 2);
-            $existing = AdvanceRecovery::query()
-                ->where('advance_id', $advance->id)
-                ->where('salary_sheet_id', $sheetId)
-                ->where('status', 'planned')
-                ->first();
+            $lineMeta = $manualInLine->get($advance->id);
             $touched = $existing && (
                 $existing->edited_by
                 || filled($existing->reason)
+                || ! empty($lineMeta['manual'])
                 || abs((float) $existing->amount - (float) $existing->default_amount) > 0.001
             );
             $amount = $touched ? round(min((float) $existing->amount, $available), 2) : $default;
             $left = round(max(0, $left - $default), 2);
-            $rows[] = $this->row($advance, $available, $default, $amount, $existing?->reason, $existing?->id);
+            $row = $this->row(
+                $advance,
+                $available,
+                $touched ? (float) $existing->default_amount : $default,
+                $amount,
+                $existing?->reason,
+                $existing?->id,
+            );
+            $row['edited'] = (bool) ($touched && ($existing?->edited_by || abs($amount - $default) > 0.001));
+            $row['manual'] = (bool) ($touched || ! empty($lineMeta['manual']));
+            $rows[] = $row;
         }
 
         return $rows;
@@ -405,23 +565,35 @@ class AdvanceRecoveryService
         ];
     }
 
-    private function syncLine(SalarySheetLine $line): void
+    private function syncLine(SalarySheetLine $line, bool $manualOnSheet = false): void
+    {
+        $this->syncLineStatus($line, 'planned', $manualOnSheet);
+    }
+
+    private function syncLineStatus(SalarySheetLine $line, string $status, bool $manualOnSheet = false): void
     {
         $rows = AdvanceRecovery::query()
             ->where('salary_sheet_line_id', $line->id)
-            ->where('status', 'planned')
+            ->where('status', $status)
             ->with('advance')
             ->orderBy('id')
             ->get()
-            ->map(fn (AdvanceRecovery $recovery) => $this->row(
-                $recovery->advance,
-                (float) $recovery->opening_balance,
-                (float) $recovery->default_amount,
-                (float) $recovery->amount,
-                $recovery->reason,
-                $recovery->id,
-                (float) $recovery->closing_balance,
-            ))
+            ->map(function (AdvanceRecovery $recovery) use ($manualOnSheet) {
+                $row = $this->row(
+                    $recovery->advance,
+                    (float) $recovery->opening_balance,
+                    (float) $recovery->default_amount,
+                    (float) $recovery->amount,
+                    $recovery->reason,
+                    $recovery->id,
+                    (float) $recovery->closing_balance,
+                );
+                if ($manualOnSheet || $recovery->edited_by || abs((float) $recovery->amount - (float) $recovery->default_amount) > 0.001) {
+                    $row['manual'] = true;
+                }
+
+                return $row;
+            })
             ->all();
 
         $advanceTotal = round(array_sum(array_column($rows, 'amount')), 2);
@@ -429,6 +601,9 @@ class AdvanceRecoveryService
         $overtime = (float) ($breakdown['overtime_pay'] ?? 0);
         $computed = round((float) $line->earned - (float) $line->deductions - $advanceTotal + $overtime, 2);
         $breakdown['advances'] = $rows;
+        if ($manualOnSheet) {
+            $breakdown['advances_manual_on_sheet'] = true;
+        }
         $breakdown['computed_net'] = $computed;
         $breakdown['advance_review'] = $computed < 0;
         $net = $computed;

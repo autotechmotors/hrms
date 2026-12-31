@@ -146,7 +146,7 @@ class EmployeeSearchAndCredentialsTest extends TestCase
             $this->actingAsScoped($hr)
                 ->get(route('employees.index', ['q' => $term]))
                 ->assertOk()
-                ->assertSee('data-copy="AT0269"', false)
+                ->assertSee('data-copy="Employee ID: AT0269"', false)
                 ->assertDontSee('RAMESH PATEL');
         }
 
@@ -199,8 +199,9 @@ class EmployeeSearchAndCredentialsTest extends TestCase
         $response->assertOk();
         $response->assertSee('>AT0269<', false);
         $response->assertSee('****269');
-        $response->assertSee('data-copy="AT0269"', false);
-        $response->assertSee('data-copy="jiten0269"', false);
+        $response->assertSee("data-copy=\"Employee ID: AT0269\nPassword: jiten0269\"", false);
+        $response->assertDontSee('data-copy="AT0269"', false);
+        $response->assertDontSee('data-copy="jiten0269"', false);
         $response->assertDontSee('>jiten0269<', false);
     }
 

@@ -156,10 +156,30 @@
                             <span class="el-parent-empty">-</span>
                         @endif
                     </td>
+                    @php
+                        $canCopyCredentials = (bool) ($canViewCredentials ?? false);
+                    @endphp
                     <td>
-                        <div class="el-cred-stack">
-                            @include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])
-                            @include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])
+                        <div class="el-cred-row">
+                            <div class="el-cred-stack">
+                                <code class="el-cred-code">{{ $employee->employee_code ?: '—' }}</code>
+                                @if($canCopyCredentials)
+                                    <code class="el-cred-pass">{{ filled($employee->generated_password) ? \App\Models\Employee::maskCredential($employee->generated_password) : '—' }}</code>
+                                @else
+                                    <span class="el-cred-locked" title="{{ __('Login password hidden') }}">••••</span>
+                                @endif
+                            </div>
+                            @if($canCopyCredentials && filled($employee->employee_code))
+                                @include('partials.copy-btn', [
+                                    'value' => $employee->loginCopyText(),
+                                    'text' => __('Copy'),
+                                    'aria' => __('Copy Employee ID and Password'),
+                                    'class' => 'is-login',
+                                    'toast' => filled($employee->generated_password)
+                                        ? __('Employee ID & Password copied')
+                                        : __('Employee ID copied'),
+                                ])
+                            @endif
                         </div>
                     </td>
                     @php
@@ -345,15 +365,27 @@
                     </div>
                 </a>
                 <div class="el-card-creds">
-                    @include('partials.copy-field', ['value' => $employee->employee_code, 'compact' => true, 'aria' => 'Employee ID'])
-                    @include('partials.copy-field', ['value' => $employee->generated_password, 'display' => \App\Models\Employee::maskCredential($employee->generated_password), 'compact' => true, 'aria' => 'Password'])
-                    @if($employee->generated_password)
-                        @include('partials.copy-btn', [
-                            'value' => $employee->loginCopyText(),
-                            'aria' => 'Copy login',
-                            'class' => 'is-login',
-                        ])
-                    @endif
+                    <div class="el-cred-row">
+                        <div class="el-cred-stack">
+                            <code class="el-cred-code">{{ $employee->employee_code ?: '—' }}</code>
+                            @if($canCopyCredentials)
+                                <code class="el-cred-pass">{{ filled($employee->generated_password) ? \App\Models\Employee::maskCredential($employee->generated_password) : '—' }}</code>
+                            @else
+                                <span class="el-cred-locked" title="{{ __('Login password hidden') }}">••••</span>
+                            @endif
+                        </div>
+                        @if($canCopyCredentials && filled($employee->employee_code))
+                            @include('partials.copy-btn', [
+                                'value' => $employee->loginCopyText(),
+                                'text' => __('Copy'),
+                                'aria' => __('Copy Employee ID and Password'),
+                                'class' => 'is-login',
+                                'toast' => filled($employee->generated_password)
+                                    ? __('Employee ID & Password copied')
+                                    : __('Employee ID copied'),
+                            ])
+                        @endif
+                    </div>
                 </div>
                 <div class="el-card-body">
                     <div class="el-check">

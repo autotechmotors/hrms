@@ -19,14 +19,12 @@ class AttendanceCalculator
         private readonly WorkCalendarResolver $calendar,
         private readonly WorkHourResolver $hours,
         private readonly AttendanceSessions $sessions,
+        private readonly HolidaySandwichEvaluator $sandwich,
     ) {}
 
-    public function recalculate(Employee $employee, Carbon $date): AttendanceDay
+    public function recalculate(Employee $employee, Carbon $date, bool $propagateSandwich = true): AttendanceDay
     {
-        $rule = AttendanceRule::query()->firstOrCreate(
-            ['company_id' => $employee->company_id],
-            ['grace_minutes' => 0, 'mark_absent_without_punch' => true],
-        );
+        $rule = AttendanceRule::forCompany((int) $employee->company_id);
         $day = AttendanceDay::query()
             ->where('employee_id', $employee->id)
             ->whereDate('work_date', $date->toDateString())
@@ -114,6 +112,8 @@ class AttendanceCalculator
         $minutes = max(0, $gross - $personal);
 
         $status = 'absent';
+        $remarks = $day->remarks === HolidaySandwichEvaluator::REMARK ? null : $day->remarks;
+
         if (($holiday && $holiday->closesTheCompany()) || $employeeHoliday) {
             $status = 'holiday';
         } elseif ($leave) {
@@ -121,13 +121,26 @@ class AttendanceCalculator
         } elseif ($this->sundayOff($employee, $date)) {
             $status = $in ? 'present' : 'weekly_off';
         } elseif ($roster?->is_off || (! $roster && ! $this->calendar->isWorkingDay((int) $employee->company_id, $date))) {
-            $status = 'weekly_off';
+            $status = $in ? 'present' : 'weekly_off';
         } elseif ($this->isHalfDayEarlyLeave($passes, $date, $in)) {
             $status = 'half_day';
         } elseif ($in) {
             $status = 'present';
         } elseif (! $rule->mark_absent_without_punch && ! $in) {
             $status = 'unmarked';
+        }
+
+        if (in_array($status, ['holiday', 'weekly_off'], true) && (bool) ($rule->holiday_sandwich_enabled ?? true)) {
+            $context = $this->sandwich->buildWindowContext(
+                $employee,
+                $date,
+                true,
+                (bool) $rule->mark_absent_without_punch,
+            );
+            if ($this->sandwich->isSandwiched($employee, $date, $context)) {
+                $status = 'absent';
+                $remarks = HolidaySandwichEvaluator::REMARK;
+            }
         }
 
         $storedOut = $day->punch_out;
@@ -142,9 +155,36 @@ class AttendanceCalculator
             // An empty Calculate row used to become manual and then block later device punches.
             'source' => $day->source ?: 'device',
             'punch_out' => $coverOpenOffice ? null : ($storedOut ?: $out?->format('H:i:s')),
+            'remarks' => $remarks,
         ])->save();
 
+        if ($propagateSandwich) {
+            $this->propagateAdjacentHolidays($employee, $date);
+        }
+
         return $day;
+    }
+
+    private function propagateAdjacentHolidays(Employee $employee, Carbon $date): void
+    {
+        $from = $date->copy()->subDays(HolidaySandwichEvaluator::MAX_SCAN_DAYS)->startOfDay();
+        $to = $date->copy()->addDays(HolidaySandwichEvaluator::MAX_SCAN_DAYS)->startOfDay();
+        $existing = AttendanceDay::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('work_date', '>=', $from)
+            ->whereDate('work_date', '<=', $to)
+            ->where('work_date', '!=', $date->toDateString())
+            ->where(function ($query): void {
+                $query->whereIn('status', ['holiday', 'weekly_off'])
+                    ->orWhere('remarks', HolidaySandwichEvaluator::REMARK);
+            })
+            ->orderBy('work_date')
+            ->get();
+
+        foreach ($existing as $neighbor) {
+            $neighborDate = $neighbor->work_date->copy();
+            $this->recalculate($employee, $neighborDate, false);
+        }
     }
 
     private function shiftEnd(Employee $employee, Carbon $date): Carbon

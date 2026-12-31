@@ -15,5 +15,6 @@ class OutDoorAuthorizationRequested
     public function __construct(
         public array $employeeIds,
         public bool $force = false,
+        public string $trigger = 'realtime',
     ) {}
 }

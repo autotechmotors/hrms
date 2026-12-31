@@ -131,6 +131,14 @@ return [
             'replace_placeholders' => true,
         ],
 
+        'outdoors' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/out-door.log'),
+            'level' => 'debug',
+            'days' => 21,
+            'replace_placeholders' => true,
+        ],
+
         'emergency' => [
             'path' => storage_path('logs/laravel.log'),
         ],

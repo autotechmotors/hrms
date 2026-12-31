@@ -77,6 +77,7 @@ class EmployeeController extends Controller
         $canSalary = $request->user()->hasPermission('salary.view');
         $canBiometrics = $request->user()->hasPermission('employees.biometrics');
         $canImportExport = $request->user()->hasPermission('employees.import_export');
+        $canViewCredentials = \App\Support\PayAccess::canViewEmployeeCredentials($request->user());
         $isManagerView = $this->isManagerEmployeeListView($request->user());
         $credentialSlots = $this->credentialSlots($employees->getCollection());
         $assignedCounts = $this->assignedCounts($request->user(), $employees->getCollection());
@@ -91,6 +92,7 @@ class EmployeeController extends Controller
                 'canBlock' => $canBlock,
                 'canBiometrics' => $canBiometrics,
                 'canSalary' => $canSalary,
+                'canViewCredentials' => $canViewCredentials,
                 'isManagerView' => $isManagerView,
                 'devSalary' => $devSalary,
                 'salaryAnalytics' => $salaryAnalytics,
@@ -113,6 +115,7 @@ class EmployeeController extends Controller
             'canBiometrics' => $canBiometrics,
             'canImportExport' => $canImportExport,
             'canSalary' => $canSalary,
+            'canViewCredentials' => $canViewCredentials,
             'isManagerView' => $isManagerView,
             'devSalary' => false,
             'salaryAnalytics' => null,
@@ -260,6 +263,7 @@ class EmployeeController extends Controller
             'canAddDocuments' => $canAddDocuments,
             'canDeleteDocuments' => $canDeleteDocuments,
             'canEditCredentials' => \App\Support\PayAccess::canEditEmployeeCredentials($user),
+            'canViewCredentials' => \App\Support\PayAccess::canViewEmployeeCredentials($user) || ((int) ($user->employee?->id ?? 0) === (int) $employee->id),
             'canBiometrics' => $user->hasPermission('employees.biometrics'),
             'canExits' => $user->hasPermission('employees.exits'),
             'activeBank' => $employee->activeBankAccount,

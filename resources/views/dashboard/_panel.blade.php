@@ -228,60 +228,63 @@
     @if($pulse)
         @php
             $rangeSlices = [
-                ['label' => 'Present', 'total' => $weekPresent, 'color' => '#12805c'],
-                ['label' => 'Absent', 'total' => $weekAbsent, 'color' => '#E10613'],
-                ['label' => 'On Leave', 'total' => $weekLeave, 'color' => '#475569'],
-                ['label' => 'Holiday / Off', 'total' => $weekOther, 'color' => '#94A3B8'],
+                ['key' => 'present', 'label' => 'Present', 'total' => $weekPresent, 'color' => '#12805c'],
+                ['key' => 'absent', 'label' => 'Absent', 'total' => $weekAbsent, 'color' => '#E10613'],
+                ['key' => 'leave', 'label' => 'On Leave', 'total' => $weekLeave, 'color' => '#d97706'],
+                ['key' => 'other', 'label' => 'Holiday / Off', 'total' => $weekOther, 'color' => '#64748b'],
             ];
-            $sliceTotal = max(1, collect($rangeSlices)->sum('total'));
-            $ringSegments = \App\Support\DashboardCharts::radialSegments($rangeSlices, 52.0, 4.0);
+            $rawTotal = (int) collect($rangeSlices)->sum('total');
+            $sliceTotal = max(1, $rawTotal);
+            $ringSegments = \App\Support\DashboardCharts::radialSegments($rangeSlices, 56.0, 3.0);
         @endphp
 
         <div class="g c2 dp-pair-grid mb-3">
-            <section class="card dp-frost-card">
+            <section class="card dp-frost-card dp-ring-card">
                 <header>
                     <h3>{{ __('Attendance mix') }}</h3>
                     <span class="mu">{{ $rangeLabel }}</span>
                 </header>
                 <div class="cb dp-ring-layout">
                     <div class="dp-ring-box">
-                        <svg viewBox="0 0 132 132" class="dp-ring-svg" role="img" aria-label="{{ __('Attendance mix') }}">
-                            <circle cx="66" cy="66" r="52" fill="none" stroke="rgba(148, 163, 184, .18)" stroke-width="13" />
+                        <svg viewBox="0 0 152 152" class="dp-ring-svg" role="img" aria-label="{{ __('Attendance mix') }}">
+                            <circle cx="76" cy="76" r="56" fill="none" stroke="rgba(18, 128, 92, .12)" stroke-width="14" />
                             @forelse($ringSegments as $seg)
                                 <circle
-                                    cx="66"
-                                    cy="66"
-                                    r="52"
+                                    cx="76"
+                                    cy="76"
+                                    r="56"
                                     fill="none"
                                     stroke="{{ $seg['color'] }}"
-                                    stroke-width="13"
-                                    stroke-linecap="round"
+                                    stroke-width="14"
+                                    stroke-linecap="butt"
                                     stroke-dasharray="{{ $seg['dash'] }}"
                                     stroke-dashoffset="{{ $seg['offset'] }}"
-                                    transform="rotate(-90 66 66)"
+                                    transform="rotate(-90 76 76)"
                                 >
-                                    <title>{{ __($seg['label']) }}: {{ $seg['total'] }} / {{ $sliceTotal }}</title>
+                                    <title>{{ __($seg['label']) }}: {{ $seg['total'] }} / {{ $rawTotal }}</title>
                                 </circle>
                             @empty
-                                <circle cx="66" cy="66" r="52" fill="none" stroke="var(--bd)" stroke-width="13" />
+                                <circle cx="76" cy="76" r="56" fill="none" stroke="var(--bd)" stroke-width="14" />
                             @endforelse
                         </svg>
                         <div class="dp-ring-center">
-                            <b>{{ $weekPresent }}/{{ $sliceTotal }}</b>
+                            <b>{{ $weekPresent }}/{{ $rawTotal }}</b>
                             <small>{{ __('Present') }}</small>
                         </div>
                     </div>
                     <div class="dp-ring-legend">
-                        @forelse($ringSegments as $seg)
-                            <div class="dp-ring-row">
-                                <span class="dp-dot" style="background:{{ $seg['color'] }}"></span>
-                                <span>{{ __($seg['label']) }}</span>
-                                <b>{{ $seg['total'] }}</b>
-                                <small>/ {{ $sliceTotal }}</small>
-                            </div>
-                        @empty
+                        @if($rawTotal > 0)
+                            @foreach($rangeSlices as $slice)
+                                <div class="dp-ring-row {{ $slice['key'] === 'present' ? 'is-present' : '' }}">
+                                    <span class="dp-dot" style="background:{{ $slice['color'] }}"></span>
+                                    <span>{{ __($slice['label']) }}</span>
+                                    <b>{{ $slice['total'] }}</b>
+                                    <small>/ {{ $rawTotal }}</small>
+                                </div>
+                            @endforeach
+                        @else
                             <div class="text-muted small">{{ __('No saved attendance in this range.') }}</div>
-                        @endforelse
+                        @endif
                     </div>
                 </div>
             </section>

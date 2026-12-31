@@ -4,7 +4,7 @@ OUT authorization is one calculation: latest shift, the department Minutes befor
 
 A Gate Pass save, approve, reject, cancel, delete, or pending edit writes the door after the database commit. A shift, hours, roster, or Pause OUT lock save does the same for the affected people only. The Hikvision SetUp stays per employee. The door itself is not held open for everyone.
 
-The listener runs in the same request. This path does not wait for a Laravel queue worker. A failed terminal write is logged and `faces:sync` tries again the next minute. A newer change raises that employee’s revision so an older write cannot leave the previous state.
+The write runs in the same request after the database commit. This path does not wait for cron, a Laravel queue worker, or a cached event list. A failed terminal write is logged and `faces:sync` tries again the next minute. A newer change raises that employee’s revision so an older write cannot leave the previous state. Reliability of that backup is `docs/devices/OUT-DOOR-SYNC.md`.
 
 `faces:sync` also reads the OUT block list. If HRMS allows that person out, the hand-close switch is off, and the shift window itself would still keep them locked, a leftover terminal block is rewritten. The saved switch alone is not treated as proof that the terminal changed. A block made while the shift window already allows exit stays a hand close.
 

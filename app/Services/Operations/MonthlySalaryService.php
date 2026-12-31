@@ -163,7 +163,7 @@ class MonthlySalaryService
             }
 
             if (! isset($byMonth[$monthKey])) {
-                $monthStart = Carbon::createFromFormat('Y-m', $monthKey)->startOfMonth();
+                $monthStart = Carbon::createFromFormat('!Y-m', $monthKey)->startOfMonth();
                 $isCurrent = $monthKey === $currentMonth;
                 $displayEnd = $isCurrent ? $today->copy() : $monthStart->copy()->endOfMonth();
 

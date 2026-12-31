@@ -21,6 +21,12 @@ class OutEnableTimingTest extends TestCase
 {
     use BuildsOrganization, RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        \Illuminate\Support\Facades\Cache::flush();
+    }
+
     protected function tearDown(): void
     {
         Carbon::setTestNow();

@@ -31,7 +31,16 @@ class AdvanceController extends Controller
     {
         $this->authorizeAny('advances.view', 'advances.manage', 'advances.decide', 'salary.manage');
         $partial = $request->ajax() || $request->boolean('partial');
-        $employeeIds = $this->activeEmployees()->pluck('id');
+        $user = $request->user();
+        $canManage = $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage');
+        $isWorkerView = PayAccess::staffLogin($user) && ! $canManage && ! $user->hasPermission('advances.decide');
+
+        if ($isWorkerView) {
+            $ownId = PayAccess::ownEmployeeId($user);
+            $employeeIds = $ownId ? collect([$ownId]) : collect();
+        } else {
+            $employeeIds = $this->activeEmployees()->pluck('id');
+        }
 
         $query = Advance::query()
             ->whereIn('employee_id', $employeeIds->all() ?: [0])
@@ -42,6 +51,7 @@ class AdvanceController extends Controller
                 'author.employee:id,user_id,employee_code',
                 'decider:id,name',
                 'decider.employee:id,user_id,employee_code',
+                'recoveries' => fn ($q) => $q->where('status', 'posted')->with('sheet:id,title,starts_on,ends_on')->orderBy('id'),
             ]);
         $this->applySearch($query, $request);
 
@@ -56,9 +66,7 @@ class AdvanceController extends Controller
             $query->where('status', $request->input('status'));
         }
 
-        $user = $request->user();
-        $canManage = $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage');
-        $canCreate = $canManage || PayAccess::ownEmployeeId($user) !== null;
+        $canCreate = PayAccess::canApplyAdvance($user);
         $companyWide = $canManage || $user->isSuperAdmin() || $user->hasRole('hr-admin');
         $page = $query->latest()->paginate(\App\Support\PageSize::resolve($request, 20))->withQueryString();
         $pieceNets = $this->pieceNets($page->getCollection()->pluck('employee_id')->all());
@@ -69,7 +77,8 @@ class AdvanceController extends Controller
             'employees' => $partial || ! $canCreate ? collect() : $this->assignableEmployees($companyWide)->with('currentSalary')->get(),
             'canEdit' => $canManage,
             'canCreate' => $canCreate,
-            'canDecide' => $user->hasPermission('advances.decide'),
+            'isWorkerView' => $isWorkerView,
+            'canDecide' => ! $isWorkerView && $user->hasPermission('advances.decide'),
             'isSuperAdmin' => $user->isSuperAdmin(),
             'stats' => $stats,
             'filters' => [
@@ -82,8 +91,8 @@ class AdvanceController extends Controller
     public function store(Request $request): RedirectResponse|JsonResponse
     {
         $user = $request->user();
+        abort_unless(PayAccess::canApplyAdvance($user), 403);
         $canManage = $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage');
-        abort_unless($canManage || ($user->hasAnyPermission(['advances.view', 'advances.decide']) && PayAccess::ownEmployeeId($user)), 403);
         $data = $request->validate([
             'employee_id' => ['required', 'integer'],
             'title' => ['required', 'string', 'max:120'],
@@ -279,6 +288,9 @@ class AdvanceController extends Controller
 
     public function reject(Request $request, Advance $advance): RedirectResponse|JsonResponse
     {
+        abort_unless($request->user()->hasPermission('advances.decide'), 403);
+        $this->guard($advance);
+
         $data = $request->validate([
             'reason' => ['required', 'string', 'min:3', 'max:500'],
         ]);

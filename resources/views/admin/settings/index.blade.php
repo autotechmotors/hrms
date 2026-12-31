@@ -57,6 +57,13 @@
                         hint="Off means nobody is auto-suspended on the IN device."
                         :checked="$setting->block_inactive_enabled"
                     />
+                    <input type="hidden" name="holiday_sandwich_present" value="1">
+                    <x-flag-switch
+                        name="holiday_sandwich_enabled"
+                        :label="__('Holiday Sandwich Rule')"
+                        hint="When ON, if an employee is Absent on both the working day before and the working day after a holiday or weekly off block, the intervening holiday/off days are treated as unpaid cutoff."
+                        :checked="(bool) ($attendanceRule->holiday_sandwich_enabled ?? true)"
+                    />
                     <div class="st-days">
                         <x-text-field
                             name="block_inactive_days"

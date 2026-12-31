@@ -131,16 +131,32 @@
 
                         <h4 class="ef-group mt-4">{{ __('Login credentials') }}</h4>
                         <div class="ed-cred-row">
-                            @include('partials.copy-field', ['label' => __('Employee ID'), 'value' => $employee->employee_code])
-                            @include('partials.copy-field', ['label' => __('Password'), 'value' => $employee->generated_password])
-                            @if($employee->generated_password)
-                                <div class="ed-cred-copy">
-                                    @include('partials.copy-btn', [
-                                        'value' => $employee->loginCopyText(),
-                                        'text' => __('Copy login'),
-                                        'aria' => __('Copy login'),
-                                    ])
-                                </div>
+                            <span class="copy-field">
+                                <span class="copy-field-label">{{ __('Employee ID') }}</span>
+                                <span class="copy-field-box"><code class="copy-field-value">{{ $employee->employee_code ?: '—' }}</code></span>
+                            </span>
+                            @if($canViewCredentials ?? false)
+                                <span class="copy-field">
+                                    <span class="copy-field-label">{{ __('Password') }}</span>
+                                    <span class="copy-field-box"><code class="copy-field-value">{{ filled($employee->generated_password) ? \App\Models\Employee::maskCredential($employee->generated_password) : '—' }}</code></span>
+                                </span>
+                                @if(filled($employee->employee_code))
+                                    <div class="ed-cred-copy">
+                                        @include('partials.copy-btn', [
+                                            'value' => $employee->loginCopyText(),
+                                            'text' => __('Copy login'),
+                                            'aria' => __('Copy Employee ID and Password'),
+                                            'toast' => filled($employee->generated_password)
+                                                ? __('Employee ID & Password copied')
+                                                : __('Employee ID copied'),
+                                        ])
+                                    </div>
+                                @endif
+                            @else
+                                <span class="copy-field">
+                                    <span class="copy-field-label">{{ __('Password') }}</span>
+                                    <span class="copy-field-box"><code class="copy-field-value">••••</code></span>
+                                </span>
                             @endif
                         </div>
                     </div>

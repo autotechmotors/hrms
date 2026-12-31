@@ -10,9 +10,12 @@ use App\Models\EmployeeType;
 use App\Models\EmploymentStatus;
 use App\Models\User;
 use App\Models\WorkCalendar;
+use App\Events\OutDoorAuthorizationRequested;
+use App\Listeners\SyncOutDoorAuthorization;
 use App\Services\AccessScope;
 use App\Services\Workspace;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Blade;
@@ -34,6 +37,8 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Paginator::useBootstrapFive();
+
+        Event::listen(OutDoorAuthorizationRequested::class, SyncOutDoorAuthorization::class);
 
         Password::defaults(function () {
             return Password::min(8)->mixedCase()->numbers();

@@ -3,6 +3,7 @@
 namespace App\Services\GatePass;
 
 use App\Events\OutDoorAuthorizationRequested;
+use App\Listeners\SyncOutDoorAuthorization;
 use App\Models\AttendanceDay;
 use App\Models\Employee;
 use App\Services\Devices\FaceAccess;
@@ -36,16 +37,16 @@ class OutDoorAuthorizationService
         return $end->subMinutes($this->passes->leadMinutesFor($employee));
     }
 
-    public function syncEmployee(Employee|int $employee, bool $force = false): void
+    public function syncEmployee(Employee|int $employee, bool $force = false, string $trigger = 'realtime'): void
     {
         $id = $employee instanceof Employee ? (int) $employee->id : (int) $employee;
-        $this->syncEmployees([$id], $force);
+        $this->syncEmployees([$id], $force, $trigger);
     }
 
     /**
      * @param  iterable<int, int|Employee>  $employees
      */
-    public function syncEmployees(iterable $employees, bool $force = false): void
+    public function syncEmployees(iterable $employees, bool $force = false, string $trigger = 'realtime'): void
     {
         $ids = [];
         foreach ($employees as $employee) {
@@ -56,7 +57,10 @@ class OutDoorAuthorizationService
             return;
         }
 
-        $dispatch = fn () => OutDoorAuthorizationRequested::dispatch($ids, $force);
+        // Call the writer directly. A stale event cache must not drop the door update.
+        $dispatch = fn () => app(SyncOutDoorAuthorization::class)->handle(
+            new OutDoorAuthorizationRequested($ids, $force, $trigger)
+        );
 
         // Tests wrap each case in a transaction. afterCommit would hide the write
         // until the case ends, so the same request still syncs immediately there.

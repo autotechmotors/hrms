@@ -357,10 +357,25 @@ class SalarySheetController extends Controller
         $reviewOk = $request->boolean('review_ok');
 
         $reviewError = null;
+        $overlapError = null;
         $sheet = null;
 
-        DB::transaction(function () use ($companyId, $deptScope, $allowed, $start, $end, $user, $piecePay, $advanceOverrides, $reviewOk, &$reviewError, &$sheet): void {
-            // Release any pending draft sheets covering the same people so planned advance reservations stay accurate.
+        DB::transaction(function () use ($companyId, $deptScope, $allowed, $start, $end, $user, $piecePay, $advanceOverrides, $reviewOk, &$reviewError, &$overlapError, &$sheet): void {
+            // Lock open advances for selected employees to prevent concurrent duplicate deductions.
+            Advance::query()
+                ->whereIn('employee_id', $allowed)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $lockedOverlaps = $this->monthly->approvedOverlapsForEmployees($companyId, $allowed, $start, $end);
+            if ($lockedOverlaps !== []) {
+                $overlapError = 'Already approved salary exists on selected dates. Refresh and choose unpaid dates only.';
+
+                return;
+            }
+
+            // Release any pending draft sheets covering these employees (full or partial drafts) so planned advance reservations never double-deduct.
             $pendingDrafts = SalarySheet::query()
                 ->where('company_id', $companyId)
                 ->where('status', 'pending')
@@ -368,6 +383,7 @@ class SalarySheetController extends Controller
                 ->whereDate('ends_on', '>=', $start->toDateString())
                 ->whereHas('lines', fn ($query) => $query->whereIn('employee_id', $allowed))
                 ->with('lines')
+                ->lockForUpdate()
                 ->get();
 
             foreach ($pendingDrafts as $draft) {
@@ -377,6 +393,19 @@ class SalarySheetController extends Controller
                     $this->recoveries->cancelSheet($draft, $user->id);
                     $draft->lines()->delete();
                     $draft->delete();
+
+                    continue;
+                }
+
+                $intersect = array_values(array_intersect($draftEmployeeIds, $allowed));
+                if ($intersect !== []) {
+                    \App\Models\AdvanceRecovery::query()
+                        ->where('salary_sheet_id', $draft->id)
+                        ->whereIn('employee_id', $intersect)
+                        ->where('status', 'planned')
+                        ->lockForUpdate()
+                        ->update(['status' => 'cancelled', 'amount' => 0]);
+                    $draft->lines()->whereIn('employee_id', $intersect)->delete();
                 }
             }
 
@@ -414,6 +443,13 @@ class SalarySheetController extends Controller
             $this->builder->settleAdvances($created, $user->id);
             $sheet = $created;
         });
+
+        if ($overlapError !== null) {
+            return response()->json([
+                'message' => $overlapError,
+                'errors' => ['overlap' => [$overlapError]],
+            ], 422);
+        }
 
         if ($reviewError !== null || ! $sheet) {
             return response()->json([
@@ -770,9 +806,15 @@ class SalarySheetController extends Controller
         $this->guard($request, $salarySheet);
 
         $title = $salarySheet->title;
-        $this->recoveries->cancelSheet($salarySheet, $request->user()->id);
-        $salarySheet->lines()->delete();
-        $salarySheet->delete();
+        DB::transaction(function () use ($salarySheet, $request): void {
+            $locked = SalarySheet::query()->whereKey($salarySheet->id)->lockForUpdate()->first();
+            if (! $locked) {
+                return;
+            }
+            $this->recoveries->reverseSheet($locked, $request->user()->id);
+            $locked->lines()->delete();
+            $locked->delete();
+        });
 
         $message = 'Salary request “'.$title.'” deleted.';
         if ($request->ajax() || $request->expectsJson()) {
@@ -1123,7 +1165,42 @@ class SalarySheetController extends Controller
         $this->authorizeAny('salary.decide');
         $this->guard($request, $sheet);
 
-        if (! $sheet->isPending()) {
+        $alreadyDecided = false;
+        $reviewMessage = null;
+
+        DB::transaction(function () use ($sheet, $status, $request, $reason, &$alreadyDecided, &$reviewMessage): void {
+            $locked = SalarySheet::query()->whereKey($sheet->id)->lockForUpdate()->firstOrFail();
+            if (! $locked->isPending()) {
+                $alreadyDecided = true;
+
+                return;
+            }
+
+            if ($status === 'approved' && ! $request->boolean('review_ok')) {
+                $locked->loadMissing('lines.employee');
+                $review = $locked->lines->filter(fn (SalarySheetLine $line) => (float) $line->net < 0);
+                if ($review->isNotEmpty()) {
+                    $names = $review->map(fn (SalarySheetLine $line) => $line->employee?->full_name ?: 'Employee')->implode(', ');
+                    $reviewMessage = 'Advance deduction exceeds payable salary for '.$names.'. Review the recovery amount before approving payroll.';
+
+                    return;
+                }
+            }
+
+            $locked->update([
+                'status' => $status,
+                'decided_by' => $request->user()->id,
+                'decided_at' => now(),
+                'decision_note' => $reason,
+            ]);
+            if ($status === 'approved') {
+                $this->builder->settleAdvances($locked, $request->user()->id);
+            } else {
+                $this->recoveries->cancelSheet($locked, $request->user()->id);
+            }
+        });
+
+        if ($alreadyDecided) {
             $message = 'This salary request is already decided.';
             if ($request->expectsJson()) {
                 return response()->json(['message' => $message], 422);
@@ -1132,34 +1209,15 @@ class SalarySheetController extends Controller
             return back()->withErrors(['status' => $message]);
         }
 
-        if ($status === 'approved') {
-            $sheet->loadMissing('lines.employee');
-            $review = $sheet->lines->filter(fn (SalarySheetLine $line) => (float) $line->net < 0);
-            if ($review->isNotEmpty() && ! $request->boolean('review_ok')) {
-                $names = $review->map(fn (SalarySheetLine $line) => $line->employee?->full_name ?: 'Employee')->implode(', ');
-                $message = 'Advance deduction exceeds payable salary for '.$names.'. Review the recovery amount before approving payroll.';
-                if ($request->expectsJson()) {
-                    return response()->json(['message' => $message, 'review' => true], 422);
-                }
-
-                return back()->withErrors(['status' => $message]);
+        if ($reviewMessage !== null) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $reviewMessage, 'review' => true], 422);
             }
+
+            return back()->withErrors(['status' => $reviewMessage]);
         }
 
-        DB::transaction(function () use ($sheet, $status, $request, $reason): void {
-            $sheet->update([
-                'status' => $status,
-                'decided_by' => $request->user()->id,
-                'decided_at' => now(),
-                'decision_note' => $reason,
-            ]);
-            if ($status === 'approved') {
-                $this->builder->settleAdvances($sheet, $request->user()->id);
-            } else {
-                $this->recoveries->cancelSheet($sheet, $request->user()->id);
-            }
-        });
-        $sheet->load(['author', 'decider']);
+        $sheet = $sheet->fresh(['author', 'decider']);
         $this->notify($sheet, $status, $request->user()->id);
 
         $message = $status === 'approved'

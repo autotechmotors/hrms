@@ -148,6 +148,9 @@ class SalarySheetBuilder
 
         $employee->loadMissing(['department.workHour', 'employeeType', 'workHour', 'shiftSpans']);
         $existing = is_array($line->breakdown) ? $line->breakdown : [];
+        if (! empty($existing['advances_manual_on_sheet'])) {
+            $advanceOverride = null;
+        }
         if ($pieceInput === null && $employee->isPieceSalary()) {
             $pieceInput = ['amount' => (float) ($existing['piece_amount'] ?? $line->earned)];
         }
@@ -160,6 +163,7 @@ class SalarySheetBuilder
             $pieceInput,
             $existing,
             $advanceOverride,
+            $line,
         );
         unset($payload['salary_sheet_id'], $payload['employee_id']);
         $line->update($payload);
@@ -189,6 +193,8 @@ class SalarySheetBuilder
             Carbon::parse($sheet->ends_on)->startOfDay(),
             $pieceInput,
             $existing,
+            null,
+            $line,
         );
         unset($payload['salary_sheet_id'], $payload['employee_id']);
         $line->update($payload);
@@ -263,7 +269,7 @@ class SalarySheetBuilder
      * @param  array<string, mixed>|null  $existingBreakdown
      * @return array<string, mixed>
      */
-    private function line(SalarySheet $sheet, Employee $employee, Carbon $from, Carbon $to, ?array $pieceInput = null, ?array $existingBreakdown = null, ?float $advanceOverride = null): array
+    private function line(SalarySheet $sheet, Employee $employee, Carbon $from, Carbon $to, ?array $pieceInput = null, ?array $existingBreakdown = null, ?float $advanceOverride = null, ?SalarySheetLine $existingLine = null): array
     {
         $isPiece = $employee->isPieceSalary();
         $pay = $this->pay->range($employee, $from, $to, $isPiece);
@@ -289,12 +295,25 @@ class SalarySheetBuilder
                 ->map(fn ($v) => round((float) $v, 2))
                 ->all();
             $partition = PayrollMath::computeAdvancePartition($activeAdvances, $from, $to, $reserved);
+            $defaultCut = round(min($partition['total_pending'], max(0.0, $payable)), 2);
+            $defaultRows = PayrollMath::allocateDeductionAcrossAdvances($partition['items'], $defaultCut);
+            $defaultsById = collect($defaultRows)->keyBy('advance_id');
+
             $advances = PayrollMath::allocateDeductionAcrossAdvances(
                 $partition['items'],
                 round(min(max(0.0, $advanceOverride), $partition['total_pending']), 2),
             );
+            foreach ($advances as $idx => $advRow) {
+                $advId = (int) ($advRow['advance_id'] ?? 0);
+                $trueDefault = isset($defaultsById[$advId])
+                    ? round((float) $defaultsById[$advId]['amount'], 2)
+                    : round((float) $advRow['amount'], 2);
+                $advances[$idx]['default_amount'] = $trueDefault;
+                $advances[$idx]['edited'] = abs((float) $advRow['amount'] - $trueDefault) > 0.001;
+                $advances[$idx]['manual'] = true;
+            }
         } else {
-            $advances = $this->recoveries->rowsForSheet($sheet, $employee, $from, $to, $payable);
+            $advances = $this->recoveries->rowsForSheet($sheet, $employee, $from, $to, $payable, $existingLine);
         }
 
         return $this->assembleLinePayload($sheet, $employee, $pay, $advances, $pieceInput, $existingBreakdown);
@@ -332,6 +351,9 @@ class SalarySheetBuilder
                 'advance_review' => $computedNet < 0,
             ];
             $net = $computedNet;
+            if (! empty($existingBreakdown['advances_manual_on_sheet'])) {
+                $breakdown['advances_manual_on_sheet'] = true;
+            }
             $adjust = $existingBreakdown['net_adjustment'] ?? null;
             if (is_array($adjust) && ($adjust['reason'] ?? '') !== '' && isset($adjust['to'])) {
                 $net = round((float) $adjust['to'], 2);

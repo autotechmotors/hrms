@@ -247,6 +247,10 @@
                             <span>Mark absent when there is no punch</span>
                         </label>
                         <label class="att-check">
+                            <input type="checkbox" name="holiday_sandwich_enabled" value="1" @checked(old('holiday_sandwich_enabled', $rule->holiday_sandwich_enabled ?? true))>
+                            <span>Holiday Sandwich Rule (mark intervening holidays/weekly offs as cutoff when absent both before and after)</span>
+                        </label>
+                        <label class="att-check">
                             <input type="checkbox" name="store_selfie" value="1" @checked(old('store_selfie', $rule->store_selfie))>
                             <span>Store the scan selfie on the attendance punch</span>
                         </label>

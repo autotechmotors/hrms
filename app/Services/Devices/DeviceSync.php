@@ -650,6 +650,27 @@ class DeviceSync
                 $jobs[$key] = [(int) $row->employee_id, $row->work_date->toDateString()];
             });
 
+        AttendanceSession::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', '>=', $fromDay->toDateString())
+            ->whereDate('work_date', '<=', $toDay->toDateString())
+            ->whereNull('out_at')
+            ->whereExists(function ($query): void {
+                $query->selectRaw('1')
+                    ->from('gate_passes')
+                    ->whereColumn('gate_passes.employee_id', 'attendance_sessions.employee_id')
+                    ->whereColumn('gate_passes.date', 'attendance_sessions.work_date')
+                    ->where('gate_passes.is_early_leave', true)
+                    ->whereIn('gate_passes.status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+                    ->whereNotNull('gate_passes.out_at')
+                    ->whereNull('gate_passes.in_at');
+            })
+            ->get(['employee_id', 'work_date'])
+            ->each(function (AttendanceSession $row) use (&$jobs): void {
+                $key = $row->employee_id.'|'.$row->work_date->toDateString();
+                $jobs[$key] = [(int) $row->employee_id, $row->work_date->toDateString()];
+            });
+
         if ($jobs === []) {
             return 0;
         }

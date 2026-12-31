@@ -20,7 +20,7 @@ The OUT date never decides the attendance date. Nothing is split at 12:00 AM.
 
 ## Pairing rules
 
-- Punches of the window D−2 … D+2 are ordered by time. Gate pass punches (`gate_pass_id`) are left out. A gate pass stays inside the session.
+- Punches of the window D−2 … D+2 are ordered by time. Gate pass punches (`gate_pass_id`) are left out. A return pass stays inside the session, so that let-out does not become the day’s Out. An approved early-leave machine let-out with no return closes the open session of that date, and `punch_out` is that let-out. If they come back the same day, the session stays open until a later ordinary Out.
 - Same-visit collapse is per device. An IN door scan and an OUT door scan a few seconds apart stay two punches. The IN door is always In. The OUT door is always Out.
 - An IN with no active session opens one. A second IN while one is active is a duplicate and is ignored.
 - An OUT closes the active session. An OUT with nothing active is an orphan and is ignored.

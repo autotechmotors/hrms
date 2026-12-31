@@ -145,6 +145,25 @@ class PayAccess
             || $user->hasPermission('employees.credentials');
     }
 
+    public static function canViewEmployeeCredentials(User $user): bool
+    {
+        return self::canEditEmployeeCredentials($user);
+    }
+
+    public static function canApplyAdvance(User $user): bool
+    {
+        if ($user->hasPermission('advances.manage') || $user->hasPermission('salary.manage')) {
+            return true;
+        }
+
+        if (self::staffLogin($user)) {
+            return false;
+        }
+
+        return $user->hasAnyPermission(['advances.view', 'advances.decide'])
+            && self::ownEmployeeId($user) !== null;
+    }
+
     public static function canKeepFiles(User $user, Employee $employee): bool
     {
         return self::canAddDocuments($user, $employee);

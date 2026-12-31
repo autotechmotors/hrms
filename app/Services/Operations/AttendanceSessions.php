@@ -7,6 +7,7 @@ use App\Models\AttendancePunch;
 use App\Models\AttendanceSession;
 use App\Models\Device;
 use App\Models\Employee;
+use App\Models\GatePass;
 use App\Services\Devices\DeviceSync;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -78,6 +79,7 @@ class AttendanceSessions
     {
         $day = Carbon::parse($date)->timezone(self::ZONE)->startOfDay();
         $found = $this->pair($employee, $day);
+        $found['sessions'] = $this->closeEarlyLeaveOuting($employee, $day, $found['sessions']);
 
         DB::transaction(function () use ($employee, $day, $found): void {
             AttendanceSession::query()
@@ -261,6 +263,89 @@ class AttendanceSessions
         }
 
         return ['sessions' => $mine, 'directions' => $directions];
+    }
+
+    /**
+     * An approved early-leave let-out with no return is that date's Out.
+     * Return-pass punches stay inside the session and do not close it.
+     *
+     * @param  list<array<string, mixed>>  $sessions
+     * @return list<array<string, mixed>>
+     */
+    protected function closeEarlyLeaveOuting(Employee $employee, Carbon $day, array $sessions): array
+    {
+        if ($sessions === []) {
+            return $sessions;
+        }
+
+        $lastIndex = array_key_last($sessions);
+        $last = $sessions[$lastIndex];
+        if (($last['out'] ?? null) !== null) {
+            return $sessions;
+        }
+
+        $pass = GatePass::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('date', $day->toDateString())
+            ->where('is_early_leave', true)
+            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+            ->whereNotNull('out_at')
+            ->whereNull('in_at')
+            ->orderByDesc('out_at')
+            ->first();
+        if (! $pass?->out_at) {
+            return $sessions;
+        }
+
+        $out = $pass->out_at->copy()->timezone(self::ZONE);
+        if ($out->lessThanOrEqualTo($last['in'])) {
+            return $sessions;
+        }
+
+        if ($this->returnedAfter($employee, $out, $day)) {
+            return $sessions;
+        }
+
+        $outPunch = AttendancePunch::query()
+            ->where('employee_id', $employee->id)
+            ->where('gate_pass_id', $pass->id)
+            ->where('direction', 'out')
+            ->orderBy('punched_at')
+            ->orderBy('id')
+            ->first();
+
+        $last['out'] = $out;
+        $last['minutes'] = max(0, (int) round($last['in']->diffInMinutes($out, true)));
+        $last['out_punch_id'] = $outPunch?->id;
+        $sessions[$lastIndex] = $last;
+
+        return $sessions;
+    }
+
+    /** A later ordinary entry on this date means they came back, so the day stays open. */
+    protected function returnedAfter(Employee $employee, Carbon $out, Carbon $day): bool
+    {
+        $later = AttendancePunch::query()
+            ->with('device:id,punch_role')
+            ->where('employee_id', $employee->id)
+            ->whereNull('gate_pass_id')
+            ->where('punched_at', '>', $out)
+            ->where('punched_at', '<', $day->copy()->addDay())
+            ->orderBy('punched_at')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($later as $punch) {
+            $role = $punch->device?->punch_role;
+            if ($role === Device::ROLE_OUT) {
+                continue;
+            }
+            if ($role === Device::ROLE_IN || $role === Device::ROLE_BOTH || $punch->direction === 'in') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

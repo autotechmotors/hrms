@@ -93,10 +93,7 @@ class AttendanceController extends Controller
                 'department_id' => $request->input('department_id'),
                 'status' => $status,
             ],
-            'rule' => $partial ? null : AttendanceRule::query()->firstOrCreate(
-                ['company_id' => $companyId],
-                ['grace_minutes' => 0, 'mark_absent_without_punch' => true, 'store_selfie' => true],
-            ),
+            'rule' => $partial ? null : AttendanceRule::forCompany($companyId),
             'canEdit' => $canEdit,
             'portraits' => $this->portraits($employees->getCollection()),
             'stamp' => $this->attendanceStamp($date, $scopedIds),
@@ -111,6 +108,7 @@ class AttendanceController extends Controller
             'half_day_minutes' => ['nullable', 'integer', 'min:1', 'max:1440'],
             'full_day_minutes' => ['nullable', 'integer', 'min:1', 'max:1440'],
             'mark_absent_without_punch' => ['nullable', 'boolean'],
+            'holiday_sandwich_enabled' => ['nullable', 'boolean'],
             'store_selfie' => ['nullable', 'boolean'],
         ]);
 
@@ -118,9 +116,10 @@ class AttendanceController extends Controller
             ['company_id' => $this->companyId()],
             [
                 'grace_minutes' => $data['grace_minutes'],
-                'half_day_minutes' => $data['half_day_minutes'] ?: null,
-                'full_day_minutes' => $data['full_day_minutes'] ?: null,
+                'half_day_minutes' => ! empty($data['half_day_minutes']) ? (int) $data['half_day_minutes'] : null,
+                'full_day_minutes' => ! empty($data['full_day_minutes']) ? (int) $data['full_day_minutes'] : null,
                 'mark_absent_without_punch' => $request->boolean('mark_absent_without_punch'),
+                'holiday_sandwich_enabled' => $request->boolean('holiday_sandwich_enabled'),
                 'store_selfie' => $request->boolean('store_selfie'),
             ],
         );
@@ -528,9 +527,25 @@ class AttendanceController extends Controller
             ->pluck('employee_id')
             ->map(fn ($id) => (int) $id);
 
+        $earlyOpen = AttendanceSession::query()
+            ->whereIn('employee_id', $ids)
+            ->whereDate('work_date', $workDate)
+            ->whereNull('out_at')
+            ->whereIn('employee_id', GatePass::query()
+                ->whereIn('employee_id', $ids)
+                ->whereDate('date', $workDate)
+                ->where('is_early_leave', true)
+                ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+                ->whereNotNull('out_at')
+                ->whereNull('in_at')
+                ->pluck('employee_id'))
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id);
+
         $todo = $dayIns->merge($punched)->unique()->diff($sessionIds)
             ->merge($punched->diff($hasDay))
             ->merge($emptyManual->intersect($punched))
+            ->merge($earlyOpen)
             ->unique()
             ->values();
 

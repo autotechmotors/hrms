@@ -88,8 +88,8 @@ class EmployeeHierarchyTreeTest extends TestCase
         $this->actingAsScoped($hr)
             ->get(route('employees.index', ['blocked' => 1, 'partial' => 1]))
             ->assertOk()
-            ->assertSee('data-copy="ATBLK1"', false)
-            ->assertDontSee('data-copy="ATMGR1"', false);
+            ->assertSee('data-copy="Employee ID: ATBLK1"', false)
+            ->assertDontSee('data-copy="Employee ID: ATMGR1"', false);
 
         $this->actingAsScoped($hr)
             ->get(route('employees.index'))
@@ -111,11 +111,11 @@ class EmployeeHierarchyTreeTest extends TestCase
             ->get(route('employees.index', ['department_id' => $deptB->id, 'role_id' => $managerRole->id, 'partial' => 1]))
             ->assertOk()
             ->assertSee('data-total="1"', false)
-            ->assertSee('data-copy="ATMGR2"', false)
+            ->assertSee('data-copy="Employee ID: ATMGR2"', false)
             ->assertSee('ATDIR1')
-            ->assertDontSee('data-copy="ATDIR1"', false)
-            ->assertDontSee('data-copy="ATMGR1"', false)
-            ->assertDontSee('data-copy="ATNOR1"', false);
+            ->assertDontSee('data-copy="Employee ID: ATDIR1"', false)
+            ->assertDontSee('data-copy="Employee ID: ATMGR1"', false)
+            ->assertDontSee('data-copy="Employee ID: ATNOR1"', false);
     }
 
     public function test_employee_list_renders_parent_column_without_image_and_assigned_tree_popup(): void

@@ -7,12 +7,13 @@ use App\Models\CompanySetting;
 use App\Models\Device;
 use App\Models\Employee;
 use App\Models\GatePass;
+use App\Models\OutDoorSyncFailure;
 use App\Services\Employees\InactivePunchBlocker;
 use App\Services\Operations\GatePassAccess;
 use App\Services\Operations\WorkHourResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class FaceAccess
 {
@@ -77,21 +78,14 @@ class FaceAccess
      * no longer matches. A later shift save replaces the earlier window; nothing
      * is queued for the old end time.
      */
-    public function refreshShiftDoor(Employee $employee): void
+    public function refreshShiftDoor(Employee $employee, string $trigger = 'realtime'): void
     {
         $fresh = Employee::query()->with(['workHour', 'department.workHour'])->find($employee->id);
         if (! $fresh || $fresh->is_blocked) {
             return;
         }
 
-        $allow = $this->allowsFace($fresh, now()->timezone('Asia/Kolkata'));
-        if ((bool) $fresh->out_door_closed === ! $allow) {
-            $this->sync($fresh);
-
-            return;
-        }
-
-        $this->syncNow($fresh);
+        $this->syncNow($fresh, null, $trigger);
     }
 
     public function refreshDepartmentShiftDoors(int $departmentId): void
@@ -107,10 +101,10 @@ class FaceAccess
             ->each(fn (Employee $employee) => $this->refreshShiftDoor($employee));
     }
 
-    public function syncNow(Employee $employee, ?Carbon $at = null): void
+    public function syncNow(Employee $employee, ?Carbon $at = null, string $trigger = 'realtime'): void
     {
         $this->forgetDoorState($employee);
-        $this->sync($employee, $at);
+        $this->sync($employee, $at, $trigger);
     }
 
     /**
@@ -128,7 +122,7 @@ class FaceAccess
                 continue;
             }
             try {
-                $this->syncNow($person);
+                $this->syncNow($person, null, 'scheduler');
                 $count++;
                 $failed = 0;
             } catch (\Throwable $exception) {
@@ -143,49 +137,69 @@ class FaceAccess
         return $count;
     }
 
-    public function sync(Employee $employee, ?Carbon $at = null): void
+    public function sync(Employee $employee, ?Carbon $at = null, string $trigger = 'scheduler'): void
     {
         if (app()->runningUnitTests()) {
             return;
         }
 
         $lock = Cache::lock('out-door-sync.'.$employee->id, 40);
-        $lock->block(15, function () use ($employee, $at): void {
-            $this->writeOut($employee, $at);
+        $lock->block(15, function () use ($employee, $at, $trigger): void {
+            $this->writeOut($employee, $at, false, $trigger);
         });
     }
 
-    private function writeOut(Employee $employee, ?Carbon $at = null, bool $retried = false): void
+    private function writeOut(Employee $employee, ?Carbon $at = null, bool $retried = false, string $trigger = 'scheduler'): void
     {
         $revision = (int) Cache::get('out-door-rev.'.$employee->id, 0);
         $employee = $employee->fresh(['workHour', 'department.workHour']) ?? $employee;
         $allow = $this->allowsFace($employee, $at ?? now()->timezone('Asia/Kolkata'));
         $devices = $this->gateTerminals((int) $employee->company_id);
         $failed = null;
+        $previous = $employee->out_door_closed ? 'closed' : 'open';
+        $nextStatus = $allow ? 'open' : 'closed';
 
         foreach ($devices as $device) {
             $key = 'face-pic.'.$device->id.'.'.$employee->id;
+            $seen = 'face-pic-seen.'.$device->id.'.'.$employee->id;
             $next = $allow ? '1' : '0';
-            if (Cache::get($key) === $next) {
+            $cached = Cache::get($key);
+            $confirmed = Cache::get($seen);
+            // Skip only when the last terminal read agrees. A stale write cache
+            // must not hide a door that never changed.
+            if ($cached === $next && $confirmed === $next && $trigger !== 'realtime') {
                 continue;
             }
             try {
-                $this->push->faceAccess($employee, $device, $allow);
-                Cache::put($key, $next, now()->addDays(2));
-                Log::info('OUT access updated', [
+                $this->pushOnce($employee, $device, $allow);
+                Cache::put($key, $next, now()->addMinutes(10));
+                Cache::put($seen, $next, now()->addMinutes(10));
+                $this->clearFailure((int) $employee->id, (int) $device->id);
+                OutDoorLog::write('OUT access updated', [
                     'employee_id' => $employee->id,
-                    'employee_code' => $employee->employee_code,
                     'device_id' => $device->id,
-                    'enabled' => $allow,
+                    'gate_pass_id' => OutDoorLog::currentPassId((int) $employee->id),
+                    'authorization_status' => $nextStatus,
+                    'trigger_source' => $trigger,
+                    'previous_access' => $previous,
+                    'new_access' => $nextStatus,
+                    'device_response' => 'ok',
+                    'retry_status' => $retried ? 'revision-retry' : 'none',
                 ]);
             } catch (\Throwable $exception) {
-                Log::warning('OUT access failed', [
+                OutDoorLog::write('OUT access failed', [
                     'employee_id' => $employee->id,
-                    'employee_code' => $employee->employee_code,
                     'device_id' => $device->id,
-                    'enabled' => $allow,
-                    'error' => $exception->getMessage(),
+                    'gate_pass_id' => OutDoorLog::currentPassId((int) $employee->id),
+                    'authorization_status' => $previous,
+                    'trigger_source' => $trigger,
+                    'previous_access' => $previous,
+                    'new_access' => $previous,
+                    'device_response' => 'failed',
+                    'failure_reason' => $exception->getMessage(),
+                    'retry_status' => 'queued',
                 ]);
+                $this->storeFailure($employee, $device, $trigger, $previous, $nextStatus, $exception->getMessage());
                 $failed = $exception;
             }
         }
@@ -200,7 +214,24 @@ class FaceAccess
         }
 
         if (! $retried && (int) Cache::get('out-door-rev.'.$employee->id, 0) !== $revision) {
-            $this->writeOut($employee, $at, true);
+            $this->writeOut($employee, $at, true, $trigger);
+        }
+    }
+
+    private function pushOnce(Employee $employee, Device $device, bool $allow): void
+    {
+        try {
+            $this->push->faceAccess($employee, $device, $allow);
+        } catch (\Throwable $exception) {
+            OutDoorLog::write('OUT access retry', [
+                'employee_id' => $employee->id,
+                'device_id' => $device->id,
+                'gate_pass_id' => OutDoorLog::currentPassId((int) $employee->id),
+                'trigger_source' => 'retry',
+                'failure_reason' => $exception->getMessage(),
+                'retry_status' => 'immediate',
+            ]);
+            $this->push->faceAccess($employee, $device, $allow);
         }
     }
 
@@ -298,7 +329,14 @@ class FaceAccess
                 Cache::put($key, '0', now()->addHours(6));
                 Cache::forget('face-in.'.$device->id.'.'.$employee->id);
                 Cache::forget('face-pic.'.$device->id.'.'.$employee->id);
-            } catch (\Throwable) {
+            } catch (\Throwable $exception) {
+                OutDoorLog::write('Blocked employee hold failed', [
+                    'employee_id' => $employee->id,
+                    'device_id' => $device->id,
+                    'trigger_source' => 'scheduler',
+                    'failure_reason' => $exception->getMessage(),
+                    'retry_status' => 'next-minute',
+                ]);
                 $failed++;
             }
         }
@@ -333,7 +371,7 @@ class FaceAccess
     public function forgetDoorState(Employee $employee): void
     {
         foreach ($this->allTerminals((int) $employee->company_id) as $device) {
-            foreach (['face-block.', 'face-in.', 'face-pic.'] as $prefix) {
+            foreach (['face-block.', 'face-in.', 'face-pic.', 'face-pic-seen.'] as $prefix) {
                 Cache::forget($prefix.$device->id.'.'.$employee->id);
             }
         }
@@ -389,7 +427,8 @@ class FaceAccess
             $this->holdBlocked($employee);
         });
         $now = now()->timezone('Asia/Kolkata');
-        $ids = $this->doorSyncIds($now);
+        $retryIds = $this->retryIds();
+        $ids = $this->doorSyncIds($now)->merge($retryIds)->unique()->values();
         $count = 0;
         $failed = 0;
         // One person the terminal refuses must not leave everyone after them locked.
@@ -397,9 +436,9 @@ class FaceAccess
         $syncOne = function (Employee $employee, bool $force = false) use (&$count, &$failed): bool {
             try {
                 if ($force) {
-                    $this->syncNow($employee);
+                    $this->syncNow($employee, null, 'scheduler');
                 } else {
-                    $this->sync($employee);
+                    $this->sync($employee, null, 'scheduler');
                 }
                 $count++;
                 $failed = 0;
@@ -412,7 +451,9 @@ class FaceAccess
         };
         // Open or close the due OUT people before the slow block-list read.
         if ($ids->isNotEmpty()) {
-            Employee::query()->whereIn('id', $ids)->where('is_blocked', false)->orderBy('id')->each($syncOne);
+            Employee::query()->whereIn('id', $ids)->where('is_blocked', false)->orderBy('id')->each(
+                fn (Employee $employee) => $syncOne($employee, true)
+            );
         }
 
         $this->outRewriteIds = [];
@@ -473,7 +514,7 @@ class FaceAccess
                     return;
                 }
                 $allow = $this->allowsFace($pass->employee, $at);
-                if ((bool) $pass->employee->out_door_closed === ! $allow) {
+                if (! $this->needsDoorWrite($pass->employee, $allow)) {
                     return;
                 }
                 $ids->push((int) $pass->employee_id);
@@ -495,13 +536,54 @@ class FaceAccess
             ->orderBy('id')
             ->each(function (Employee $employee) use ($at, $ids): void {
                 $allow = $this->allowsFace($employee, $at);
-                if ((bool) $employee->out_door_closed === ! $allow) {
+                if (! $this->needsDoorWrite($employee, $allow)) {
                     return;
                 }
                 $ids->push((int) $employee->id);
             });
 
         return $ids->unique()->filter()->values();
+    }
+
+    public function needsDoorWrite(Employee $employee, bool $allow): bool
+    {
+        if ((bool) $employee->out_door_closed !== ! $allow) {
+            return true;
+        }
+
+        $want = $allow ? '1' : '0';
+        foreach ($this->gateTerminals((int) $employee->company_id) as $device) {
+            $seen = Cache::get('face-pic-seen.'.$device->id.'.'.$employee->id);
+            $cached = Cache::get('face-pic.'.$device->id.'.'.$employee->id);
+            if ($seen !== null && (string) $seen !== $want) {
+                return true;
+            }
+            if ($cached !== null && (string) $cached !== $want) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, int>
+     */
+    public function retryIds(): \Illuminate\Support\Collection
+    {
+        if (! Schema::hasTable('out_door_sync_failures')) {
+            return collect();
+        }
+
+        return OutDoorSyncFailure::query()
+            ->where(function ($query): void {
+                $query->whereNull('next_retry_at')->orWhere('next_retry_at', '<=', now());
+            })
+            ->orderBy('id')
+            ->pluck('employee_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
     }
 
     /**
@@ -622,14 +704,47 @@ class FaceAccess
      */
     private function readTypes(Device $device): ?array
     {
-        try {
-            return $this->events->userTypes(
-                $device->terminalHost(),
-                $device->terminalUsername(),
-                $device->terminalPassword(),
-            );
-        } catch (\Throwable) {
+        $lock = Cache::lock('out-door-device-read.'.$device->id, 90);
+        if (! $lock->get()) {
+            OutDoorLog::write('OUT block list read skipped', [
+                'device_id' => $device->id,
+                'trigger_source' => 'scheduler',
+                'failure_reason' => 'Another OUT block-list read is still running.',
+                'retry_status' => 'next-minute',
+            ]);
+
             return null;
+        }
+
+        try {
+            try {
+                return $this->events->userTypes(
+                    $device->terminalHost(),
+                    $device->terminalUsername(),
+                    $device->terminalPassword(),
+                );
+            } catch (\Throwable $first) {
+                usleep(800000);
+                try {
+                    return $this->events->userTypes(
+                        $device->terminalHost(),
+                        $device->terminalUsername(),
+                        $device->terminalPassword(),
+                    );
+                } catch (\Throwable $exception) {
+                    OutDoorLog::write('OUT block list read failed', [
+                        'device_id' => $device->id,
+                        'trigger_source' => 'scheduler',
+                        'device_response' => 'failed',
+                        'failure_reason' => $exception->getMessage(),
+                        'retry_status' => 'next-minute',
+                    ]);
+
+                    return null;
+                }
+            }
+        } finally {
+            $lock->release();
         }
     }
 
@@ -647,7 +762,12 @@ class FaceAccess
                 continue;
             }
             $prefix = $door === 'in' ? 'face-in.' : 'face-pic.';
-            Cache::put($prefix.$device->id.'.'.$id, $type === 'blackList' ? '0' : '1', now()->addDays(2));
+            $value = $type === 'blackList' ? '0' : '1';
+            Cache::put($prefix.$device->id.'.'.$id, $value, now()->addMinutes(10));
+            if ($door === 'out') {
+                Cache::put('face-pic-seen.'.$device->id.'.'.$id, $value, now()->addMinutes(10));
+            }
+            Cache::put('faces.reflect-at', now()->timestamp, now()->addMinutes(10));
         }
     }
 
@@ -675,5 +795,40 @@ class FaceAccess
         }
 
         return ! (bool) $employee->out_lock_enforced;
+    }
+
+    private function storeFailure(Employee $employee, Device $device, string $trigger, string $previous, string $desired, string $reason): void
+    {
+        if (! Schema::hasTable('out_door_sync_failures')) {
+            return;
+        }
+
+        $row = OutDoorSyncFailure::query()->firstOrNew([
+            'employee_id' => $employee->id,
+            'device_id' => $device->id,
+        ]);
+        $row->fill([
+            'gate_pass_id' => OutDoorLog::currentPassId((int) $employee->id),
+            'trigger_source' => $trigger,
+            'previous_status' => $previous,
+            'desired_status' => $desired,
+            'attempts' => $row->exists ? ((int) $row->attempts + 1) : 1,
+            'failure_reason' => $reason,
+            'next_retry_at' => now()->addMinute(),
+        ])->save();
+    }
+
+    private function clearFailure(int $employeeId, int $deviceId): void
+    {
+        if (! Schema::hasTable('out_door_sync_failures')) {
+            return;
+        }
+
+        OutDoorSyncFailure::query()
+            ->where('employee_id', $employeeId)
+            ->where(function ($query) use ($deviceId): void {
+                $query->where('device_id', $deviceId)->orWhereNull('device_id');
+            })
+            ->delete();
     }
 }

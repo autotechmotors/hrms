@@ -212,6 +212,7 @@ class BankController extends Controller
         $this->authorizeBank();
         $companyId = $this->companyId();
 
+        $singleLegacyInput = $request->has('salary_sheet_id') && ! $request->has('salary_sheet_ids');
         $ids = $this->requestedSheetIds($request, false)->all();
         $request->merge(['salary_sheet_ids' => $ids]);
         $data = $request->validate([
@@ -251,7 +252,11 @@ class BankController extends Controller
                 ? 'Nobody on the selected sheets has a positive net with an active bank account. Review zero or negative pay before preparing a file.'
                 : 'Nobody on the selected sheets has an active bank account. Add payout accounts, then prepare the file.';
 
-            return back()->withErrors(['salary_sheet_ids' => $message])->withInput();
+            $errorKey = $singleLegacyInput
+                ? 'salary_sheet_id'
+                : 'salary_sheet_ids';
+
+            return back()->withErrors([$errorKey => $message])->withInput();
         }
 
         DB::transaction(function () use ($companyId, $orderedSheets, $data, $account, $summary): void {

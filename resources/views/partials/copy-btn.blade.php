@@ -2,11 +2,13 @@
     $text = $text ?? null;
     $aria = $aria ?? ($text ?? 'Copy');
     $class = $class ?? '';
+    $toast = $toast ?? null;
 @endphp
 <button
     type="button"
     class="copy-btn {{ $text ? 'has-label' : '' }} {{ $class }}"
     data-copy="{{ $value }}"
+    @if($toast) data-copy-toast="{{ $toast }}" @endif
     aria-label="{{ $aria }}"
     title="{{ $aria }}"
 >

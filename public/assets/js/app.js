@@ -878,7 +878,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 label.textContent = 'Copied';
             }
             if (window.toast) {
-                window.toast('Copied', 'ok', 1600);
+                window.toast(btn.getAttribute('data-copy-toast') || 'Copied', 'ok', 2000);
             }
             setTimeout(() => {
                 if (label) label.textContent = original;

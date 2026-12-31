@@ -66,8 +66,11 @@ class PayWorkflowGapsTest extends TestCase
         (require base_path('database/migrations/2026_12_29_100000_grant_self_service_to_staff_roles.php'))->up();
         $login = $login->fresh();
 
-        $this->actingAsScoped($login)->postJson(route('advances.store'), ['employee_id' => $mine->id, 'title' => 'Own', 'amount' => 300])->assertOk();
-        $this->actingAsScoped($login)->get(route('advances.index'))->assertOk();
+        $this->actingAsScoped($login)->postJson(route('advances.store'), ['employee_id' => $mine->id, 'title' => 'Own', 'amount' => 300])->assertForbidden();
+        $this->actingAsScoped($login)->get(route('advances.index'))
+            ->assertOk()
+            ->assertDontSee('id="adCreate"', false)
+            ->assertDontSee('id="adEditModal"', false);
         $this->actingAsScoped($login)->get(route('advances.records.show', $mine))->assertOk();
         $this->actingAsScoped($login)->get(route('advances.records.show', $other))->assertNotFound();
         $this->actingAsScoped($login)->get(route('salary-sheets.index'))->assertOk();

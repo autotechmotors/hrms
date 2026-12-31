@@ -142,6 +142,7 @@ class GatePassHoursTest extends TestCase
         $day = app(AttendanceCalculator::class)->recalculate($employee, Carbon::parse('2026-11-06', 'Asia/Kolkata'));
         $this->assertSame('half_day', $day->status);
         $this->assertSame(480, $day->minutes_worked);
+        $this->assertSame('17:00:00', $day->punch_out);
     }
 
     public function test_expire_command_revokes_machine_and_notifies_still_out(): void

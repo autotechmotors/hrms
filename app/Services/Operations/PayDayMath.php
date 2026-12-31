@@ -22,6 +22,8 @@ class PayDayMath
     public function __construct(
         private readonly WorkHourResolver $hours,
         private readonly AttendanceSessions $sessions,
+        private readonly HolidaySandwichEvaluator $sandwich,
+        private readonly WorkCalendarResolver $calendar,
     ) {}
 
     /**
@@ -214,6 +216,8 @@ class PayDayMath
 
         $start = Carbon::parse($from)->startOfDay();
         $end = Carbon::parse($to)->startOfDay();
+        $scanStart = $start->copy()->subDays(HolidaySandwichEvaluator::MAX_SCAN_DAYS);
+        $scanEnd = $end->copy()->addDays(HolidaySandwichEvaluator::MAX_SCAN_DAYS);
         $employeeIds = $employees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         $companyIds = $employees->pluck('company_id')->unique()->filter()->map(fn ($id) => (int) $id)->values()->all();
 
@@ -221,19 +225,24 @@ class PayDayMath
 
         $attendanceByEmployee = AttendanceDay::query()
             ->whereIn('employee_id', $employeeIds)
-            ->whereDate('work_date', '>=', $start)
-            ->whereDate('work_date', '<=', $end)
+            ->whereDate('work_date', '>=', $scanStart)
+            ->whereDate('work_date', '<=', $scanEnd)
             ->get()
             ->groupBy('employee_id')
             ->map(fn (Collection $rows) => $rows->keyBy(fn (AttendanceDay $day) => $day->work_date->toDateString()));
 
-        $sessionsByEmployee = $this->sessions->forBatchRange($employees, $start, $end, $attendanceByEmployee);
+        $rangeAttendanceByEmployee = $attendanceByEmployee->map(
+            fn (Collection $days) => $days->filter(
+                fn (AttendanceDay $day, string $dateKey) => $dateKey >= $start->toDateString() && $dateKey <= $end->toDateString()
+            )
+        );
+        $sessionsByEmployee = $this->sessions->forBatchRange($employees, $start, $end, $rangeAttendanceByEmployee);
 
         $leavesByEmployee = LeaveRequest::query()
             ->whereIn('employee_id', $employeeIds)
             ->where('status', 'approved')
-            ->whereDate('starts_on', '<=', $end)
-            ->whereDate('ends_on', '>=', $start)
+            ->whereDate('starts_on', '<=', $scanEnd)
+            ->whereDate('ends_on', '>=', $scanStart)
             ->with('leaveType')
             ->get()
             ->groupBy('employee_id');
@@ -241,16 +250,16 @@ class PayDayMath
         $publicByCompany = Holiday::query()
             ->whereIn('company_id', $companyIds)
             ->whereIn('kind', ['public', 'cutoff'])
-            ->whereDate('holiday_date', '>=', $start)
-            ->whereDate('holiday_date', '<=', $end)
+            ->whereDate('holiday_date', '>=', $scanStart)
+            ->whereDate('holiday_date', '<=', $scanEnd)
             ->get()
             ->groupBy('company_id')
             ->map(fn (Collection $rows) => $rows->keyBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString()));
 
         $ownByEmployee = EmployeeHoliday::query()
             ->whereIn('employee_id', $employeeIds)
-            ->whereDate('holiday_date', '>=', $start)
-            ->whereDate('holiday_date', '<=', $end)
+            ->whereDate('holiday_date', '>=', $scanStart)
+            ->whereDate('holiday_date', '<=', $scanEnd)
             ->get()
             ->groupBy('employee_id')
             ->map(fn (Collection $rows) => $rows->keyBy(fn (EmployeeHoliday $holiday) => $holiday->holiday_date->toDateString()));
@@ -265,28 +274,29 @@ class PayDayMath
             ->groupBy('employee_id')
             ->map(fn (Collection $rows) => $rows->groupBy(fn (GatePass $pass) => $pass->date->toDateString()));
 
-        $rostersByEmployee = ShiftRoster::query()
+        $allRostersByEmployee = ShiftRoster::query()
             ->whereIn('employee_id', $employeeIds)
-            ->where('is_off', false)
-            ->whereDate('work_date', '>=', $start)
-            ->whereDate('work_date', '<=', $end)
+            ->whereDate('work_date', '>=', $scanStart)
+            ->whereDate('work_date', '<=', $scanEnd)
             ->with('shift')
             ->get()
             ->groupBy('employee_id')
             ->map(fn (Collection $rows) => $rows->keyBy(fn (ShiftRoster $roster) => $roster->work_date->toDateString()));
 
-        $graceByCompany = AttendanceRule::query()
+        $rostersByEmployee = $allRostersByEmployee->map(
+            fn (Collection $rows) => $rows->filter(fn (ShiftRoster $roster) => ! $roster->is_off)
+        );
+
+        $rulesByCompany = AttendanceRule::query()
             ->whereIn('company_id', $companyIds)
-            ->pluck('grace_minutes', 'company_id');
+            ->get()
+            ->keyBy('company_id');
         foreach ($companyIds as $cid) {
-            if (! $graceByCompany->has($cid)) {
-                $rule = AttendanceRule::query()->firstOrCreate(
-                    ['company_id' => $cid],
-                    ['grace_minutes' => 0, 'mark_absent_without_punch' => true],
-                );
-                $graceByCompany->put($cid, (int) $rule->grace_minutes);
+            if (! $rulesByCompany->has($cid)) {
+                $rulesByCompany->put($cid, AttendanceRule::forCompany((int) $cid));
             }
         }
+        $graceByCompany = $rulesByCompany->map(fn (AttendanceRule $rule) => (int) $rule->grace_minutes);
 
         $salariesByEmployee = EmployeeSalary::query()
             ->whereIn('employee_id', $employeeIds)
@@ -302,6 +312,8 @@ class PayDayMath
             'own_holidays' => $ownByEmployee,
             'gate_passes' => $gatePassesByEmployee,
             'rosters' => $rostersByEmployee,
+            'all_rosters' => $allRostersByEmployee,
+            'rules' => $rulesByCompany,
             'grace' => $graceByCompany,
             'salaries' => $salariesByEmployee,
         ];
@@ -351,37 +363,44 @@ class PayDayMath
             $ownHolidays = $preloaded['own_holidays']->get($empId) ?? collect();
             $gatePasses = $preloaded['gate_passes']->get($empId) ?? collect();
             $rosters = $preloaded['rosters']->get($empId) ?? collect();
-            $grace = (int) ($preloaded['grace']->get($companyId) ?? 0);
+            $allRosters = $preloaded['all_rosters']->get($empId) ?? $rosters;
+            $rule = $preloaded['rules']->get($companyId);
+            $grace = (int) ($preloaded['grace']->get($companyId) ?? ($rule?->grace_minutes ?? 0));
             $salaries = $preloaded['salaries']->get($empId) ?? collect();
         } else {
+            $scanStart = $start->copy()->subDays(HolidaySandwichEvaluator::MAX_SCAN_DAYS);
+            $scanEnd = $end->copy()->addDays(HolidaySandwichEvaluator::MAX_SCAN_DAYS);
             $attendance = AttendanceDay::query()
                 ->where('employee_id', $employee->id)
-                ->whereDate('work_date', '>=', $start)
-                ->whereDate('work_date', '<=', $end)
+                ->whereDate('work_date', '>=', $scanStart)
+                ->whereDate('work_date', '<=', $scanEnd)
                 ->get()
                 ->keyBy(fn (AttendanceDay $day) => $day->work_date->toDateString());
-            $sessionsByDay = $this->sessions->forRange($employee, $start, $end, $attendance);
+            $rangeAttendance = $attendance->filter(
+                fn (AttendanceDay $day, string $dateKey) => $dateKey >= $start->toDateString() && $dateKey <= $end->toDateString()
+            );
+            $sessionsByDay = $this->sessions->forRange($employee, $start, $end, $rangeAttendance);
 
             $leaves = LeaveRequest::query()
                 ->where('employee_id', $employee->id)
                 ->where('status', 'approved')
-                ->whereDate('starts_on', '<=', $end)
-                ->whereDate('ends_on', '>=', $start)
+                ->whereDate('starts_on', '<=', $scanEnd)
+                ->whereDate('ends_on', '>=', $scanStart)
                 ->with('leaveType')
                 ->get();
 
             $publicHolidays = Holiday::query()
                 ->where('company_id', $employee->company_id)
                 ->whereIn('kind', ['public', 'cutoff'])
-                ->whereDate('holiday_date', '>=', $start)
-                ->whereDate('holiday_date', '<=', $end)
+                ->whereDate('holiday_date', '>=', $scanStart)
+                ->whereDate('holiday_date', '<=', $scanEnd)
                 ->get()
                 ->keyBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString());
 
             $ownHolidays = EmployeeHoliday::query()
                 ->where('employee_id', $employee->id)
-                ->whereDate('holiday_date', '>=', $start)
-                ->whereDate('holiday_date', '<=', $end)
+                ->whereDate('holiday_date', '>=', $scanStart)
+                ->whereDate('holiday_date', '<=', $scanEnd)
                 ->get()
                 ->keyBy(fn (EmployeeHoliday $holiday) => $holiday->holiday_date->toDateString());
 
@@ -394,19 +413,17 @@ class PayDayMath
                 ->get()
                 ->groupBy(fn (GatePass $pass) => $pass->date->toDateString());
 
-            $rosters = ShiftRoster::query()
+            $allRosters = ShiftRoster::query()
                 ->where('employee_id', $employee->id)
-                ->where('is_off', false)
-                ->whereDate('work_date', '>=', $start)
-                ->whereDate('work_date', '<=', $end)
+                ->whereDate('work_date', '>=', $scanStart)
+                ->whereDate('work_date', '<=', $scanEnd)
                 ->with('shift')
                 ->get()
                 ->keyBy(fn (ShiftRoster $roster) => $roster->work_date->toDateString());
+            $rosters = $allRosters->filter(fn (ShiftRoster $roster) => ! $roster->is_off);
 
-            $grace = (int) AttendanceRule::query()->firstOrCreate(
-                ['company_id' => $employee->company_id],
-                ['grace_minutes' => 0, 'mark_absent_without_punch' => true],
-            )->grace_minutes;
+            $rule = AttendanceRule::forCompany((int) $employee->company_id);
+            $grace = (int) $rule->grace_minutes;
 
             $salaries = EmployeeSalary::query()
                 ->where('employee_id', $employee->id)
@@ -434,6 +451,20 @@ class PayDayMath
         $monthlyUsed = null;
         $sameSalary = true;
 
+        $payableFrom = $this->payableFrom($employee, $salaries);
+        $sandwichContext = [
+            'holiday_sandwich_enabled' => (bool) ($rule?->holiday_sandwich_enabled ?? true),
+            'mark_absent_without_punch' => (bool) ($rule?->mark_absent_without_punch ?? true),
+            'eval_from' => $start->toDateString(),
+            'eval_to' => $end->toDateString(),
+            'payable_from' => $payableFrom,
+            'attendance' => $attendance,
+            'leaves' => $leaves,
+            'public_holidays' => $publicHolidays,
+            'own_holidays' => $ownHolidays,
+            'rosters' => $allRosters,
+        ];
+
         $cursor = $start->copy();
         while ($cursor->lte($end)) {
             $key = $cursor->toDateString();
@@ -447,20 +478,28 @@ class PayDayMath
             // Day order: before pay-start → BJ; else no salary on date → NS; else holiday/leave/Sunday/attendance.
             // Pay-start is the earlier of joining date and the first salary effective_from, so a salary
             // started on 01 Oct is counted from that day even if joining was stored later by mistake.
-            $payableFrom = $this->payableFrom($employee, $salaries);
             $beforeJoin = $payableFrom !== null && $key < $payableFrom;
             $leave = $this->leaveOn($leaves, $cursor);
             $companyHoliday = $publicHolidays->get($key);
             $ownHoliday = $ownHolidays->get($key);
+            $rosterRow = $allRosters->get($key);
+            $isOffDay = $this->sundayOff($employee, $cursor)
+                || (bool) $rosterRow?->is_off
+                || (! $rosterRow && ! $this->calendar->isWorkingDay((int) $employee->company_id, $cursor));
+
             $kind = 'working';
             if ($beforeJoin) {
                 $kind = 'before_join';
             } elseif ($ownHoliday || ($companyHoliday && $companyHoliday->kind !== 'cutoff')) {
-                $kind = 'holiday';
+                $kind = $this->sandwich->isSandwiched($employee, $cursor, $sandwichContext)
+                    ? 'holiday_sandwich'
+                    : 'holiday';
             } elseif ($companyHoliday && $companyHoliday->kind === 'cutoff') {
                 $kind = 'holiday_cutoff';
             } elseif ($leave) {
                 $kind = $leave->leaveType?->is_paid ? 'paid_leave' : 'unpaid_leave';
+            } elseif ($isOffDay && $this->sandwich->isSandwiched($employee, $cursor, $sandwichContext)) {
+                $kind = 'weekly_off_sandwich';
             }
 
             $daySessions = $sessionsByDay->get($key, collect());
@@ -468,6 +507,11 @@ class PayDayMath
             $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly, $daySessions, $dayPasses);
             if ($kind === 'before_join') {
                 $cell['grid']['holiday'] = 'Before pay start'.($payableFrom ? ' · '.$payableFrom : '');
+            } elseif ($kind === 'holiday_sandwich') {
+                $label = $companyHoliday ? $companyHoliday->name : ($ownHoliday?->name ?: 'Personal');
+                $cell['grid']['holiday'] = 'Holiday sandwich · '.$label.' · unpaid cutoff';
+            } elseif ($kind === 'weekly_off_sandwich') {
+                $cell['grid']['holiday'] = 'Weekly off sandwich · unpaid cutoff';
             } elseif ($companyHoliday && $kind === 'holiday_cutoff') {
                 $cell['grid']['holiday'] = 'Company holiday · '.$companyHoliday->name.' · cutoff';
             } elseif ($companyHoliday) {
@@ -644,15 +688,30 @@ class PayDayMath
             ];
         }
 
-        if ($kind === 'holiday_cutoff') {
+        if ($kind === 'holiday_cutoff' || $kind === 'holiday_sandwich') {
             $grid['status'] = 'H';
+            $grid['absence'] = 1;
+            $reason = $kind === 'holiday_sandwich' ? 'holiday sandwich cutoff' : 'holiday cutoff';
+
+            return [
+                'day_pay' => $dayPay,
+                'net' => 0.0,
+                'cutoff' => $dayPay,
+                'cuts' => [$this->cut($day, $window['label'], $in, $out, 0, $dayPay, $reason)],
+                'grid' => $grid,
+            ];
+        }
+
+        if ($kind === 'weekly_off_sandwich') {
+            $grid['status'] = $this->sundayOff($employee, $day) ? 'N' : 'H';
+            $grid['window'] = $this->sundayOff($employee, $day) ? 'Sunday off' : 'Weekly off';
             $grid['absence'] = 1;
 
             return [
                 'day_pay' => $dayPay,
                 'net' => 0.0,
                 'cutoff' => $dayPay,
-                'cuts' => [$this->cut($day, $window['label'], $in, $out, 0, $dayPay, 'holiday cutoff')],
+                'cuts' => [$this->cut($day, $grid['window'], $in, $out, 0, $dayPay, 'weekly off sandwich cutoff')],
                 'grid' => $grid,
             ];
         }

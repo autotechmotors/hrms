@@ -5,11 +5,11 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\AttendancePunch;
+use App\Models\AttendanceRule;
 use App\Models\AttendanceSession;
 use App\Models\CompanySetting;
 use App\Models\Employee;
 use App\Services\Devices\DeviceSync;
-use App\Services\Devices\FaceAccess;
 use App\Services\Devices\HikvisionAttendance;
 use Carbon\Carbon;
 use App\Services\Devices\OutLockPause;
@@ -69,6 +69,7 @@ class SettingController extends Controller
 
         $data = [
             'setting' => $setting,
+            'attendanceRule' => AttendanceRule::forCompany($this->companyId()),
             'company' => \App\Models\Company::query()->find($this->companyId()),
             'idle' => $idle,
             'blocker' => $blocker,
@@ -129,6 +130,7 @@ class SettingController extends Controller
             'block_inactive_enabled' => ['sometimes', 'boolean'],
             'block_inactive_days' => ['required', 'integer', 'min:1', 'max:365'],
             'out_inactive_minutes' => ['required', 'integer', 'min:0', 'max:240'],
+            'holiday_sandwich_enabled' => ['sometimes', 'boolean'],
             'hikvision_public_ips' => ['nullable', 'array', 'max:20'],
             'hikvision_public_ips.*' => ['nullable', 'string', 'max:64'],
         ]);
@@ -149,11 +151,15 @@ class SettingController extends Controller
             'hikvision_public_ips' => $publicIps,
         ]);
 
-        $doors = app(\App\Services\GatePass\OutDoorAuthorizationService::class);
-        $due = app(FaceAccess::class)->doorSyncIds();
-        if ($due->isNotEmpty()) {
-            $doors->syncEmployees($due->all(), true);
+        if ($request->boolean('holiday_sandwich_present')) {
+            $rule = AttendanceRule::forCompany($setting->company_id);
+            $rule->update([
+                'holiday_sandwich_enabled' => $request->boolean('holiday_sandwich_enabled'),
+            ]);
         }
+
+        $doors = app(\App\Services\GatePass\OutDoorAuthorizationService::class);
+        $doors->syncEmployees($doors->pauseAffectedIds((int) $setting->company_id), true);
 
         $blocked = $setting->block_inactive_enabled
             ? $blocker->apply($setting->company_id)
