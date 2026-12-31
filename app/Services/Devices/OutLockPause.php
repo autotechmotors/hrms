@@ -5,12 +5,13 @@ namespace App\Services\Devices;
 use App\Models\CompanySetting;
 use App\Models\Employee;
 use App\Models\User;
+use App\Services\GatePass\OutDoorAuthorizationService;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 class OutLockPause
 {
-    public function __construct(private readonly FaceAccess $faces) {}
+    public function __construct(private readonly OutDoorAuthorizationService $doors) {}
 
     public function companyPaused(int $companyId): bool
     {
@@ -64,7 +65,7 @@ class OutLockPause
             if ($scope === 'one') {
                 $employee = $this->employee($companyId, $actor, $employeeId);
                 $employee->update(['out_lock_enforced' => false]);
-                $this->faces->syncNow($employee->fresh());
+                $this->doors->syncEmployee($employee->fresh(), true);
 
                 return $this->state($companyId, $actor, __('OUT lock is paused again for :name.', [
                     'name' => $employee->full_name,
@@ -72,17 +73,11 @@ class OutLockPause
             }
 
             $setting->update(['out_lock_paused' => true]);
-            $changed = Employee::query()
-                ->where('company_id', $companyId)
-                ->where(function ($query): void {
-                    $query->where('out_lock_enforced', true)->orWhere('out_door_closed', true);
-                })
-                ->pluck('id');
             Employee::query()
                 ->where('company_id', $companyId)
                 ->where('out_lock_enforced', true)
                 ->update(['out_lock_enforced' => false]);
-            $this->faces->syncPeople($changed);
+            $this->doors->syncEmployees($this->doors->pauseAffectedIds($companyId), true);
 
             return $this->state($companyId, $actor, __('OUT lock is paused, so an IN does not close the OUT door.'));
         }
@@ -93,7 +88,7 @@ class OutLockPause
                 ->where('company_id', $companyId)
                 ->where('out_lock_enforced', true)
                 ->update(['out_lock_enforced' => false]);
-            $this->faces->syncPeople($this->faces->doorSyncIds());
+            $this->doors->syncEmployees($this->doors->pauseAffectedIds($companyId), true);
 
             return $this->state($companyId, $actor, __('OUT lock is on again for every employee.'));
         }
@@ -101,7 +96,7 @@ class OutLockPause
         $employee = $this->employee($companyId, $actor, $employeeId);
         $setting->update(['out_lock_paused' => true]);
         $employee->update(['out_lock_enforced' => true]);
-        $this->faces->syncNow($employee->fresh());
+        $this->doors->syncEmployee($employee->fresh(), true);
 
         return $this->state($companyId, $actor, __('OUT lock is on for :name. Everyone else stays paused.', [
             'name' => $employee->full_name,

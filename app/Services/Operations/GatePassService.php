@@ -31,8 +31,8 @@ class GatePassService
 
         $auto = $this->shouldAutoApprove($actor, $self, $forEmployee, $isSelf, $settings);
 
-        return DB::transaction(function () use ($actor, $forEmployee, $data, $auto, $early) {
-            $pass = GatePass::query()->create([
+        $pass = DB::transaction(function () use ($actor, $forEmployee, $data, $auto, $early) {
+            return GatePass::query()->create([
                 'company_id' => $forEmployee->company_id,
                 'number' => GatePass::generateNumber(),
                 'employee_id' => $forEmployee->id,
@@ -52,16 +52,17 @@ class GatePassService
                 'machine_status' => 'none',
                 'machine_note' => $auto ? null : 'Waiting for parent approval. OUT machine stays closed.',
             ]);
-
-            if ($auto) {
-                $this->access->grant($pass);
-                $this->notify($pass->fresh(), 'approved');
-            } else {
-                $this->notify($pass, 'requested');
-            }
-
-            return $pass->fresh(['employee.department', 'decider', 'creator']);
         });
+
+        if ($auto) {
+            $this->access->grant($pass);
+            $this->notify($pass->fresh(), 'approved');
+        } else {
+            app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($forEmployee, true);
+            $this->notify($pass, 'requested');
+        }
+
+        return $pass->fresh(['employee.department', 'decider', 'creator']);
     }
 
     public function willAutoApprove(User $actor, Employee $for): bool
@@ -78,14 +79,16 @@ class GatePassService
     public function approve(GatePass $pass, User $actor, bool $noCutoff = false): GatePass
     {
         $this->assertCanDecide($pass, $actor);
-        $pass->update([
-            'no_cutoff' => ! $pass->isOfficeWork() && $noCutoff,
-            'status' => GatePass::STATUS_APPROVED,
-            'decided_by' => $actor->id,
-            'decided_at' => now(),
-            'decision_note' => null,
-            'expires_at' => $pass->expiresAtFromOut(),
-        ]);
+        DB::transaction(function () use ($pass, $actor, $noCutoff): void {
+            $pass->update([
+                'no_cutoff' => ! $pass->isOfficeWork() && $noCutoff,
+                'status' => GatePass::STATUS_APPROVED,
+                'decided_by' => $actor->id,
+                'decided_at' => now(),
+                'decision_note' => null,
+                'expires_at' => $pass->expiresAtFromOut(),
+            ]);
+        });
 
         $pass = $this->access->grant($pass->fresh(['employee.department', 'decider']));
         $this->notify($pass, 'approved');
@@ -122,14 +125,16 @@ class GatePassService
             throw ValidationException::withMessages(['decision_note' => 'Add a reject reason. The employee is notified and the OUT machine stays closed.']);
         }
 
-        $pass->update([
-            'status' => GatePass::STATUS_REJECTED,
-            'decided_by' => $actor->id,
-            'decided_at' => now(),
-            'decision_note' => $note,
-            'machine_status' => 'revoked',
-            'machine_note' => 'Rejected. OUT machine was not opened. '.$note,
-        ]);
+        DB::transaction(function () use ($pass, $actor, $note): void {
+            $pass->update([
+                'status' => GatePass::STATUS_REJECTED,
+                'decided_by' => $actor->id,
+                'decided_at' => now(),
+                'decision_note' => $note,
+                'machine_status' => 'revoked',
+                'machine_note' => 'Rejected. OUT machine was not opened. '.$note,
+            ]);
+        });
 
         $pass = $this->access->revoke($pass->fresh(['employee.department', 'decider']), 'Rejected. OUT machine was not opened. '.$note);
         $this->notify($pass, 'rejected');
@@ -151,15 +156,17 @@ class GatePassService
 
         $minutes = (int) $data['duration_minutes'];
         $wasApproved = $pass->isApproved();
-        $pass->update([
-            'out_time' => $data['out_time'],
-            'duration_minutes' => $minutes,
-            'is_early_leave' => $early,
-            'work_type' => $data['work_type'] === GatePass::WORK_OFFICE ? GatePass::WORK_OFFICE : GatePass::WORK_PERSONAL,
-            'no_cutoff' => $data['work_type'] !== GatePass::WORK_OFFICE && $pass->no_cutoff,
-            'reason' => $data['reason'],
-            'expires_at' => GatePass::calculateExpiresAt($pass->date->toDateString(), $data['out_time'], $minutes),
-        ]);
+        DB::transaction(function () use ($pass, $data, $minutes, $early): void {
+            $pass->update([
+                'out_time' => $data['out_time'],
+                'duration_minutes' => $minutes,
+                'is_early_leave' => $early,
+                'work_type' => $data['work_type'] === GatePass::WORK_OFFICE ? GatePass::WORK_OFFICE : GatePass::WORK_PERSONAL,
+                'no_cutoff' => $data['work_type'] !== GatePass::WORK_OFFICE && $pass->no_cutoff,
+                'reason' => $data['reason'],
+                'expires_at' => GatePass::calculateExpiresAt($pass->date->toDateString(), $data['out_time'], $minutes),
+            ]);
+        });
 
         $pass = $pass->fresh(['employee.department', 'decider', 'creator']);
         if ($wasApproved) {
@@ -172,6 +179,8 @@ class GatePassService
             if ($pass->employee) {
                 app(AttendanceCalculator::class)->recalculate($pass->employee, $pass->date->copy()->timezone('Asia/Kolkata'));
             }
+        } elseif ($pass->employee) {
+            app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($pass->employee, true);
         }
 
         return $pass->fresh(['employee.department', 'decider', 'creator']);
@@ -184,14 +193,16 @@ class GatePassService
         }
 
         $note = trim((string) $note);
-        $pass->update([
-            'status' => GatePass::STATUS_CANCELLED,
-            'decided_by' => $actor->id,
-            'decided_at' => now(),
-            'decision_note' => $note !== '' ? $note : 'Cancelled by Super Admin.',
-            'machine_status' => 'revoked',
-            'machine_note' => 'Cancelled. OUT machine access removed.',
-        ]);
+        DB::transaction(function () use ($pass, $actor, $note): void {
+            $pass->update([
+                'status' => GatePass::STATUS_CANCELLED,
+                'decided_by' => $actor->id,
+                'decided_at' => now(),
+                'decision_note' => $note !== '' ? $note : 'Cancelled by Super Admin.',
+                'machine_status' => 'revoked',
+                'machine_note' => 'Cancelled. OUT machine access removed.',
+            ]);
+        });
 
         $pass = $this->access->revoke($pass->fresh(['employee.department', 'decider']), 'Cancelled. OUT machine access removed.');
         if ($pass->employee) {
@@ -210,14 +221,17 @@ class GatePassService
 
         $employee = $pass->employee;
         $date = $pass->date?->copy();
-        if ($pass->isApproved() || $pass->isActive() || $pass->machine_status === 'ready' || $pass->machine_status === 'queued') {
+        $shouldRevoke = $pass->isApproved() || $pass->isActive() || $pass->machine_status === 'ready' || $pass->machine_status === 'queued';
+
+        DB::transaction(function () use ($pass): void {
+            $pass->delete();
+        });
+
+        if ($shouldRevoke) {
             $this->access->revoke($pass, 'Deleted. OUT machine access removed.');
         }
-
-        $pass->delete();
-
         if ($employee) {
-            app(\App\Services\Devices\FaceAccess::class)->syncNow($employee->fresh());
+            app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($employee->fresh(), true);
             if ($date) {
                 app(AttendanceCalculator::class)->recalculate($employee, $date->timezone('Asia/Kolkata'));
             }

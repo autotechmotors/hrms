@@ -149,10 +149,10 @@ class SettingController extends Controller
             'hikvision_public_ips' => $publicIps,
         ]);
 
-        $faces = app(FaceAccess::class);
-        $due = $faces->doorSyncIds();
+        $doors = app(\App\Services\GatePass\OutDoorAuthorizationService::class);
+        $due = app(FaceAccess::class)->doorSyncIds();
         if ($due->isNotEmpty()) {
-            $faces->syncPeople(Employee::query()->whereIn('id', $due)->orderBy('id')->get());
+            $doors->syncEmployees($due->all(), true);
         }
 
         $blocked = $setting->block_inactive_enabled

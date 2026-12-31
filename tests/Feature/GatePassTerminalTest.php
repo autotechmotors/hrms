@@ -190,7 +190,11 @@ class GatePassTerminalTest extends TestCase
 
     public function test_a_terminal_that_does_not_answer_does_not_stop_approval_or_expiry(): void
     {
-        $this->mock(FaceAccess::class)->shouldReceive('sync')->andThrow(new RuntimeException('The office link to the face terminal is not running.'));
+        $this->mock(FaceAccess::class, function ($mock): void {
+            $mock->shouldReceive('syncNow')->andThrow(new RuntimeException('The office link to the face terminal is not running.'));
+            $mock->shouldReceive('refreshShiftDoor')->andThrow(new RuntimeException('The office link to the face terminal is not running.'));
+            $mock->shouldReceive('sync')->andThrow(new RuntimeException('The office link to the face terminal is not running.'));
+        });
         $admin = $this->makeUser('hr-admin', $this->org['company']);
         $employee = $this->makeEmployee($this->org, 'OFF1');
         $pending = $this->pass($employee, ['status' => 'pending', 'out_time' => '11:00:00', 'expires_at' => '2026-12-28 12:00:00']);

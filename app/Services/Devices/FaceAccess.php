@@ -130,6 +130,16 @@ class FaceAccess
             return;
         }
 
+        $lock = Cache::lock('out-door-sync.'.$employee->id, 40);
+        $lock->block(15, function () use ($employee, $at): void {
+            $this->writeOut($employee, $at);
+        });
+    }
+
+    private function writeOut(Employee $employee, ?Carbon $at = null, bool $retried = false): void
+    {
+        $revision = (int) Cache::get('out-door-rev.'.$employee->id, 0);
+        $employee = $employee->fresh(['workHour', 'department.workHour']) ?? $employee;
         $allow = $this->allowsFace($employee, $at ?? now()->timezone('Asia/Kolkata'));
         $devices = $this->gateTerminals((int) $employee->company_id);
         $failed = null;
@@ -168,6 +178,10 @@ class FaceAccess
         $closed = ! $allow;
         if ((bool) $employee->out_door_closed !== $closed) {
             $employee->update(['out_door_closed' => $closed]);
+        }
+
+        if (! $retried && (int) Cache::get('out-door-rev.'.$employee->id, 0) !== $revision) {
+            $this->writeOut($employee, $at, true);
         }
     }
 

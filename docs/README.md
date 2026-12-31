@@ -77,6 +77,7 @@ Start at `docs/prompts/HRMS-SYSTEM.md`. Then open only the module file for the s
 | `devices` | `TERMINALS.md` | Device hub (Hikvision) |
 | `devices` | `IN-OUT-MACHINES.md` | IN and OUT door wiring, which scans count, and what must not change |
 | `devices` | `OUT-ENABLE-TIMING.md` | When OUT opens from Minutes before out, for the shift end and a gate pass |
+| `devices` | `OUT-DOOR-REALTIME.md` | Immediate OUT rewrite after a pass, shift, or Pause OUT lock save |
 | `devices` | `MISSING-PUNCH-SYNC.md` | Settings sync: machine scans missing in HRMS, date range |
 | `reports` | `ANALYTICS.md` | Reports |
 | `bank` | `TRANSFERS.md` | Bank accounts and transfer batches |

@@ -77,7 +77,7 @@ class GatePassAccess
     private function syncDoor(Employee $employee): bool
     {
         try {
-            app(FaceAccess::class)->syncNow($employee->fresh());
+            app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($employee->fresh(), true);
 
             return true;
         } catch (\Throwable $exception) {
@@ -114,16 +114,18 @@ class GatePassAccess
             }
         }
 
-        $pass->update([
-            'machine_status' => 'revoked',
-            'machine_note' => $why,
-        ]);
+        if ($pass->exists) {
+            $pass->update([
+                'machine_status' => 'revoked',
+                'machine_note' => $why,
+            ]);
+        }
 
         if ($employee) {
             $this->syncDoor($employee);
         }
 
-        return $pass->fresh();
+        return $pass->exists ? ($pass->fresh() ?? $pass) : $pass;
     }
 
     public function authorized(Employee $employee, Carbon $at): ?GatePass

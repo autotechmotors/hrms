@@ -293,7 +293,7 @@ class EmployeeController extends Controller
         $this->hours->saveForEmployee($employee, $times);
         $employee->unsetRelation('workHour');
         $employee->load(['department.workHour', 'workHour']);
-        app(FaceAccess::class)->refreshShiftDoor($employee);
+        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($employee);
 
         return response()->json([
             'message' => 'Working times saved for '.$employee->full_name.'.',
@@ -469,7 +469,7 @@ class EmployeeController extends Controller
         if ($times) {
             $this->hours->saveForEmployee($employee, $times);
         }
-        app(FaceAccess::class)->refreshShiftDoor($employee);
+        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($employee);
 
         [$flash, $message] = $this->terminalMessage($employee, true);
         $returnTo = $this->resolveEmployeesReturnUrl($request, $request->input('return_to'));

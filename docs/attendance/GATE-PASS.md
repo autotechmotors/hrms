@@ -15,7 +15,7 @@ People → Gate Pass. A pass is personal work or office work. Office work is fac
 8. An outing with no return (an early leave, or a person who did not come back) ends with that day. The next day’s IN is a normal IN, not the return.
 9. A terminal that does not answer does not undo an approval or stop other passes from expiring. `faces:sync` tries again.
 
-`faces:sync` reads the terminal block list. A block HRMS already holds (the shift lock) is not treated as a hand block, so the out window and an approved pass can open it. A block made on the terminal while HRMS had OUT open, at a time the rule would allow exit, stays closed until it is opened by hand. The minute job opens OUT for an approved pass from Minutes before out before its out time. It also corrects a saved OUT switch that no longer matches the shift window or Pause OUT lock. Approve, cancel, delete, and Settings write that one person at once and do not wait for the next minute.
+`faces:sync` reads the terminal block list. A block HRMS already holds (the shift lock) is not treated as a hand block, so the out window and an approved pass can open it. A block made on the terminal while HRMS had OUT open, at a time the rule would allow exit, stays closed until it is opened by hand. The minute job opens OUT for an approved pass from Minutes before out before its out time. It also corrects a saved OUT switch that no longer matches the shift window or Pause OUT lock. Save, approve, reject, cancel, delete, pending edit, and Settings write that one person after the commit and do not wait for the next minute.
 
 `gate_passes.manage` sets the default duration and the longest duration, from 15 minutes to 24 hours.
 
