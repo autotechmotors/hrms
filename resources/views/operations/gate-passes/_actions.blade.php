@@ -3,11 +3,14 @@
     $canEdit = $actor->canEditGatePass($row);
     $canDelete = $actor->canDeleteGatePass($row);
     $canCancel = $actor->canCancelGatePass($row);
-    $canDecideRow = ($decide ?? true)
-        && ($canDecide ?? false)
+    $canApproveRow = ($decide ?? true)
         && $row->isPending()
         && $row->employee
-        && $actor->canDecideGatePassFor($row->employee);
+        && $actor->canApproveGatePassFor($row->employee);
+    $canRejectRow = ($decide ?? true)
+        && $row->isPending()
+        && $row->employee
+        && $actor->canRejectGatePassFor($row->employee);
     $canCutoff = ! $row->isOfficeWork()
         && ($row->isApproved() || $row->status === \App\Models\GatePass::STATUS_EXPIRED)
         && $row->employee
@@ -19,13 +22,15 @@
         ? __('Delete :number and close OUT machine access? This cannot be undone.', ['number' => $row->number])
         : __('Delete :number? This cannot be undone.', ['number' => $row->number]);
 @endphp
-@if($canDecideRow || $canCutoff || $canEdit || $canDelete || $canCancel)
+@if($canApproveRow || $canRejectRow || $canCutoff || $canEdit || $canDelete || $canCancel)
     <div class="{{ $wrap }}">
         @if($canCutoff)
             <button class="{{ $bar ? 'act-btn act-btn-light' : 'btn sm' }}" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="change" data-action="{{ route('gate-passes.cutoff', $row) }}" data-preview="{{ route('gate-passes.cutoff.preview', $row) }}" data-personal="1" data-no-cutoff="{{ $row->no_cutoff ? 1 : 0 }}" data-name="{{ $row->employee?->full_name }}">{{ $row->no_cutoff ? __('No cutoff') : __('Cutoff') }}</button>
         @endif
-        @if($canDecideRow)
+        @if($canApproveRow)
             <button class="btn sm pr" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="approve" data-action="{{ route('gate-passes.approve', $row) }}" data-preview="{{ route('gate-passes.cutoff.preview', $row) }}" data-personal="{{ $row->isOfficeWork() ? 0 : 1 }}" data-name="{{ $row->employee?->full_name }}">{{ __('Approve') }}</button>
+        @endif
+        @if($canRejectRow)
             <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#gateRejectModal" data-action="{{ route('gate-passes.reject', $row) }}" data-name="{{ $row->employee?->full_name }}">{{ __('Reject') }}</button>
         @endif
         @if($canEdit)

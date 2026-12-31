@@ -1,11 +1,13 @@
 # OUT enable timing
 
-Settings **Minutes before out** (`company_settings.out_inactive_minutes`) is the only buffer. Do not add a second field.
+Settings **Minutes before out** (`company_settings.out_inactive_minutes`) is the company fallback. Hours & pay can save a department value on `department_work_hours.out_inactive_minutes`. Blank uses the company value. The employee’s assigned department is the one that counts.
 
 OUT opens at:
 
-- shift end minus those minutes, using that person’s own day or night window
+- shift end minus that department buffer, using that person’s own day or night window
 - an approved gate pass out time minus those same minutes
+
+If the pass is saved when the out time is already here, already past, or inside the buffer, OUT opens on that save. A later out time opens at out time minus the buffer. The pass still ends at `expires_at`.
 
 A 19:30 shift with 10 minutes opens at 19:20. A 12:10 pass with 10 minutes opens at 12:00. Night 21:00–06:00 with 10 minutes opens at 05:50. The pass still expires at its own end time.
 

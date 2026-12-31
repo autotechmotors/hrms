@@ -20,6 +20,7 @@
     $logo = asset('assets/images/logo-full.png');
     $companyName = $workspaceCompany->name ?? config('app.name');
     $canDecide = $canDecide ?? false;
+    $canReject = $canReject ?? $canDecide;
 @endphp
 
 @push('styles')
@@ -141,13 +142,15 @@
         $canDeletePass = auth()->user()->canDeleteGatePass($gatePass);
         $canCancelPass = auth()->user()->canCancelGatePass($gatePass);
     @endphp
-    @if($canDecide || $usable || $canEditPass || $canDeletePass || $canCancelPass)
-        <div class="page-actions-bar {{ $canDecide ? 'pass-bar-decide' : 'pass-bar-usable' }}">
+    @if($canDecide || $canReject || $usable || $canEditPass || $canDeletePass || $canCancelPass)
+        <div class="page-actions-bar {{ ($canDecide || $canReject) ? 'pass-bar-decide' : 'pass-bar-usable' }}">
             @if($canDecide)
                 <button class="act-btn act-btn-success" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="approve" data-action="{{ route('gate-passes.approve', $gatePass) }}" data-preview="{{ route('gate-passes.cutoff.preview', $gatePass) }}" data-personal="{{ $gatePass->isOfficeWork() ? 0 : 1 }}" data-name="{{ $employee?->full_name }}">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
                     Approve
                 </button>
+            @endif
+            @if($canReject)
                 <form method="post" action="{{ route('gate-passes.reject', $gatePass) }}" data-confirm="{{ __('Reject this Gate Pass? The employee is notified and the OUT machine stays closed.') }}" data-live="1" class="gp-show-reject">
                     @csrf
                     <input type="text" name="decision_note" class="pass-reject-note" required minlength="3" maxlength="500" placeholder="{{ __('Reject reason') }}" value="{{ old('decision_note') }}">
@@ -156,7 +159,8 @@
                         Reject
                     </button>
                 </form>
-            @else
+            @endif
+            @if(! $canDecide && ! $canReject)
                 <button type="button" class="act-btn act-btn-primary" onclick="window.print()">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
                     Download PDF

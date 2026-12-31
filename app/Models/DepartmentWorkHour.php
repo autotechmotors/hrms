@@ -31,6 +31,7 @@ class DepartmentWorkHour extends Model
         'night_weekday_break_end',
         'night_sunday_break_start',
         'night_sunday_break_end',
+        'out_inactive_minutes',
     ];
 
     protected function casts(): array
@@ -39,6 +40,7 @@ class DepartmentWorkHour extends Model
             'hours_per_day' => 'decimal:2',
             'works_sunday' => 'boolean',
             'night_works_sunday' => 'boolean',
+            'out_inactive_minutes' => 'integer',
         ];
     }
 

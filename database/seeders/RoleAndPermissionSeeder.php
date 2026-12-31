@@ -36,7 +36,11 @@ class RoleAndPermissionSeeder extends Seeder
             $all = Permission::query()->pluck('id', 'slug');
 
             $this->role('Super Admin', 'super-admin', true, true, $all->values()->all(), false, true);
-            $this->role('HR Admin', 'hr-admin', true, false, $all->values()->all(), false, true);
+            $this->role('HR Admin', 'hr-admin', true, false, $all->except([
+                'gate_passes.edit',
+                'gate_passes.cancel',
+                'gate_passes.delete',
+            ])->values()->all(), false, true);
             $this->role('Payroll Admin', 'payroll-admin', true, true, $all->only([
                 'dashboard.view', 'profile.view', 'employees.view', 'org_chart.view', 'employee_notes.view',
                 'documents.view', 'employee_bank.view', 'bank_accounts.view', 'bank.view',

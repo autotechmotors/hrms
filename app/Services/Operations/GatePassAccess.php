@@ -133,6 +133,7 @@ class GatePassAccess
         $at = $at->copy()->timezone('Asia/Kolkata');
 
         return GatePass::query()
+            ->with(['employee.department.workHour'])
             ->where('employee_id', $employee->id)
             ->where('status', GatePass::STATUS_APPROVED)
             ->where('expires_at', '>', $at)
@@ -149,7 +150,30 @@ class GatePassAccess
         $time = strlen((string) $pass->out_time) === 5 ? $pass->out_time.':00' : (string) $pass->out_time;
         $start = Carbon::parse($pass->date->toDateString().' '.$time, 'Asia/Kolkata');
 
-        return $start->subMinutes($this->leadMinutes((int) $pass->company_id));
+        $pass->loadMissing('employee');
+        $lead = $pass->employee
+            ? $this->leadMinutesFor($pass->employee)
+            : $this->leadMinutes((int) $pass->company_id);
+
+        return $start->subMinutes($lead);
+    }
+
+    public function outStartsAt(GatePass $pass): Carbon
+    {
+        $time = strlen((string) $pass->out_time) === 5 ? $pass->out_time.':00' : (string) $pass->out_time;
+
+        return Carbon::parse($pass->date->toDateString().' '.$time, 'Asia/Kolkata');
+    }
+
+    /** Open now when the out time is here, already past, or inside the buffer. */
+    public function shouldActivateNow(GatePass $pass, ?Carbon $at = null): bool
+    {
+        $at = ($at ?? now())->copy()->timezone('Asia/Kolkata');
+        if (! $pass->isApproved() || ! $pass->expires_at || $pass->expires_at->lte($at)) {
+            return false;
+        }
+
+        return $at->greaterThanOrEqualTo($this->opensAt($pass));
     }
 
     public function openOuting(Employee $employee): ?GatePass
@@ -202,7 +226,7 @@ class GatePassAccess
             $end->addDay();
         }
 
-        return $at->greaterThanOrEqualTo($end->copy()->subMinutes($this->leadMinutes((int) $employee->company_id)));
+        return $at->greaterThanOrEqualTo($end->copy()->subMinutes($this->leadMinutesFor($employee)));
     }
 
     public function leadMinutes(int $companyId): int
@@ -210,6 +234,17 @@ class GatePassAccess
         $saved = CompanySetting::query()->where('company_id', $companyId)->value('out_inactive_minutes');
         if ($saved === null) {
             return self::OUT_LEAD_MINUTES;
+        }
+
+        return max(0, min(240, (int) $saved));
+    }
+
+    public function leadMinutesFor(Employee $employee): int
+    {
+        $employee->loadMissing('department.workHour');
+        $saved = $employee->department?->workHour?->out_inactive_minutes;
+        if ($saved === null || $saved === '') {
+            return $this->leadMinutes((int) $employee->company_id);
         }
 
         return max(0, min(240, (int) $saved));

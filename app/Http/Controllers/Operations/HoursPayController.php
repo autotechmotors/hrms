@@ -85,6 +85,7 @@ class HoursPayController extends Controller
                     'night_sunday_break_start' => $this->hours->clockOrEmpty($window?->night_sunday_break_start),
                     'night_sunday_break_end' => $this->hours->clockOrEmpty($window?->night_sunday_break_end),
                     'night_works_sunday' => (bool) $window?->night_works_sunday,
+                    'out_inactive_minutes' => $window?->out_inactive_minutes,
                 ];
             });
 
@@ -113,7 +114,7 @@ class HoursPayController extends Controller
             404
         );
 
-        $data = $this->windowInput($request) + $this->daySundayInput($request) + $this->nightSundayInput($request);
+        $data = $this->windowInput($request) + $this->daySundayInput($request) + $this->nightSundayInput($request) + $this->departmentBufferInput($request);
         $hours = $this->hours->hoursFromWindow($data['weekday_start'], $data['weekday_end']);
 
         $row = DepartmentWorkHour::query()->updateOrCreate(
@@ -403,6 +404,24 @@ class HoursPayController extends Controller
         $times = array_merge($times, $this->breakPair($request, 'night_weekday_break_start', 'night_weekday_break_end', $times['night_weekday_start'], $times['night_weekday_end'], 'night_weekday_break_end', 'Night Monday to Saturday break'));
 
         return $times;
+    }
+
+    /**
+     * Blank keeps the company Minutes before out. A number is this department’s buffer.
+     *
+     * @return array{out_inactive_minutes: int|null}
+     */
+    private function departmentBufferInput(Request $request): array
+    {
+        if (! $request->exists('out_inactive_minutes') || $request->input('out_inactive_minutes') === '' || $request->input('out_inactive_minutes') === null) {
+            return ['out_inactive_minutes' => null];
+        }
+
+        $data = $request->validate([
+            'out_inactive_minutes' => ['integer', 'min:0', 'max:240'],
+        ]);
+
+        return ['out_inactive_minutes' => (int) $data['out_inactive_minutes']];
     }
 
     /**

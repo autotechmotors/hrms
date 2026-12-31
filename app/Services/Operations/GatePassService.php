@@ -27,11 +27,13 @@ class GatePassService
         }
 
         $this->expireDue();
-        $this->assertNoDuplicate($forEmployee, $settings);
 
         $auto = $this->shouldAutoApprove($actor, $self, $forEmployee, $isSelf, $settings);
 
-        $pass = DB::transaction(function () use ($actor, $forEmployee, $data, $auto, $early) {
+        $pass = DB::transaction(function () use ($actor, $forEmployee, $data, $auto, $early, $settings) {
+            Employee::query()->whereKey($forEmployee->id)->lockForUpdate()->first();
+            $this->assertNoDuplicate($forEmployee, $settings);
+
             return GatePass::query()->create([
                 'company_id' => $forEmployee->company_id,
                 'number' => GatePass::generateNumber(),
@@ -78,7 +80,7 @@ class GatePassService
      */
     public function approve(GatePass $pass, User $actor, bool $noCutoff = false): GatePass
     {
-        $this->assertCanDecide($pass, $actor);
+        $this->assertCanApprove($pass, $actor);
         DB::transaction(function () use ($pass, $actor, $noCutoff): void {
             $pass->update([
                 'no_cutoff' => ! $pass->isOfficeWork() && $noCutoff,
@@ -119,7 +121,7 @@ class GatePassService
 
     public function reject(GatePass $pass, User $actor, ?string $note = null): GatePass
     {
-        $this->assertCanDecide($pass, $actor);
+        $this->assertCanReject($pass, $actor);
         $note = trim((string) $note);
         if ($note === '') {
             throw ValidationException::withMessages(['decision_note' => 'Add a reject reason. The employee is notified and the OUT machine stays closed.']);
@@ -198,7 +200,7 @@ class GatePassService
                 'status' => GatePass::STATUS_CANCELLED,
                 'decided_by' => $actor->id,
                 'decided_at' => now(),
-                'decision_note' => $note !== '' ? $note : 'Cancelled by Super Admin.',
+                'decision_note' => $note !== '' ? $note : 'Cancelled.',
                 'machine_status' => 'revoked',
                 'machine_note' => 'Cancelled. OUT machine access removed.',
             ]);
@@ -314,22 +316,39 @@ class GatePassService
 
     protected function assertNoDuplicate(Employee $employee, GatePassSetting $settings): void
     {
-        if (GatePass::query()->forEmployees([$employee->id])->pending()->exists()) {
-            throw ValidationException::withMessages(['date' => 'A pending Gate Pass request already exists for this employee.']);
-        }
+        $blocking = GatePass::query()
+            ->forEmployees([$employee->id])
+            ->where(function ($query): void {
+                $query->pending()->orWhere(fn ($active) => $active->active());
+            })
+            ->exists();
 
-        if ($settings->prevent_duplicate_active && GatePass::query()->forEmployees([$employee->id])->active()->exists()) {
-            throw ValidationException::withMessages(['date' => 'This employee already has an active Gate Pass.']);
+        if ($blocking) {
+            throw ValidationException::withMessages([
+                'date' => 'You already have an active or pending Gate Pass. Please wait until it is completed, cancelled or rejected.',
+            ]);
         }
     }
 
-    protected function assertCanDecide(GatePass $pass, User $actor): void
+    protected function assertCanApprove(GatePass $pass, User $actor): void
+    {
+        $pass->loadMissing('employee');
+        $this->assertPendingDecision($pass, $pass->employee !== null && $actor->canApproveGatePassFor($pass->employee));
+    }
+
+    protected function assertCanReject(GatePass $pass, User $actor): void
+    {
+        $pass->loadMissing('employee');
+        $this->assertPendingDecision($pass, $pass->employee !== null && $actor->canRejectGatePassFor($pass->employee));
+    }
+
+    protected function assertPendingDecision(GatePass $pass, bool $allowed): void
     {
         if (! $pass->isPending()) {
             throw ValidationException::withMessages(['status' => 'Only pending Gate Passes can be decided.']);
         }
 
-        if (! $pass->employee || ! $actor->canDecideGatePassFor($pass->employee)) {
+        if (! $pass->employee || ! $allowed) {
             throw ValidationException::withMessages(['status' => 'You are not authorized to perform this action.']);
         }
     }

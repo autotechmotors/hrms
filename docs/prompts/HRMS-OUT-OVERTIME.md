@@ -4,7 +4,7 @@ Use this with `docs/prompts/HRMS-PAY-DAYS.md`. That file still owns Sunday off, 
 
 Read `docs/prompts/HRMS-LIVE-UI.md`, `docs/attendance/REGISTER.md`, `docs/attendance/GATE-PASS.md`, and `docs/salary/SHEETS.md` first.
 
-The OUT window is already `company_settings.out_inactive_minutes`, labelled “Minutes before out” on `/settings`. Do not add a second field. Punch photos are `attendance_punches.image` through `AttendancePunch::imageUri()`. A pass links by `gate_pass_id`.
+The company OUT window is `company_settings.out_inactive_minutes`, labelled “Minutes before out” on `/settings`. A department can override that number on Hours & pay. Blank keeps the company value. See `docs/devices/OUT-ENABLE-TIMING.md`. Punch photos are `attendance_punches.image` through `AttendancePunch::imageUri()`. A pass links by `gate_pass_id`.
 
 ## Attendance table
 

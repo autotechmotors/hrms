@@ -73,7 +73,9 @@ class GatePassController extends Controller
                 'today' => $request->boolean('today'),
             ],
             'canCreate' => $user->hasPermission('gate_passes.create'),
-            'canDecide' => $user->hasPermission('gate_passes.decide')
+            'canDecide' => $user->hasPermission('gate_passes.approve')
+                || $user->hasPermission('gate_passes.reject')
+                || $user->hasPermission('gate_passes.decide')
                 || $user->hasPermission('gate_passes.manage')
                 || ($user->employee && $user->employee->managedEmployeeIds()->isNotEmpty()),
             'canManage' => $user->hasPermission('gate_passes.manage'),
@@ -167,7 +169,10 @@ class GatePassController extends Controller
             'gatePass' => $gatePass,
             'canDecide' => $gatePass->isPending()
                 && $gatePass->employee
-                && $user->canDecideGatePassFor($gatePass->employee),
+                && $user->canApproveGatePassFor($gatePass->employee),
+            'canReject' => $gatePass->isPending()
+                && $gatePass->employee
+                && $user->canRejectGatePassFor($gatePass->employee),
         ]);
     }
 
@@ -194,7 +199,7 @@ class GatePassController extends Controller
         $this->authorizeAny('gate_passes.view');
         $this->assertVisible($gatePass);
         $gatePass->loadMissing('employee.department');
-        abort_unless($gatePass->employee && $request->user()->canDecideGatePassFor($gatePass->employee), 403);
+        abort_unless($gatePass->employee && $request->user()->canApproveGatePassFor($gatePass->employee), 403);
 
         return response()->json($cutoff->preview($gatePass));
     }

@@ -1,10 +1,12 @@
 # Real-time OUT door
 
-OUT authorization is one calculation: latest shift, Minutes before out, approved gate pass, Pause OUT lock, block, and a hand-closed OUT switch. `app/Services/GatePass/OutDoorAuthorizationService.php` owns that write.
+OUT authorization is one calculation: latest shift, the department Minutes before out (company value when the department is blank), approved gate pass, Pause OUT lock, block, and a hand-closed OUT switch. `app/Services/GatePass/OutDoorAuthorizationService.php` owns that write. A missed OUT from an earlier day still counts as inside, so today’s empty row does not open the door by mistake.
 
 A Gate Pass save, approve, reject, cancel, delete, or pending edit writes the door after the database commit. A shift, hours, roster, or Pause OUT lock save does the same for the affected people only. The Hikvision SetUp stays per employee. The door itself is not held open for everyone.
 
 The listener runs in the same request. This path does not wait for a Laravel queue worker. A failed terminal write is logged and `faces:sync` tries again the next minute. A newer change raises that employee’s revision so an older write cannot leave the previous state.
+
+`faces:sync` also reads the OUT block list. If HRMS allows that person out, the hand-close switch is off, and the shift window itself would still keep them locked, a leftover terminal block is rewritten. The saved switch alone is not treated as proof that the terminal changed. A block made while the shift window already allows exit stays a hand close.
 
 Pause OUT lock keeps its current meaning: On lets people out after IN, except a hand close. Off restores the shift window and an approved pass for the chosen scope.
 

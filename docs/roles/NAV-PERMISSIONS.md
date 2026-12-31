@@ -22,7 +22,7 @@ A screen shows only when both are true:
 - `org_chart.view`
 - `attendance.view`, `attendance.edit`
 - `leave.view`, `leave.decide`
-- `gate_passes.view`, `gate_passes.create`, `gate_passes.decide`, `gate_passes.manage`
+- `gate_passes.view`, `gate_passes.create`, `gate_passes.edit`, `gate_passes.approve`, `gate_passes.reject`, `gate_passes.cancel`, `gate_passes.delete`, `gate_passes.decide`, `gate_passes.manage`
 - `holidays.view`, `holidays.manage`
 - `employee_notes.view`
 - `salary.view`, `salary.manage`, `salary.decide`
@@ -40,7 +40,7 @@ A screen shows only when both are true:
 | Role | Keeps | Does not gain |
 |---|---|---|
 | Super Admin | Full bypass | |
-| HR Admin | Every permission: create, edit, delete, and manage on every module | Assigning or removing the Super Admin role |
+| HR Admin | Every permission except approved Gate Pass edit, cancel, and delete. Super Admin can tick those three on HR Admin later | Assigning or removing the Super Admin role |
 | Payroll Admin | Hours & pay, salary sheets generate, advances create, bank view | Device admin, employee create, salary approve (Accounts does that) |
 | Accounts | Bank, payments, salary-sheet approve or reject, and advance approve or reject | Attendance edit, generating a salary sheet, creating an advance, or changing net pay |
 | Manager | Dashboard, own row and everyone below, attendance, leave view, holidays view, Gate Pass apply, advances view and create for people under them, advance records. Can approve or reject leave and gate passes below them through the reporting tree (not `leave.decide`). Can set Day and night dates for people under them (`docs/shifts/SCHEDULE.md`) | Hours & pay, salary sheets, advance approve, devices, reports, Administration, profile edit, holiday create, and delete of someone else’s leave |

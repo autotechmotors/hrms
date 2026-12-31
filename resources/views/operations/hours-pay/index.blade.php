@@ -128,6 +128,10 @@
                                             </div>
                                         </div>
                                         <div class="hp-dept-foot">
+                                            <label class="hp-buffer">
+                                                <span>{{ __('Minutes before out') }}</span>
+                                                <input class="form-control" type="number" name="out_inactive_minutes" min="0" max="240" value="{{ $department['out_inactive_minutes'] }}" placeholder="{{ __('Company default') }}" aria-label="{{ __('Minutes before out') }}">
+                                            </label>
                                             <p data-hours>{{ $department['hours'] }}</p>
                                             <button class="btn pr sm" type="submit">{{ __('Save') }}</button>
                                         </div>

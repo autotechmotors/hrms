@@ -33,7 +33,7 @@ class OutDoorAuthorizationService
             $end->addDay();
         }
 
-        return $end->subMinutes($this->passes->leadMinutes((int) $employee->company_id));
+        return $end->subMinutes($this->passes->leadMinutesFor($employee));
     }
 
     public function syncEmployee(Employee|int $employee, bool $force = false): void
@@ -93,8 +93,8 @@ class OutDoorAuthorizationService
     public function pauseAffectedIds(int $companyId): array
     {
         $open = AttendanceDay::query()
-            ->where('work_date', '>=', now()->timezone('Asia/Kolkata')->subDay()->toDateString())
             ->whereNotNull('punch_in')
+            ->where('punch_in', '!=', '')
             ->whereNull('punch_out')
             ->pluck('employee_id');
 

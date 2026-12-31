@@ -94,6 +94,11 @@ class PermissionCatalog
                 'actions' => [
                     ['slug' => 'gate_passes.view', 'name' => 'View'],
                     ['slug' => 'gate_passes.create', 'name' => 'Create'],
+                    ['slug' => 'gate_passes.edit', 'name' => 'Edit'],
+                    ['slug' => 'gate_passes.approve', 'name' => 'Approve'],
+                    ['slug' => 'gate_passes.reject', 'name' => 'Reject'],
+                    ['slug' => 'gate_passes.cancel', 'name' => 'Cancel'],
+                    ['slug' => 'gate_passes.delete', 'name' => 'Delete'],
                     ['slug' => 'gate_passes.decide', 'name' => 'Decide'],
                     ['slug' => 'gate_passes.manage', 'name' => 'Manage rules'],
                 ],

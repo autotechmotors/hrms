@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\Log;
 
 class FaceAccess
 {
+    /** @var list<int> */
+    private array $outRewriteIds = [];
+
     public function __construct(
         private readonly WorkHourResolver $hours,
         private readonly GatePassAccess $passes,
@@ -43,6 +46,22 @@ class FaceAccess
             ->where('employee_id', $employee->id)
             ->whereDate('work_date', $workDate->toDateString())
             ->first();
+        // A missed OUT leaves yesterday open. That person is still inside, so
+        // today's empty row must not treat them as free to leave.
+        if (! $day || $day->punch_in === null || $day->punch_in === '') {
+            $open = AttendanceDay::query()
+                ->where('employee_id', $employee->id)
+                ->whereDate('work_date', '<=', $workDate->toDateString())
+                ->whereNotNull('punch_in')
+                ->where('punch_in', '!=', '')
+                ->whereNull('punch_out')
+                ->orderByDesc('work_date')
+                ->first();
+            if ($open) {
+                $day = $open;
+                $workDate = Carbon::parse($open->work_date)->timezone('Asia/Kolkata')->startOfDay();
+            }
+        }
         if (! $day || $day->punch_in === null || $day->punch_in === '' || $day->punch_out) {
             return true;
         }
@@ -375,9 +394,13 @@ class FaceAccess
         $failed = 0;
         // One person the terminal refuses must not leave everyone after them locked.
         // Several in a row means the terminal is not answering, so wait for the next run.
-        $syncOne = function (Employee $employee) use (&$count, &$failed): bool {
+        $syncOne = function (Employee $employee, bool $force = false) use (&$count, &$failed): bool {
             try {
-                $this->sync($employee);
+                if ($force) {
+                    $this->syncNow($employee);
+                } else {
+                    $this->sync($employee);
+                }
                 $count++;
                 $failed = 0;
             } catch (\Throwable $exception) {
@@ -392,7 +415,15 @@ class FaceAccess
             Employee::query()->whereIn('id', $ids)->where('is_blocked', false)->orderBy('id')->each($syncOne);
         }
 
+        $this->outRewriteIds = [];
         $this->reflectDevices();
+        if ($this->outRewriteIds !== []) {
+            Employee::query()
+                ->whereIn('id', array_values(array_unique($this->outRewriteIds)))
+                ->where('is_blocked', false)
+                ->orderBy('id')
+                ->each(fn (Employee $employee) => $syncOne($employee, true));
+        }
 
         $heldIds = app(InactivePunchBlocker::class)->heldOpenIds(
             Employee::query()->whereNotNull('in_opened_at')->get()
@@ -449,8 +480,8 @@ class FaceAccess
             });
 
         $openDayIds = AttendanceDay::query()
-            ->where('work_date', '>=', $at->copy()->subDay()->toDateString())
             ->whereNotNull('punch_in')
+            ->where('punch_in', '!=', '')
             ->whereNull('punch_out')
             ->pluck('employee_id');
 
@@ -555,7 +586,20 @@ class FaceAccess
                     return;
                 }
 
-                $forced = $blocked && $this->scheduleAllows($employee, now()->timezone('Asia/Kolkata'));
+                $at = now()->timezone('Asia/Kolkata');
+                // Pause OUT lock, or any other allow that is not the shift window itself,
+                // can leave the terminal blocked while HRMS already shows OUT open.
+                // Rewrite that person. A block made while the shift window allows exit stays a hand close.
+                if ($blocked
+                    && ! $employee->out_door_forced
+                    && $this->allowsFace($employee, $at)
+                    && ! $this->scheduleAllows($employee, $at)) {
+                    $this->outRewriteIds[] = (int) $employee->id;
+
+                    return;
+                }
+
+                $forced = $blocked && $this->scheduleAllows($employee, $at);
                 $updates = [];
                 if ((bool) $employee->out_door_forced !== $forced) {
                     $updates['out_door_forced'] = $forced;

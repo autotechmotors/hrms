@@ -12,4 +12,6 @@ Roles → Create / Edit shows one card per HRMS module, in menu order, with a li
 - **Employee Bank Details** (`employee_bank.view`, `employee_bank.create`, `employee_bank.edit`) controls viewing, adding (when no active account exists), and replacing active bank accounts on both `/profile` and `/employees/{id}`.
 - **Salary Slips** (`salary_slips.view`, `salary_slips.export`), **Employee Notes** (`employee_notes.view`, `employee_notes.create`, `employee_notes.delete`), **Leave** (`leave.create`), **Attendance** (`attendance.recalculate`), and **Departments** (`departments.settings`) each expose dedicated toggles.
 
+Gate Pass lists View, Create, Edit, Approve, Reject, Cancel, Delete, Decide, and Manage rules as separate ticks. Decide still grants approve and reject.
+
 Catalog: `app/Support/PermissionCatalog.php`. Seeder: `database/seeders/RoleAndPermissionSeeder.php`. Migration: `database/migrations/2026_12_25_180000_add_granular_role_permissions.php`.
