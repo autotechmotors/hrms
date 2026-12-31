@@ -8,8 +8,9 @@
     $state = $usable ? 'approved' : ($isPending ? 'pending' : ($isRejected ? 'rejected' : ($isCancelled ? 'rejected' : 'expired')));
     $stateLabel = ['approved' => 'APPROVED', 'pending' => 'PENDING', 'rejected' => $isCancelled ? 'CANCELLED' : 'REJECTED', 'expired' => 'EXPIRED'][$state];
     $manager = $employee?->manager;
+    $creatorSummary = \App\Support\PayrollMath::actorSummary($gatePass->creator, $gatePass->created_at);
     $actorName = $isPending ? ($manager?->full_name ?? 'Admin') : ($gatePass->decider?->name ?? '—');
-    $actorLabel = $isRejected ? 'REJECTED BY' : ($isPending ? 'WAITING FOR APPROVAL' : 'APPROVED BY');
+    $actorLabel = $isRejected ? 'REJECTED BY' : ($isCancelled ? 'CANCELLED BY' : ($isPending ? 'WAITING FOR APPROVAL' : 'APPROVED BY'));
     $actorTime = $isPending ? null : $gatePass->decided_at;
     $actorEmployee = $isPending ? $manager : $gatePass->decider?->employee;
     $photo = $employee?->photograph_path ? route('employees.photo', $employee) : null;
@@ -94,6 +95,12 @@
                     @endif
                 </div>
             </div>
+
+            @if($creatorSummary)
+                <p class="pass-note">
+                    Requested by <b>{{ $creatorSummary['name'] }}</b> ({{ $creatorSummary['code'] }}) · {{ $creatorSummary['at'] }}
+                </p>
+            @endif
 
             <div class="pass-status status-{{ $state }}">
                 <span class="pass-status-main">

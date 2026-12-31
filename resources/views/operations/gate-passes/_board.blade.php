@@ -42,12 +42,16 @@
             </header>
             <div class="cb gp-today-list">
                 @foreach($pendingToday as $row)
+                    @php $reqBy = \App\Support\PayrollMath::actorSummary($row->creator, $row->created_at); @endphp
                     <article class="gp-req">
                         <a class="gp-req-main" href="{{ route('gate-passes.show', $row) }}">
                             <x-employee-avatar :employee="$row->employee" :size="36" />
                             <div>
                                 <b>{{ $row->employee?->full_name }}</b>
                                 <small>{{ $row->employee?->employee_code }} · {{ $row->work_type_label }} · {{ $row->formatted_out_time }} · {{ $row->duration_label }}</small>
+                                @if($reqBy)
+                                    <small class="gp-req-meta">{{ __('Requested by') }} {{ $reqBy['name'] }} ({{ $reqBy['code'] }}) · {{ $reqBy['at'] }}</small>
+                                @endif
                             </div>
                             <span class="b wn">{{ __('Pending') }}</span>
                         </a>
@@ -120,12 +124,24 @@
                         <th>{{ __('Duration') }}</th>
                         <th>{{ __('Type') }}</th>
                         <th>{{ __('Reason') }}</th>
+                        <th>{{ __('Requested by') }}</th>
+                        <th>{{ __('Approved / Decided by') }}</th>
                         <th>{{ __('Status') }}</th>
                         <th class="lv-act">{{ __('Action') }}</th>
                     </tr>
                 </thead>
                 <tbody data-list-rows>
                 @forelse($passes as $row)
+                    @php
+                        $creator = \App\Support\PayrollMath::actorSummary($row->creator, $row->created_at);
+                        $hasDecision = $row->decided_at !== null || $row->decider !== null;
+                        $approver = $hasDecision ? \App\Support\PayrollMath::actorSummary($row->decider, $row->decided_at) : null;
+                        $decisionVerb = match ($row->status) {
+                            \App\Models\GatePass::STATUS_REJECTED => __('Rejected'),
+                            \App\Models\GatePass::STATUS_CANCELLED => __('Cancelled'),
+                            default => __('Approved'),
+                        };
+                    @endphp
                     <tr class="cl {{ $row->isPending() ? 'lv-row-pending' : '' }}" onclick="if(!event.target.closest('form,button,a')) location.href='{{ route('gate-passes.show', $row) }}'">
                         <td>
                             <b>{{ $row->number }}</b>
@@ -145,7 +161,30 @@
                         <td>{{ $row->formatted_out_time }}</td>
                         <td>{{ $row->duration_label }}</td>
                         <td>{{ $row->work_type_label }}</td>
-                        <td><span class="lv-reason" title="{{ $row->reason }}">{{ \Illuminate\Support\Str::limit($row->reason, 40) }}</span></td>
+                        <td>
+                            <span class="lv-reason" title="{{ $row->reason }}">{{ \Illuminate\Support\Str::limit($row->reason, 40) }}</span>
+                            @if(($row->isRejected() || $row->isCancelled()) && $row->decision_note)
+                                <small class="ad-reason-inline">{{ __('Reason') }}: {{ \Illuminate\Support\Str::limit($row->decision_note, 45) }}</small>
+                            @endif
+                        </td>
+                        <td class="ad-actor-cell gp-actor-cell">
+                            @if($creator)
+                                <b>{{ $creator['name'] }} <span class="ad-id-chip">{{ $creator['code'] }}</span></b>
+                                <small>{{ $creator['at'] }}</small>
+                            @else
+                                <span class="ad-muted">—</span>
+                            @endif
+                        </td>
+                        <td class="ad-actor-cell gp-actor-cell">
+                            @if($approver)
+                                <b>{{ $approver['name'] }} <span class="ad-id-chip">{{ $approver['code'] }}</span></b>
+                                <small class="{{ ($row->isRejected() || $row->isCancelled()) ? 'gp-decided-rej' : '' }}">{{ $decisionVerb }} · {{ $approver['at'] }}</small>
+                            @elseif($row->isPending())
+                                <span class="ad-muted">{{ __('Waiting approval') }}</span>
+                            @else
+                                <span class="ad-muted">—</span>
+                            @endif
+                        </td>
                         <td><span class="b {{ $row->status_badge }}">{{ $row->status_label }}</span></td>
                         <td class="lv-act" onclick="event.stopPropagation()">
                             @include('operations.gate-passes._actions', ['row' => $row, 'canDecide' => $canDecide, 'live' => true])
@@ -153,7 +192,7 @@
                     </tr>
                 @empty
                     <tr data-list-empty>
-                        <td colspan="8" class="lv-empty-row">{{ __('No Gate Passes match these filters.') }}</td>
+                        <td colspan="10" class="lv-empty-row">{{ __('No Gate Passes match these filters.') }}</td>
                     </tr>
                 @endforelse
                 </tbody>
@@ -162,6 +201,16 @@
 
         <div class="el-blocks gp-blocks" data-list-rows>
             @forelse($passes as $row)
+                @php
+                    $creator = \App\Support\PayrollMath::actorSummary($row->creator, $row->created_at);
+                    $hasDecision = $row->decided_at !== null || $row->decider !== null;
+                    $approver = $hasDecision ? \App\Support\PayrollMath::actorSummary($row->decider, $row->decided_at) : null;
+                    $decisionTitle = match ($row->status) {
+                        \App\Models\GatePass::STATUS_REJECTED => __('Rejected by'),
+                        \App\Models\GatePass::STATUS_CANCELLED => __('Cancelled by'),
+                        default => __('Approved by'),
+                    };
+                @endphp
                 <article class="el-card {{ $row->isPending() ? 'el-pending' : '' }}">
                     <a class="el-card-main" href="{{ route('gate-passes.show', $row) }}">
                         <x-employee-avatar :employee="$row->employee" :size="44" />
@@ -176,6 +225,26 @@
                     </a>
                     <div class="el-card-body">
                         <div class="gp-card-reason">{{ $row->reason }}</div>
+                    </div>
+                    <div class="gp-card-audit">
+                        <div>
+                            <small class="gp-audit-lbl">{{ __('Requested by') }}</small>
+                            @if($creator)
+                                <b>{{ $creator['name'] }} <span class="ad-id-chip">{{ $creator['code'] }}</span></b>
+                                <span class="gp-audit-dt">{{ $creator['at'] }}</span>
+                            @else
+                                <b>—</b>
+                            @endif
+                        </div>
+                        <div>
+                            <small class="gp-audit-lbl">{{ $decisionTitle }}</small>
+                            @if($approver)
+                                <b>{{ $approver['name'] }} <span class="ad-id-chip">{{ $approver['code'] }}</span></b>
+                                <span class="gp-audit-dt">{{ $approver['at'] }}</span>
+                            @else
+                                <b>{{ $row->isPending() ? __('Waiting approval') : '—' }}</b>
+                            @endif
+                        </div>
                     </div>
                     <footer class="el-card-foot">
                         <span class="el-pill {{ $row->isOfficeWork() ? 'wn' : 'ok' }}">{{ $row->work_type_label }}</span>

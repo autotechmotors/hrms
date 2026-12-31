@@ -322,6 +322,55 @@ class GatePassWorkflowTest extends TestCase
         $this->assertNotNull(GatePass::query()->value('id'));
     }
 
+    public function test_list_and_digital_pass_show_requester_and_decider_names_codes_and_timestamps(): void
+    {
+        [$org, $vipul, $dharmesh, $manish, $arif] = $this->tree();
+        $arifUser = $this->linkUser('employee', $arif);
+        $manishUser = $this->linkUser('manager', $manish);
+
+        $this->actingAsScoped($arifUser)->post(route('gate-passes.store'), $this->payload($arif->id))->assertRedirect();
+        $pass = GatePass::query()->firstOrFail();
+        $createdAtLabel = $pass->created_at->copy()->timezone('Asia/Kolkata')->format('d M Y, h:i A');
+
+        // Before approval: list shows requester name + ID chip + request timestamp, and waiting approval.
+        $this->actingAsScoped($manishUser)
+            ->get(route('gate-passes.index'))
+            ->assertOk()
+            ->assertSee('Requested by')
+            ->assertSee('Approved / Decided by')
+            ->assertSee($arifUser->name)
+            ->assertSee($arif->employee_code)
+            ->assertSee($createdAtLabel)
+            ->assertSee('Waiting approval');
+
+        // Approve the pass as manager ($manishUser) -> list & detail view display both requester and approver timestamps.
+        $this->actingAsScoped($manishUser)
+            ->postJson(route('gate-passes.approve', $pass))
+            ->assertOk();
+
+        $pass->refresh();
+        $decidedAtLabel = $pass->decided_at->copy()->timezone('Asia/Kolkata')->format('d M Y, h:i A');
+
+        $this->actingAsScoped($manishUser)
+            ->get(route('gate-passes.index'))
+            ->assertOk()
+            ->assertSee($arifUser->name)
+            ->assertSee($createdAtLabel)
+            ->assertSee($manishUser->name)
+            ->assertSee($manish->employee_code)
+            ->assertSee('Approved · '.$decidedAtLabel);
+
+        $this->actingAsScoped($manishUser)
+            ->get(route('gate-passes.show', $pass))
+            ->assertOk()
+            ->assertSee('APPROVED BY')
+            ->assertSee($manishUser->name)
+            ->assertSee($decidedAtLabel)
+            ->assertSee('Requested by')
+            ->assertSee($arifUser->name)
+            ->assertSee($createdAtLabel);
+    }
+
     public function test_the_minute_door_job_opens_only_a_pass_that_covers_now(): void
     {
         $org = $this->makeCompany('GPD');

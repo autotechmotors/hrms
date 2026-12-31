@@ -237,7 +237,9 @@ class GatePass extends Model
             $inner->where('number', 'like', $like)
                 ->orWhere('reason', 'like', $like)
                 ->orWhere('work_type', 'like', $like)
-                ->orWhereHas('employee', fn (Builder $employee) => $employee->search($term));
+                ->orWhereHas('employee', fn (Builder $employee) => $employee->search($term))
+                ->orWhereHas('creator', fn (Builder $creator) => $creator->where('name', 'like', $like))
+                ->orWhereHas('decider', fn (Builder $decider) => $decider->where('name', 'like', $like));
         });
     }
 

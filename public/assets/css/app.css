@@ -23381,3 +23381,61 @@ html[data-theme="dark"] .sg-self-kpi {
 #stOutLockPick {
   margin-top: 8px
 }
+
+/* ==== Gate Pass Requested By & Approved / Decided By Audit Cells ==== */
+.gp-actor-cell {
+  min-width: 155px;
+  white-space: nowrap;
+}
+
+.gp-decided-rej {
+  color: #b91c1c !important;
+}
+
+.gp-req-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--mu);
+}
+
+.gp-card-audit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--bd);
+  background: rgba(148, 163, 184, .04);
+}
+
+.gp-audit-lbl {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  color: var(--mu);
+  margin-bottom: 2px;
+}
+
+.gp-card-audit b {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.gp-audit-dt {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--mu);
+}
+
+html[data-theme="dark"] .gp-decided-rej {
+  color: #fca5a5 !important;
+}
+
+html[data-theme="dark"] .gp-card-audit {
+  background: rgba(255, 255, 255, .03);
+}

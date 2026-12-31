@@ -37,4 +37,4 @@ The parent can switch the personal cut off at Approve time. See `docs/attendance
 
 ## Menu
 
-`gate_passes.view` shows the list. Create, decide, and manage are separate. Map: `docs/roles/NAV-PERMISSIONS.md`.
+`gate_passes.view` shows the list (including **Requested by** and **Approved / Decided by** with employee/user IDs and date/time stamps on both desktop table rows and mobile cards). Create, decide, and manage are separate. Map: `docs/roles/NAV-PERMISSIONS.md`.

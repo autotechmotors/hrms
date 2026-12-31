@@ -28,7 +28,11 @@ class GatePassController extends Controller
 
         $user = $request->user();
         $ids = $this->activeEmployees()->pluck('id');
-        $base = GatePass::query()->forEmployees($ids)->with(['employee.department', 'decider']);
+        $base = GatePass::query()->forEmployees($ids)->with([
+            'employee.department',
+            'creator.employee:id,user_id,employee_code',
+            'decider.employee:id,user_id,employee_code',
+        ]);
 
         $passes = (clone $base)
             ->when($request->filled('status'), fn ($query) => $query->where('status', $request->string('status')))
@@ -52,7 +56,13 @@ class GatePassController extends Controller
             ],
             'pendingToday' => $managed->isEmpty()
                 ? collect()
-                : GatePass::query()->with('employee.department')->forEmployees($managed)->pending()->today()->latest()->get(),
+                : GatePass::query()
+                    ->with(['employee.department', 'creator.employee:id,user_id,employee_code'])
+                    ->forEmployees($managed)
+                    ->pending()
+                    ->today()
+                    ->latest()
+                    ->get(),
             'employees' => $this->activeEmployees()->get(['id', 'employee_code', 'first_name', 'middle_name', 'last_name']),
             'filters' => [
                 'q' => (string) $request->input('q', ''),
@@ -150,7 +160,7 @@ class GatePassController extends Controller
     {
         $this->assertVisible($gatePass);
         GatePass::expireStale();
-        $gatePass->refresh()->load(['employee.department', 'employee.manager', 'decider.employee', 'creator']);
+        $gatePass->refresh()->load(['employee.department', 'employee.manager', 'decider.employee', 'creator.employee']);
         $user = request()->user();
 
         return view('operations.gate-passes.show', [
