@@ -9,6 +9,7 @@ use App\Models\AttendanceSession;
 use App\Models\CompanySetting;
 use App\Models\Employee;
 use App\Services\Devices\DeviceSync;
+use App\Services\Devices\FaceAccess;
 use App\Services\Devices\HikvisionAttendance;
 use Carbon\Carbon;
 use App\Services\Devices\OutLockPause;
@@ -147,6 +148,12 @@ class SettingController extends Controller
             'out_inactive_minutes' => (int) $data['out_inactive_minutes'],
             'hikvision_public_ips' => $publicIps,
         ]);
+
+        $faces = app(FaceAccess::class);
+        $due = $faces->doorSyncIds();
+        if ($due->isNotEmpty()) {
+            $faces->syncPeople(Employee::query()->whereIn('id', $due)->orderBy('id')->get());
+        }
 
         $blocked = $setting->block_inactive_enabled
             ? $blocker->apply($setting->company_id)

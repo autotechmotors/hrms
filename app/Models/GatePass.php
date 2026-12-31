@@ -305,7 +305,7 @@ class GatePass extends Model
     {
         $time = strlen($outTime) === 5 ? $outTime.':00' : $outTime;
 
-        return Carbon::parse($date.' '.$time)->addMinutes($durationMinutes);
+        return Carbon::parse($date.' '.$time, 'Asia/Kolkata')->addMinutes($durationMinutes);
     }
 
     public static function expireStale(): int

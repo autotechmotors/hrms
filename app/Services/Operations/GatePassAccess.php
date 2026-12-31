@@ -48,6 +48,7 @@ class GatePassAccess
             }
         }
 
+        $opens = $this->opensAt($pass)->format('h:i A');
         $pass->update([
             'machine_status' => $devices->isEmpty() ? 'ready' : ($queued > 0 ? 'queued' : 'ready'),
             'machine_note' => $devices->isEmpty()
@@ -65,7 +66,7 @@ class GatePassAccess
                 'machine_status' => $allow ? 'ready' : ($pass->machine_status ?: 'queued'),
                 'machine_note' => $allow
                     ? 'Approved. OUT machine is open until '.$pass->expires_at?->format('h:i A').'.'
-                    : 'Approved. OUT opens at '.$pass->formatted_out_time.' until '.$pass->expires_at?->format('h:i A').'.',
+                    : 'Approved. OUT opens at '.$opens.' until '.$pass->expires_at?->format('h:i A').'.',
             ]);
         }
 
@@ -136,11 +137,17 @@ class GatePassAccess
             ->orderByDesc('id')
             ->get()
             ->first(function (GatePass $pass) use ($at): bool {
-                $time = strlen((string) $pass->out_time) === 5 ? $pass->out_time.':00' : (string) $pass->out_time;
-                $start = Carbon::parse($pass->date->toDateString().' '.$time, 'Asia/Kolkata');
-
-                return $at->greaterThanOrEqualTo($start);
+                return $at->greaterThanOrEqualTo($this->opensAt($pass));
             });
+    }
+
+    /** Minutes before out, applied to the saved pass out time. A 12:10 pass with 10 minutes opens at 12:00. */
+    public function opensAt(GatePass $pass): Carbon
+    {
+        $time = strlen((string) $pass->out_time) === 5 ? $pass->out_time.':00' : (string) $pass->out_time;
+        $start = Carbon::parse($pass->date->toDateString().' '.$time, 'Asia/Kolkata');
+
+        return $start->subMinutes($this->leadMinutes((int) $pass->company_id));
     }
 
     public function openOuting(Employee $employee): ?GatePass

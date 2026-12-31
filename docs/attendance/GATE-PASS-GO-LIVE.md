@@ -32,13 +32,13 @@ Do not set the everyday exit door to Gate OUT (pass only). That role removes the
 
 ## Server
 
-- Cron runs `php artisan schedule:run` every minute. `gatepass:expire` closes a pass whose time is over. `faces:sync` opens OUT for an approved pass whose date and time cover now.
+- Cron runs `php artisan schedule:run` every minute. `gatepass:expire` closes a pass whose time is over. `faces:sync` opens OUT for an approved pass from Minutes before out before its out time, and at shift end minus those same minutes.
 - After deploy: `php artisan migrate --force`, then `php artisan optimize:clear`.
 - Once after deploy, during working hours: Employees → select all → open OUT. This clears people left closed by the earlier read-back fault. People closed on purpose must be closed again.
 
 ## Check with one person
 
 1. IN on the entry machine. The exit machine refuses them.
-2. Request a pass. The parent approves it. Within a minute of the Out time the exit machine accepts them.
+2. Request a pass. The parent approves it. At Out time minus Minutes before out the exit machine accepts them. A 12:10 pass with 10 minutes opens at 12:00.
 3. OUT on the exit machine, then IN on the entry machine. The attendance day shows the pass out and in.
 4. At shift end minus 10 minutes the exit machine accepts them without a pass.

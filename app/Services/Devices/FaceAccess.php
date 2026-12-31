@@ -12,6 +12,7 @@ use App\Services\Operations\GatePassAccess;
 use App\Services\Operations\WorkHourResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 class FaceAccess
 {
@@ -103,6 +104,7 @@ class FaceAccess
 
         $allow = $this->allowsFace($employee, $at ?? now()->timezone('Asia/Kolkata'));
         $devices = $this->gateTerminals((int) $employee->company_id);
+        $failed = null;
 
         foreach ($devices as $device) {
             $key = 'face-pic.'.$device->id.'.'.$employee->id;
@@ -110,8 +112,29 @@ class FaceAccess
             if (Cache::get($key) === $next) {
                 continue;
             }
-            $this->push->faceAccess($employee, $device, $allow);
-            Cache::put($key, $next, now()->addDays(2));
+            try {
+                $this->push->faceAccess($employee, $device, $allow);
+                Cache::put($key, $next, now()->addDays(2));
+                Log::info('OUT access updated', [
+                    'employee_id' => $employee->id,
+                    'employee_code' => $employee->employee_code,
+                    'device_id' => $device->id,
+                    'enabled' => $allow,
+                ]);
+            } catch (\Throwable $exception) {
+                Log::warning('OUT access failed', [
+                    'employee_id' => $employee->id,
+                    'employee_code' => $employee->employee_code,
+                    'device_id' => $device->id,
+                    'enabled' => $allow,
+                    'error' => $exception->getMessage(),
+                ]);
+                $failed = $exception;
+            }
+        }
+
+        if ($failed) {
+            throw $failed;
         }
 
         $closed = ! $allow;
@@ -300,7 +323,6 @@ class FaceAccess
 
     public function syncOpen(): int
     {
-        $this->reflectDevices();
         // Also closes anyone who was blocked before block and doors were joined.
         Employee::query()->where('is_blocked', true)->orderBy('id')->each(function (Employee $employee): void {
             $this->holdBlocked($employee);
@@ -323,9 +345,12 @@ class FaceAccess
 
             return $failed < 5;
         };
+        // Open or close the due OUT people before the slow block-list read.
         if ($ids->isNotEmpty()) {
             Employee::query()->whereIn('id', $ids)->where('is_blocked', false)->orderBy('id')->each($syncOne);
         }
+
+        $this->reflectDevices();
 
         $heldIds = app(InactivePunchBlocker::class)->heldOpenIds(
             Employee::query()->whereNotNull('in_opened_at')->get()
@@ -353,8 +378,9 @@ class FaceAccess
 
     /**
      * People whose OUT door may need a write this minute:
-     * a valid approved pass covering now, a saved switch that no longer matches
-     * the shift window or Pause OUT lock, or a lock Super Admin turned back on.
+     * a valid approved pass inside its Minutes-before-out window, a saved switch
+     * that no longer matches the shift window or Pause OUT lock, or a lock
+     * Super Admin turned back on.
      *
      * @return \Illuminate\Support\Collection<int, int>
      */
@@ -367,15 +393,21 @@ class FaceAccess
             ->with('employee')
             ->where('status', GatePass::STATUS_APPROVED)
             ->where('expires_at', '>', $at)
+            ->where('date', '>=', $at->copy()->subDay()->toDateString())
             ->orderBy('id')
             ->each(function (GatePass $pass) use ($at, $ids): void {
-                if ($pass->employee && $this->passes->authorized($pass->employee, $at)) {
-                    $ids->push((int) $pass->employee_id);
+                if (! $pass->employee || ! $this->passes->authorized($pass->employee, $at)) {
+                    return;
                 }
+                $allow = $this->allowsFace($pass->employee, $at);
+                if ((bool) $pass->employee->out_door_closed === ! $allow) {
+                    return;
+                }
+                $ids->push((int) $pass->employee_id);
             });
 
         $openDayIds = AttendanceDay::query()
-            ->whereDate('work_date', '>=', $at->copy()->subDay()->toDateString())
+            ->where('work_date', '>=', $at->copy()->subDay()->toDateString())
             ->whereNotNull('punch_in')
             ->whereNull('punch_out')
             ->pluck('employee_id');

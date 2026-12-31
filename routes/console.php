@@ -9,9 +9,9 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('gatepass:expire')->everyMinute()->withoutOverlapping();
+Schedule::command('gatepass:expire')->everyMinute()->withoutOverlapping(5);
 
-Schedule::command('faces:sync')->everyMinute()->withoutOverlapping();
+Schedule::command('faces:sync')->everyMinute()->withoutOverlapping(5);
 
 // Once each day, the first time the scheduler is awake. Uses the days saved in Settings.
 Schedule::command('employees:block-inactive')->everyFifteenMinutes()->withoutOverlapping();

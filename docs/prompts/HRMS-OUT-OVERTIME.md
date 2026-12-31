@@ -42,7 +42,7 @@ Any role. IN can be at any time.
 
 A machine face is OUT only in two cases:
 
-- An approved gate pass allows that out, or
+- An approved gate pass allows that out from Minutes before out before the pass out time, or
 - The scan is inside the minutes saved in Settings before the scheduled end, or any time after the scheduled end.
 
 Example. Shift ends 18:00. Settings are 10 minutes. The OUT face opens at 17:50. From 17:50 they can leave at 17:50, at 18:00, or the next morning. A face before 17:50 stays an IN. It does not close the shift.

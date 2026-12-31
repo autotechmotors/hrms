@@ -9,7 +9,7 @@ class SyncFaceAccessCommand extends Command
 {
     protected $signature = 'faces:sync';
 
-    protected $description = 'Set the out terminal to blocklist after in, and normal for a pass or the out window';
+    protected $description = 'Open OUT at Minutes before out before a pass or the shift end, and close it after';
 
     public function handle(FaceAccess $faces): int
     {
