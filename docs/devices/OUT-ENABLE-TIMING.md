@@ -9,6 +9,8 @@ OUT opens at:
 
 A 19:30 shift with 10 minutes opens at 19:20. A 12:10 pass with 10 minutes opens at 12:00. Night 21:00–06:00 with 10 minutes opens at 05:50. The pass still expires at its own end time.
 
+The window is read from the latest saved shift each time. Saving hours, a day or night month, a department clock, or a roster writes that person’s OUT at once. A change from 18:00 to 12:20 moves the open time to 12:10 and drops the old 17:50 open. No Gate Pass is needed for the new shift window. A later save replaces the earlier window. There is no queued job for the old end time.
+
 `faces:sync` runs every minute. It writes only people whose saved OUT switch no longer matches that rule, or whose approved pass is inside the window and still closed. A successful Hikvision SetUp is stored only after the terminal answers. A failed write is logged and tried again the next minute. `withoutOverlapping(5)` drops a stuck run after five minutes so the next minute can continue.
 
 A server runs `php artisan schedule:run` every minute. The office PC can run `php artisan schedule:work`. Times are compared in Asia/Kolkata.

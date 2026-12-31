@@ -9,6 +9,7 @@ use App\Models\DepartmentWorkHour;
 use App\Models\Employee;
 use App\Models\EmployeeSalary;
 use App\Models\EmployeeWorkHour;
+use App\Services\Devices\FaceAccess;
 use App\Services\Operations\WorkHourResolver;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -120,6 +121,8 @@ class HoursPayController extends Controller
             ['department_id' => $department->id],
             $data + ['hours_per_day' => $hours]
         );
+        $department->unsetRelation('workHour');
+        app(FaceAccess::class)->refreshDepartmentShiftDoors((int) $department->id);
 
         $message = $department->name.' now uses '.$this->windowLabel($row).'.';
         if (! $request->expectsJson() && ! $request->ajax()) {
@@ -163,6 +166,7 @@ class HoursPayController extends Controller
         );
 
         $employee->unsetRelation('workHour');
+        app(FaceAccess::class)->refreshShiftDoor($employee);
 
         $message = 'Working hours saved for '.$employee->full_name.'.';
         if (! $request->expectsJson() && ! $request->ajax()) {

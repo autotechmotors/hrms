@@ -191,6 +191,8 @@ class GatePassAccess
     {
         $at = $at->copy()->timezone('Asia/Kolkata');
         $workDate = ($workDate ?? $this->hours->workDateFor($employee, $at))->copy()->timezone('Asia/Kolkata')->startOfDay();
+        $employee->unsetRelation('workHour');
+        $employee->loadMissing(['workHour', 'department.workHour']);
         $window = $this->hours->windowFor($employee, $workDate);
         $start = Carbon::parse($workDate->toDateString().' '.$window['start'], 'Asia/Kolkata');
         $end = Carbon::parse($workDate->toDateString().' '.$window['end'], 'Asia/Kolkata');

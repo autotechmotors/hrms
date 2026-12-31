@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Operations;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\Department;
+use App\Models\Employee;
 use App\Models\Shift;
 use App\Models\ShiftRoster;
+use App\Services\Devices\FaceAccess;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -126,6 +128,7 @@ class ShiftController extends Controller
                 ['shift_id' => $shiftId, 'is_off' => $off],
             );
         }
+        app(FaceAccess::class)->refreshShiftDoor($employee);
 
         if ($request->ajax()) {
             return response()->json([
@@ -194,6 +197,10 @@ class ShiftController extends Controller
                 );
             }
         }
+
+        Employee::query()->whereIn('id', $employeeIds)->orderBy('id')->each(
+            fn (Employee $person) => app(FaceAccess::class)->refreshShiftDoor($person)
+        );
 
         $scope = $request->filled('employee_id') ? 'this employee' : 'all listed people';
         $label = match ($mode) {

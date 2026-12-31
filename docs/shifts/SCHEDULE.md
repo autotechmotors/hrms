@@ -19,7 +19,7 @@ Super Admin, HR Admin, and a parent in the reporting tree can save a person unde
 
 ## Punch and pay
 
-On a saved date the in and out belong to that clock. A night date still groups the evening in with the next morning out. The next day, when it is a day shift, starts at the day clock, so the night out is not counted as the day in. A punch outside that clock does not join the shift. The door terminal is not blocked and is not turned off. Late, early, and a missing punch still cut pay from that clock. The minute rate is that person’s Monday–Saturday length for the same kind, including on Sunday.
+On a saved date the in and out belong to that clock. Saving the month also writes that person’s OUT door from the new clock and Minutes before out. A night date still groups the evening in with the next morning out. The next day, when it is a day shift, starts at the day clock, so the night out is not counted as the day in. A punch outside that clock does not join the shift. The door terminal is not blocked and is not turned off. Late, early, and a missing punch still cut pay from that clock. The minute rate is that person’s Monday–Saturday length for the same kind, including on Sunday.
 
 Dates with no saved span keep the person’s current Day or Night choice. The employee list badge is the shift for today. A roster night shift replaces the window only on a Monday–Saturday date that has no saved span.
 

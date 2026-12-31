@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Employees;
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Services\AccessScope;
+use App\Services\Devices\FaceAccess;
 use App\Services\Operations\ShiftSchedule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -49,6 +50,7 @@ class EmployeeShiftController extends Controller
 
         $ranges = $request->input('ranges', []);
         $this->schedule->saveMonth($employee, $year, $month, $continuous, is_array($ranges) ? $ranges : []);
+        app(FaceAccess::class)->refreshShiftDoor($employee);
 
         return response()->json([
             'message' => 'Shift saved. Each date uses that clock for in, out, and cutoff.',

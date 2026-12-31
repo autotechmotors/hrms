@@ -50,14 +50,42 @@ class FaceAccess
             return true;
         }
 
-        $window = $this->hours->windowFor($employee, $workDate);
-        $start = Carbon::parse($workDate->toDateString().' '.$window['start'], 'Asia/Kolkata');
-        $end = Carbon::parse($workDate->toDateString().' '.$window['end'], 'Asia/Kolkata');
-        if (($window['overnight'] ?? false) && $end->lessThanOrEqualTo($start)) {
-            $end->addDay();
+        return $this->passes->inShiftOutWindow($employee, $at, $workDate);
+    }
+
+    /**
+     * Re-read this person's latest shift and write OUT only when the saved switch
+     * no longer matches. A later shift save replaces the earlier window; nothing
+     * is queued for the old end time.
+     */
+    public function refreshShiftDoor(Employee $employee): void
+    {
+        $fresh = Employee::query()->with(['workHour', 'department.workHour'])->find($employee->id);
+        if (! $fresh || $fresh->is_blocked) {
+            return;
         }
 
-        return $at->greaterThanOrEqualTo($end->copy()->subMinutes($this->passes->leadMinutes((int) $employee->company_id)));
+        $allow = $this->allowsFace($fresh, now()->timezone('Asia/Kolkata'));
+        if ((bool) $fresh->out_door_closed === ! $allow) {
+            $this->sync($fresh);
+
+            return;
+        }
+
+        $this->syncNow($fresh);
+    }
+
+    public function refreshDepartmentShiftDoors(int $departmentId): void
+    {
+        Employee::query()
+            ->where('department_id', $departmentId)
+            ->where('is_blocked', false)
+            ->where(function ($query): void {
+                $query->whereDoesntHave('workHour')
+                    ->orWhereHas('workHour', fn ($hours) => $hours->where('uses_department', true));
+            })
+            ->orderBy('id')
+            ->each(fn (Employee $employee) => $this->refreshShiftDoor($employee));
     }
 
     public function syncNow(Employee $employee, ?Carbon $at = null): void
