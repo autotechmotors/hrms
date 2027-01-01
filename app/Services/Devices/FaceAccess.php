@@ -422,10 +422,6 @@ class FaceAccess
 
     public function syncOpen(): int
     {
-        // Also closes anyone who was blocked before block and doors were joined.
-        Employee::query()->where('is_blocked', true)->orderBy('id')->each(function (Employee $employee): void {
-            $this->holdBlocked($employee);
-        });
         $now = now()->timezone('Asia/Kolkata');
         $retryIds = $this->retryIds();
         $ids = $this->doorSyncIds($now)->merge($retryIds)->unique()->values();
@@ -465,6 +461,11 @@ class FaceAccess
                 ->orderBy('id')
                 ->each(fn (Employee $employee) => $syncOne($employee, true));
         }
+
+        // Blocked people stay closed, after the due OUT writes for people still inside.
+        Employee::query()->where('is_blocked', true)->orderBy('id')->each(function (Employee $employee): void {
+            $this->holdBlocked($employee);
+        });
 
         $heldIds = app(InactivePunchBlocker::class)->heldOpenIds(
             Employee::query()->whereNotNull('in_opened_at')->get()

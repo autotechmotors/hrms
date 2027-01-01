@@ -13,7 +13,6 @@ use App\Services\Devices\EmployeePush;
 use App\Services\Devices\FaceAccess;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
-use RuntimeException;
 
 class GatePassAccess
 {
@@ -30,7 +29,6 @@ class GatePassAccess
         }
 
         $devices = $this->gateDevices((int) $pass->company_id);
-        $queued = 0;
         foreach ($devices as $device) {
             DeviceUser::query()->updateOrCreate(
                 ['device_id' => $device->id, 'employee_id' => $employee->id],
@@ -40,22 +38,14 @@ class GatePassAccess
                 ['device_id' => $device->id, 'user_id' => (string) $employee->employee_code],
                 ['name' => $employee->full_name, 'employee_id' => $employee->id, 'dismissed_at' => null],
             );
-            try {
-                app(EmployeePush::class)->rewrite($device, $employee);
-                $queued++;
-            } catch (RuntimeException) {
-                continue;
-            }
         }
 
         $opens = $this->opensAt($pass)->format('h:i A');
         $pass->update([
-            'machine_status' => $devices->isEmpty() ? 'ready' : ($queued > 0 ? 'queued' : 'ready'),
+            'machine_status' => 'ready',
             'machine_note' => $devices->isEmpty()
                 ? 'Approved. No dedicated gate terminal is configured, so OUT is authorized in HRMS until '.$pass->expires_at?->format('h:i A').'.'
-                : ($queued > 0
-                    ? 'Approved. Queued on '.$queued.' gate terminal(s) until '.$pass->expires_at?->format('h:i A').'.'
-                    : 'Approved. OUT is authorized until '.$pass->expires_at?->format('h:i A').'. Terminal queue was busy.'),
+                : 'Approved. OUT is authorized until '.$pass->expires_at?->format('h:i A').'.',
         ]);
 
         if ($employee && ! $this->syncDoor($employee)) {
@@ -286,6 +276,21 @@ class GatePassAccess
         }
 
         if ($isGate || $device?->punch_role === Device::ROLE_OUT || ! $hasGate) {
+            // Once an outing has already returned and the employee punches out in the shift-end window,
+            // keep that punch as the shift OUT rather than reopening the earlier gate pass.
+            if ($pass->out_at !== null && $this->inShiftOutWindow($employee, $at)) {
+                $returnedOnShift = $pass->in_at !== null || AttendancePunch::query()
+                    ->where('employee_id', $employee->id)
+                    ->whereNull('gate_pass_id')
+                    ->where('direction', 'in')
+                    ->where('punched_at', '>', $pass->out_at)
+                    ->where('punched_at', '<', $at)
+                    ->exists();
+                if ($returnedOnShift) {
+                    return true;
+                }
+            }
+
             $changes = [];
             if ($pass->out_at === null) {
                 $changes['out_at'] = $at;

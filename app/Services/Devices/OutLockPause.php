@@ -55,9 +55,9 @@ class OutLockPause
     }
 
     /**
-     * @return array{paused: bool, enforced: list<array{id: int, code: string, name: string}>, message: string}
+     * @return array{paused: bool, enforced: list<array{id: int, code: string, name: string}>, message: string, ids: list<int>}
      */
-    public function apply(int $companyId, User $actor, bool $paused, string $scope, ?int $employeeId): array
+    public function apply(int $companyId, User $actor, bool $paused, string $scope, ?int $employeeId, bool $writeDoors = true): array
     {
         $setting = CompanySetting::forCompany($companyId);
 
@@ -77,9 +77,12 @@ class OutLockPause
                 ->where('company_id', $companyId)
                 ->where('out_lock_enforced', true)
                 ->update(['out_lock_enforced' => false]);
-            $this->doors->syncEmployees($this->doors->pauseAffectedIds($companyId), true);
+            $ids = $this->doors->pauseAffectedIds($companyId);
+            if ($writeDoors) {
+                $this->doors->syncEmployees($ids, true);
+            }
 
-            return $this->state($companyId, $actor, __('OUT lock is paused, so an IN does not close the OUT door.'));
+            return $this->state($companyId, $actor, __('OUT lock is paused, so an IN does not close the OUT door.'), $ids);
         }
 
         if ($scope === 'all') {
@@ -88,9 +91,12 @@ class OutLockPause
                 ->where('company_id', $companyId)
                 ->where('out_lock_enforced', true)
                 ->update(['out_lock_enforced' => false]);
-            $this->doors->syncEmployees($this->doors->pauseAffectedIds($companyId), true);
+            $ids = $this->doors->pauseAffectedIds($companyId);
+            if ($writeDoors) {
+                $this->doors->syncEmployees($ids, true);
+            }
 
-            return $this->state($companyId, $actor, __('OUT lock is on again for every employee.'));
+            return $this->state($companyId, $actor, __('OUT lock is on again for every employee.'), $ids);
         }
 
         $employee = $this->employee($companyId, $actor, $employeeId);
@@ -104,9 +110,10 @@ class OutLockPause
     }
 
     /**
-     * @return array{paused: bool, enforced: list<array{id: int, code: string, name: string}>, message: string}
+     * @param  list<int>  $ids
+     * @return array{paused: bool, enforced: list<array{id: int, code: string, name: string}>, message: string, ids: list<int>}
      */
-    public function state(int $companyId, User $actor, string $message = ''): array
+    public function state(int $companyId, User $actor, string $message = '', array $ids = []): array
     {
         return [
             'paused' => $this->companyPaused($companyId),
@@ -116,6 +123,7 @@ class OutLockPause
                 'name' => (string) $person->full_name,
             ])->values()->all(),
             'message' => $message,
+            'ids' => array_values(array_map('intval', $ids)),
         ];
     }
 

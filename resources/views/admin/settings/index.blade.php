@@ -2,13 +2,20 @@
 @section('title', __('Settings'))
 @section('content')
     <div class="st-page">
+        <div class="st-busy" id="stBusy" hidden>
+            <div class="st-busy-card">
+                <b id="stBusyTitle">{{ __('Saving settings') }}</b>
+                <span id="stBusyNote">{{ __('Please wait. Other settings stay as they are until this finishes.') }}</span>
+                <div class="st-out-lock-bar"><span id="stBusyBar"></span></div>
+            </div>
+        </div>
         <div class="ph">
             <div>
                 <h1>{{ __('Settings') }}</h1>
                 <p>Company rules for the IN device suspend, and for when OUT closes. Super Admin and HR Admin are never auto-suspended.</p>
             </div>
             <div class="ac">
-                <button class="btn pr" type="submit" form="settingsForm">{{ __('Save settings') }}</button>
+                <button class="btn pr" type="submit" form="settingsForm" id="stSaveBtn">{{ __('Save settings') }}</button>
             </div>
         </div>
 
@@ -89,7 +96,7 @@
                             min="0"
                             max="240"
                         />
-                        <p class="form-text">After the morning IN, that person stays blocked on the OUT device until this many minutes before the shift end. Shift end 6:00 and 5 minutes opens OUT at 5:55. An approved gate pass opens OUT at the time written on the pass. Company work still counts in pay. Personal work outside the break does not.</p>
+                        <p class="form-text">After the morning IN, that person stays blocked on the OUT device until this many minutes before the shift end. Shift end 6:00 and 5 minutes opens OUT at 5:55. An approved gate pass opens OUT this many minutes before the pass out time. A pass approved inside that window opens OUT at once. Company work still counts in pay. Personal work outside the break does not.</p>
                     </div>
                     @if($canManageOutLock)
                         <div class="rl-rule" id="stOutLock">
@@ -259,6 +266,10 @@
                             <label class="form-label" for="stOutLockEmployee">{{ __('Employee ID') }}</label>
                             <select id="stOutLockEmployee" data-native data-placeholder="{{ __('Type an employee ID or name') }}"></select>
                         </div>
+                        <div class="st-out-lock-progress" id="stOutLockProgress" hidden>
+                            <p id="stOutLockProgressText"></p>
+                            <div class="st-out-lock-bar"><span id="stOutLockProgressBar"></span></div>
+                        </div>
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
@@ -334,18 +345,110 @@
                 load(link.href, field ? field.value.trim() : '');
             });
 
-            form.addEventListener('submit', (event) => {
-                const toggle = document.getElementById('block_inactive_enabled-switch');
-                if (!toggle || !toggle.checked || form.dataset.confirmed === '1') return;
-                event.preventDefault();
-                window.askConfirm(
-                    @json(__('Saving with the rule on blocks everyone already over the days you set. Super Admin and HR Admin stay active.')),
-                    {label: @json(__('Save and block')), danger: true}
-                ).then((ok) => {
-                    if (!ok) return;
-                    form.dataset.confirmed = '1';
-                    form.requestSubmit ? form.requestSubmit() : form.submit();
+            const saveBtn = document.getElementById('stSaveBtn');
+            const busy = document.getElementById('stBusy');
+            const busyTitle = document.getElementById('stBusyTitle');
+            const busyNote = document.getElementById('stBusyNote');
+            const busyBar = document.getElementById('stBusyBar');
+            const showBusy = (title, note, done, total) => {
+                if (!busy) return;
+                busy.hidden = false;
+                if (busyTitle) busyTitle.textContent = title;
+                if (busyNote) busyNote.textContent = note;
+                if (busyBar) busyBar.style.width = total ? Math.round((done / total) * 100) + '%' : '12%';
+                if (saveBtn) saveBtn.disabled = true;
+            };
+            const hideBusy = () => {
+                if (busy) busy.hidden = true;
+                if (saveBtn) saveBtn.disabled = false;
+                form.dataset.confirmed = '';
+            };
+            const chunkIds = (ids, size) => {
+                const groups = [];
+                for (let i = 0; i < ids.length; i += size) groups.push(ids.slice(i, i + size));
+                return groups;
+            };
+            const writeDoorChunks = (ids, url, key, title) => {
+                const groups = chunkIds(ids || [], 10);
+                const total = (ids || []).length;
+                let done = 0;
+                const next = (index) => {
+                    if (index >= groups.length) return window.jQuery.Deferred().resolve().promise();
+                    const payload = { _token: document.querySelector('meta[name="csrf-token"]')?.content || '', _method: 'PUT' };
+                    payload[key] = groups[index];
+                    return window.jQuery.ajax({
+                        url: url,
+                        type: 'POST',
+                        dataType: 'json',
+                        data: payload,
+                        headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+                    }).then(() => {
+                        done += groups[index].length;
+                        showBusy(title, done + ' / ' + total + ' ' + @json(__('done')) + ', ' + Math.max(0, total - done) + ' ' + @json(__('remaining')), done, total);
+                        return next(index + 1);
+                    });
+                };
+                if (!total) return window.jQuery.Deferred().resolve().promise();
+                showBusy(title, '0 / ' + total + ' ' + @json(__('done')) + ', ' + total + ' ' + @json(__('remaining')), 0, total);
+                return next(0);
+            };
+            const saveSettings = () => {
+                if (!window.jQuery) {
+                    form.submit();
+                    return;
+                }
+                showBusy(@json(__('Saving settings')), @json(__('Please wait. Other settings stay as they are until this finishes.')), 0, 0);
+                window.jQuery.ajax({
+                    url: form.action,
+                    type: 'POST',
+                    data: new FormData(form),
+                    processData: false,
+                    contentType: false,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+                }).done((res) => {
+                    const ids = res.door_ids || [];
+                    const after = () => {
+                        if (res.company_name) {
+                            document.querySelectorAll('.brand-icon').forEach((img) => {
+                                if (res.logo_url) img.src = res.logo_url;
+                            });
+                        }
+                        hideBusy();
+                        if (window.toast) window.toast(res.message || @json(__('Settings saved.')), 'ok');
+                    };
+                    if (!ids.length) {
+                        after();
+                        return;
+                    }
+                    writeDoorChunks(ids, form.action, 'door_ids', @json(__('Updating OUT doors'))).done(after).fail((xhr) => {
+                        hideBusy();
+                        const msg = xhr?.responseJSON?.message || @json(__('Settings saved. Some OUT doors will retry on the next minute.'));
+                        if (window.toast) window.toast(msg, 'er');
+                    });
+                }).fail((xhr) => {
+                    hideBusy();
+                    const errors = xhr?.responseJSON?.errors;
+                    const first = errors ? Object.values(errors)[0] : null;
+                    const msg = (first && first[0]) || xhr?.responseJSON?.message || @json(__('Could not save settings.'));
+                    if (window.toast) window.toast(msg, 'er');
                 });
+            };
+
+            form.addEventListener('submit', (event) => {
+                event.preventDefault();
+                const toggle = document.getElementById('block_inactive_enabled-switch');
+                if (toggle && toggle.checked && form.dataset.confirmed !== '1') {
+                    window.askConfirm(
+                        @json(__('Saving with the rule on blocks everyone already over the days you set. Super Admin and HR Admin stay active.')),
+                        {label: @json(__('Save and block')), danger: true}
+                    ).then((ok) => {
+                        if (!ok) return;
+                        form.dataset.confirmed = '1';
+                        saveSettings();
+                    });
+                    return;
+                }
+                saveSettings();
             });
 
             const genBtn = document.getElementById('stGenPasswordsBtn');
@@ -563,6 +666,20 @@
                     }
                 };
 
+                const progress = document.getElementById('stOutLockProgress');
+                const progressText = document.getElementById('stOutLockProgressText');
+                const progressBar = document.getElementById('stOutLockProgressBar');
+                const showLockProgress = (done, total) => {
+                    if (progress) progress.hidden = false;
+                    if (progressText) {
+                        progressText.textContent = done + ' / ' + total + ' ' + @json(__('done')) + ', ' + Math.max(0, total - done) + ' ' + @json(__('remaining'));
+                    }
+                    if (progressBar) progressBar.style.width = total ? Math.round((done / total) * 100) + '%' : '12%';
+                };
+                const hideLockProgress = () => {
+                    if (progress) progress.hidden = true;
+                };
+
                 const postLock = (payload) => window.jQuery.ajax({
                     url: @json(route('settings.out-lock.update')),
                     type: 'POST',
@@ -571,11 +688,55 @@
                     headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' }
                 });
 
-                const applyState = (res) => {
+                const writeLockChunks = (ids) => {
+                    const listIds = Array.isArray(ids) ? ids : [];
+                    const total = listIds.length;
+                    let done = 0;
+                    const groups = [];
+                    for (let i = 0; i < listIds.length; i += 10) groups.push(listIds.slice(i, i + 10));
+                    const next = (index) => {
+                        if (index >= groups.length) return window.jQuery.Deferred().resolve().promise();
+                        showLockProgress(done, total);
+                        showBusy(@json(__('Updating OUT doors')), done + ' / ' + total + ' ' + @json(__('done')) + ', ' + Math.max(0, total - done) + ' ' + @json(__('remaining')), done, total);
+                        return postLock({ ids: groups[index] }).then(() => {
+                            done += groups[index].length;
+                            showLockProgress(done, total);
+                            showBusy(@json(__('Updating OUT doors')), done + ' / ' + total + ' ' + @json(__('done')) + ', ' + Math.max(0, total - done) + ' ' + @json(__('remaining')), done, total);
+                            return next(index + 1);
+                        });
+                    };
+                    if (!total) return window.jQuery.Deferred().resolve().promise();
+                    return next(0);
+                };
+
+                const applyState = (res, toast) => {
                     paintSwitch(!!res.paused);
                     paintList(res.enforced || []);
                     paintStat(!!res.paused, res.enforced || []);
-                    if (window.toast) window.toast(res.message || @json(__('OUT lock updated.')), 'ok');
+                    if (toast && window.toast) window.toast(res.message || @json(__('OUT lock updated.')), 'ok');
+                };
+
+                const finishLock = (res, closeModal) => {
+                    applyState(res, false);
+                    const ids = res.ids || [];
+                    if (!ids.length) {
+                        hideLockProgress();
+                        hideBusy();
+                        applyState(res, true);
+                        if (closeModal) modal.hide();
+                        return;
+                    }
+                    showBusy(@json(__('Updating OUT doors')), '0 / ' + ids.length + ' ' + @json(__('done')) + ', ' + ids.length + ' ' + @json(__('remaining')), 0, ids.length);
+                    writeLockChunks(ids).done(() => {
+                        hideLockProgress();
+                        hideBusy();
+                        applyState(res, true);
+                        if (closeModal) modal.hide();
+                    }).fail((xhr) => {
+                        hideLockProgress();
+                        hideBusy();
+                        fail(xhr);
+                    });
                 };
 
                 const fail = (xhr) => {
@@ -615,8 +776,12 @@
                     if (applying) return;
                     if (outLockSwitch.checked) {
                         applying = true;
-                        postLock({ paused: 1, scope: 'all' }).done(applyState).fail((xhr) => {
+                        showBusy(@json(__('Pausing OUT lock')), @json(__('Please wait. Each employee OUT door is updated in turn.')), 0, 0);
+                        postLock({ paused: 1, scope: 'all', defer: 1 }).done((res) => {
+                            finishLock(res, false);
+                        }).fail((xhr) => {
                             paintSwitch(false);
+                            hideBusy();
                             fail(xhr);
                         }).always(() => {
                             applying = false;
@@ -641,9 +806,9 @@
                     applyBtn.disabled = true;
                     const payload = { paused: 0, scope: scope };
                     if (scope === 'one') payload.employee_id = employeeId;
+                    else payload.defer = 1;
                     postLock(payload).done((res) => {
-                        applyState(res);
-                        modal.hide();
+                        finishLock(res, true);
                     }).fail(fail).always(() => {
                         applying = false;
                         applyBtn.disabled = false;

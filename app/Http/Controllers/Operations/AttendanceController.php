@@ -75,7 +75,9 @@ class AttendanceController extends Controller
             ->get()
             ->keyBy('employee_id');
         $punches = $this->dayPunches($employees->pluck('id'), $date);
-        $gates = $this->gateCardsFor($employees->pluck('id'), $date);
+        $passes = $this->passesFor($employees->pluck('id'), $date);
+        $gates = $this->gateCardsFromPasses($passes);
+        $outs = $this->resolvedOuts($date, $employees, $days, $punches, $passes);
         $stats = $this->dayStats($scopedIds->count(), $statusRows);
         $partial = $request->ajax() || $request->boolean('partial');
 
@@ -86,6 +88,7 @@ class AttendanceController extends Controller
             'days' => $days,
             'punches' => $punches,
             'gates' => $gates,
+            'outs' => $outs,
             'stats' => $stats,
             'departments' => $partial ? collect() : Department::query()->visibleTo($request->user())->orderBy('name')->get(),
             'filters' => [
@@ -317,7 +320,8 @@ class AttendanceController extends Controller
             ->get()
             ->keyBy('employee_id');
         $punches = $this->dayPunches($employees->pluck('id'), $date);
-        $gates = $this->gateCardsFor($employees->pluck('id'), $date);
+        $passes = $this->passesFor($employees->pluck('id'), $date);
+        $gates = $this->gateCardsFromPasses($passes);
 
         $portraits = $this->portraits($employees);
         $rows = [];
@@ -327,14 +331,15 @@ class AttendanceController extends Controller
             $cards = $gates->get($employee->id, []);
             $inPunch = $this->doorIn($list);
             $outPunch = $this->doorOut($list);
+            $resolvedOut = $this->resolvedOutAt($date, $day, $outPunch, $passes->get($employee->id, collect()), $list);
             $status = $this->dayStatus($day);
             $rows[(string) $employee->id] = [
                 'photo' => $portraits->get($employee->id),
                 'in' => Clock::time($day?->punch_in),
-                'out' => $this->listedOut($day?->punch_out, $cards),
+                'out' => $resolvedOut ? Clock::time($resolvedOut) : '—',
                 'passes' => $cards,
                 'in_input' => Clock::input($day?->punch_in),
-                'out_input' => Clock::input($day?->punch_out),
+                'out_input' => $resolvedOut ? Clock::input($resolvedOut) : '',
                 'worked' => $this->workedLabel($day?->minutes_worked),
                 'status' => $status['label'],
                 'status_class' => $status['class'],
@@ -663,6 +668,7 @@ class AttendanceController extends Controller
             ->where('employee_id', $employee->id)
             ->whereBetween('punched_at', [$start->copy()->startOfDay(), $end->copy()->endOfDay()])
             ->orderBy('punched_at')
+            ->orderBy('id')
             ->get()
             ->groupBy(fn (AttendancePunch $punch) => $punch->punched_at->timezone('Asia/Kolkata')->toDateString());
         $storedDays = AttendanceDay::query()
@@ -710,10 +716,8 @@ class AttendanceController extends Controller
             $sessions = $sessionsByDay->get($date, collect());
             $overtime = app(PayDayMath::class)->overtimeLabel($employee, Carbon::parse($date), $day, $dayPasses, $sessions);
             $extra = $overtime ? app(PayDayMath::class)->overtimeOn($employee, Carbon::parse($date), $day, $dayPasses, $sessions)['sessions'] : [];
-            $shiftOut = $this->shiftClockOut($day?->punch_out, $passes->get($date, collect()));
-            if ($shiftOut === null && $outPunch && ! $day?->punch_in) {
-                $shiftOut = Clock::time($outPunch->punched_at);
-            }
+            $resolvedOut = $this->resolvedOutAt(Carbon::parse($date, 'Asia/Kolkata'), $day, $outPunch, $dayPasses, $list);
+            $shiftOut = $resolvedOut ? Clock::time($resolvedOut) : null;
 
             return [
                 'date' => $date,
@@ -725,15 +729,14 @@ class AttendanceController extends Controller
                 'sessions' => $this->sessionRows($sessions, $extra),
                 'timeline' => $this->timelineRows($sessions, $dayPasses, $extra),
                 'session_count' => $sessions->count(),
-                // No worked total while the stored out is only the moment they left on a pass they came back from.
-                'worked' => ($day?->punch_in && $this->shiftClockOut($day?->punch_out, $dayPasses->whereNotNull('in_at')) !== null) ? $this->workedLabel($day?->minutes_worked) : null,
+                'worked' => ($day?->punch_in && $shiftOut !== null) ? $this->workedLabel($day?->minutes_worked) : null,
                 'status' => $status['label'],
                 'status_class' => $status['class'],
                 'mark' => $this->entryMark($day),
                 'in_photo' => $entry['photo'],
                 'in_note' => $entry['note'],
                 'in_input' => Clock::input($day?->punch_in ?: $inPunch?->punched_at),
-                'out_input' => $day?->punch_out ? Clock::input($day->punch_out) : '',
+                'out_input' => $resolvedOut ? Clock::input($resolvedOut) : '',
                 'punches' => $list->map(fn (AttendancePunch $punch) => [
                     'time' => Clock::time($punch->punched_at),
                     'direction' => $this->punchLabel($punch, $dayPasses),
@@ -921,6 +924,7 @@ class AttendanceController extends Controller
             ->whereIn('employee_id', $employeeIds)
             ->whereBetween('punched_at', [$date->copy()->startOfDay(), $date->copy()->endOfDay()])
             ->orderBy('punched_at')
+            ->orderBy('id')
             ->get()
             ->groupBy('employee_id');
     }
@@ -1049,30 +1053,24 @@ class AttendanceController extends Controller
     }
 
     /**
-     * @param  Collection<int, GatePass>  $passes
+     * Load approved/expired gate passes for a group of employees on one date, keyed by employee_id.
+     *
+     * @param  Collection<int, int|string>  $employeeIds
+     * @return Collection<int|string, Collection<int, GatePass>>
      */
-    protected function shiftClockOut(mixed $punchOut, Collection $passes): ?string
+    protected function passesFor(Collection $employeeIds, Carbon $date): Collection
     {
-        if ($punchOut === null || $punchOut === '') {
-            return null;
+        if ($employeeIds->isEmpty()) {
+            return collect();
         }
 
-        $minute = Carbon::parse($punchOut)->format('H:i');
-        $matchesPass = $passes->contains(function (GatePass $pass) use ($minute): bool {
-            if ($pass->isEarlyLeave()) {
-                return false;
-            }
-
-            return $pass->out_at !== null
-                && $pass->out_at->copy()->timezone('Asia/Kolkata')->format('H:i') === $minute;
-        });
-        if ($matchesPass) {
-            return null;
-        }
-
-        $label = Clock::time($punchOut);
-
-        return $label === '—' ? null : $label;
+        return GatePass::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->where('date', $date->toDateString())
+            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+            ->orderBy('out_at')
+            ->get()
+            ->groupBy('employee_id');
     }
 
     /**
@@ -1081,16 +1079,18 @@ class AttendanceController extends Controller
      */
     protected function gateCardsFor(Collection $employeeIds, Carbon $date): Collection
     {
-        if ($employeeIds->isEmpty()) {
-            return collect();
-        }
+        return $this->gateCardsFromPasses($this->passesFor($employeeIds, $date));
+    }
 
-        $passes = GatePass::query()
-            ->whereIn('employee_id', $employeeIds)
-            ->where('date', $date->toDateString())
-            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
-            ->orderBy('out_at')
-            ->get();
+    /**
+     * Build formatted gate-pass card payloads from preloaded passes grouped by employee_id.
+     *
+     * @param  Collection<int|string, Collection<int, GatePass>>  $passesByEmployee
+     * @return Collection<int|string, list<array<string, mixed>>>
+     */
+    protected function gateCardsFromPasses(Collection $passesByEmployee): Collection
+    {
+        $passes = $passesByEmployee->flatten();
         if ($passes->isEmpty()) {
             return collect();
         }
@@ -1103,7 +1103,7 @@ class AttendanceController extends Controller
             ->get()
             ->groupBy('gate_pass_id');
 
-        return $passes->groupBy('employee_id')->map(function (Collection $rows) use ($shots): array {
+        return $passesByEmployee->map(function (Collection $rows) use ($shots): array {
             return $this->gateCardList($rows, $shots);
         });
     }
@@ -1141,25 +1141,121 @@ class AttendanceController extends Controller
     }
 
     /**
-     * @param  list<array<string, mixed>>  $cards
+     * Resolve display and edit-input OUT times for every employee on the attendance register page.
+     *
+     * @param  iterable<int, Employee>  $employees
+     * @param  Collection<int|string, AttendanceDay>  $days
+     * @param  Collection<int|string, Collection<int, AttendancePunch>>  $punches
+     * @param  Collection<int|string, Collection<int, GatePass>>  $passes
+     * @return array<int, array{display: string, input: string}>
      */
-    protected function listedOut(mixed $punchOut, array $cards): string
+    protected function resolvedOuts(Carbon $date, iterable $employees, Collection $days, Collection $punches, Collection $passes): array
     {
-        if ($punchOut === null || $punchOut === '') {
-            return '—';
+        $outs = [];
+        foreach ($employees as $employee) {
+            $day = $days->get($employee->id);
+            $list = $punches->get($employee->id, collect());
+            $resolved = $this->resolvedOutAt($date, $day, $this->doorOut($list), $passes->get($employee->id, collect()), $list);
+            $outs[$employee->id] = [
+                'display' => $resolved ? Clock::time($resolved) : '—',
+                'input' => $resolved ? Clock::input($resolved) : '',
+            ];
         }
 
-        $minute = Carbon::parse($punchOut)->format('H:i');
-        foreach ($cards as $card) {
-            if (! empty($card['early'])) {
-                continue;
-            }
-            if (($card['out_minute'] ?? '') === $minute) {
-                return '—';
+        return $outs;
+    }
+
+    /**
+     * Always show the actual last OUT clock for the shift (even when an earlier gate pass was taken
+     * or a final departure punch carried a pass tag), hiding only an active, unexpired mid-day
+     * return pass with no later departure punch.
+     *
+     * @param  Collection<int, GatePass>  $dayPasses
+     * @param  Collection<int, AttendancePunch>|null  $punches
+     */
+    protected function resolvedOutAt(
+        Carbon $date,
+        ?AttendanceDay $day,
+        ?AttendancePunch $outPunch,
+        Collection $dayPasses,
+        ?Collection $punches = null,
+    ): ?Carbon {
+        $dateKey = $date->toDateString();
+        $inAt = ($day?->punch_in !== null && $day->punch_in !== '')
+            ? Carbon::parse($dateKey.' '.$day->punch_in, 'Asia/Kolkata')
+            : null;
+
+        $dayOut = null;
+        if ($day?->punch_out !== null && $day->punch_out !== '') {
+            $dayOut = Carbon::parse($dateKey.' '.$day->punch_out, 'Asia/Kolkata');
+            if ($inAt && $dayOut->lessThanOrEqualTo($inAt)) {
+                $dayOut->addDay();
             }
         }
 
-        return Clock::time($punchOut);
+        if ($day?->source === 'manual') {
+            return $dayOut;
+        }
+
+        $punchOut = $outPunch?->punched_at?->copy()->timezone('Asia/Kolkata');
+        if ($punchOut !== null && $inAt !== null && $punchOut->lessThanOrEqualTo($inAt)) {
+            $punchOut = null;
+        }
+
+        if ($punchOut !== null && $dayOut === null && $punches !== null) {
+            $returnedAfterOut = $punches->contains(function (AttendancePunch $punch) use ($punchOut): bool {
+                $at = $punch->punched_at?->copy()->timezone('Asia/Kolkata');
+                if (! $at || $at->lessThanOrEqualTo($punchOut)) {
+                    return false;
+                }
+
+                return $punch->device?->punch_role !== Device::ROLE_OUT && $punch->direction === 'in';
+            });
+            if ($returnedAfterOut) {
+                $punchOut = null;
+            }
+        }
+
+        $candidate = match (true) {
+            $dayOut !== null && $punchOut !== null => $punchOut->greaterThan($dayOut) ? $punchOut : $dayOut,
+            $dayOut !== null => $dayOut,
+            default => $punchOut,
+        };
+
+        if ($candidate !== null && $this->matchesSuppressedReturnOut($candidate, $dayPasses)) {
+            return null;
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Hide a pass-out clock only while it is still an unclosed, unexpired return pass OR a stale
+     * mid-day pass exit before the employee returned, with no subsequent shift-out punch.
+     *
+     * @param  Collection<int, GatePass>  $dayPasses
+     */
+    protected function matchesSuppressedReturnOut(Carbon $candidate, Collection $dayPasses): bool
+    {
+        $now = now('Asia/Kolkata');
+        $minute = $candidate->copy()->timezone('Asia/Kolkata')->format('Y-m-d H:i');
+
+        return $dayPasses->contains(function (GatePass $pass) use ($now, $candidate, $minute): bool {
+            if ($pass->isEarlyLeave() || $pass->out_at === null) {
+                return false;
+            }
+            if ($pass->out_at->copy()->timezone('Asia/Kolkata')->format('Y-m-d H:i') !== $minute) {
+                return false;
+            }
+
+            if ($pass->in_at !== null) {
+                return $candidate->lessThanOrEqualTo($pass->in_at->copy()->timezone('Asia/Kolkata'));
+            }
+
+            return $pass->isApproved()
+                && $pass->expires_at !== null
+                && $pass->expires_at->greaterThan($now);
+        });
     }
 
     protected function statusMeta(?string $status): array

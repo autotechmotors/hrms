@@ -119,6 +119,38 @@ class OutLockPauseTest extends TestCase
         $this->assertFalse($first->fresh()->out_lock_enforced);
     }
 
+    public function test_pausing_all_employees_can_return_the_door_ids_before_the_writes(): void
+    {
+        $this->seedAccess();
+        $org = $this->makeCompany('OL5');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        $inside = $this->makeEmployee($org, 'DEF1');
+        AttendanceDay::query()->create([
+            'employee_id' => $inside->id,
+            'work_date' => '2026-11-18',
+            'punch_in' => '10:30:00',
+            'status' => 'present',
+            'source' => 'device',
+        ]);
+
+        $saved = $this->actingAsScoped($admin)
+            ->postJson(route('settings.out-lock.update'), [
+                'paused' => 1,
+                'scope' => 'all',
+                'defer' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('paused', true);
+        $this->assertContains($inside->id, $saved->json('ids'));
+
+        $this->actingAsScoped($admin)
+            ->postJson(route('settings.out-lock.update'), [
+                'ids' => [$inside->id],
+            ])
+            ->assertOk()
+            ->assertJsonPath('written', 1);
+    }
+
     public function test_super_admin_can_find_an_employee_by_id_for_the_out_lock_popup(): void
     {
         $this->seedAccess();

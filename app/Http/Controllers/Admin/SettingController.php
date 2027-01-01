@@ -122,9 +122,27 @@ class SettingController extends Controller
         \App\Support\Brand::forget();
     }
 
-    public function update(Request $request, InactivePunchBlocker $blocker): RedirectResponse
+    public function update(Request $request, InactivePunchBlocker $blocker): RedirectResponse|JsonResponse
     {
         abort_unless($request->user()->hasPermission('settings.manage'), 403);
+
+        if ($request->filled('door_ids')) {
+            $ids = $request->validate([
+                'door_ids' => ['required', 'array', 'max:20'],
+                'door_ids.*' => ['integer'],
+            ])['door_ids'];
+            $companyIds = Employee::query()
+                ->where('company_id', $this->companyId())
+                ->whereIn('id', $ids)
+                ->pluck('id')
+                ->all();
+            app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployees($companyIds, true);
+
+            return response()->json([
+                'written' => count($companyIds),
+                'message' => __('OUT doors updated.'),
+            ]);
+        }
 
         $data = $request->validate([
             'block_inactive_enabled' => ['sometimes', 'boolean'],
@@ -144,6 +162,8 @@ class SettingController extends Controller
 
         $this->saveBrand($request);
 
+        $minutesChanged = (int) $setting->out_inactive_minutes !== (int) $data['out_inactive_minutes'];
+
         $setting->update([
             'block_inactive_enabled' => $request->boolean('block_inactive_enabled'),
             'block_inactive_days' => (int) $data['block_inactive_days'],
@@ -158,8 +178,14 @@ class SettingController extends Controller
             ]);
         }
 
-        $doors = app(\App\Services\GatePass\OutDoorAuthorizationService::class);
-        $doors->syncEmployees($doors->pauseAffectedIds((int) $setting->company_id), true);
+        $doorIds = [];
+        if ($minutesChanged) {
+            $doors = app(\App\Services\GatePass\OutDoorAuthorizationService::class);
+            $doorIds = $doors->pauseAffectedIds((int) $setting->company_id);
+            if (! $request->expectsJson() && ! $request->ajax()) {
+                $doors->syncEmployees($doorIds, true);
+            }
+        }
 
         $blocked = $setting->block_inactive_enabled
             ? $blocker->apply($setting->company_id)
@@ -168,6 +194,15 @@ class SettingController extends Controller
         $message = $setting->block_inactive_enabled
             ? ($blocked ? "Settings saved. {$blocked} employee(s) suspended on the IN device." : 'Settings saved. No employees needed suspending.')
             : 'Settings saved. Auto-suspend is off.';
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'message' => $message,
+                'door_ids' => $doorIds,
+                'company_name' => \App\Models\Company::query()->find($this->companyId())?->name,
+                'logo_url' => \App\Support\Brand::logoUrl(),
+            ]);
+        }
 
         return redirect()->route('settings.edit')->with('success', $message);
     }
@@ -185,18 +220,38 @@ class SettingController extends Controller
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
 
+        if ($request->filled('ids')) {
+            $ids = $request->validate([
+                'ids' => ['required', 'array', 'max:20'],
+                'ids.*' => ['integer'],
+            ])['ids'];
+            $companyIds = Employee::query()
+                ->where('company_id', $this->companyId())
+                ->whereIn('id', $ids)
+                ->pluck('id')
+                ->all();
+            app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployees($companyIds, true);
+
+            return response()->json($outLock->state($this->companyId(), $request->user(), __('OUT doors updated.'), $companyIds) + [
+                'written' => count($companyIds),
+            ]);
+        }
+
         $data = $request->validate([
             'paused' => ['required', 'boolean'],
             'scope' => ['required', 'in:all,one'],
             'employee_id' => ['nullable', 'integer'],
+            'defer' => ['sometimes', 'boolean'],
         ]);
 
+        $defer = $request->boolean('defer') && ($data['scope'] ?? '') === 'all';
         $state = $outLock->apply(
             $this->companyId(),
             $request->user(),
             $request->boolean('paused'),
             (string) $data['scope'],
             isset($data['employee_id']) ? (int) $data['employee_id'] : null,
+            ! $defer,
         );
 
         return response()->json($state);

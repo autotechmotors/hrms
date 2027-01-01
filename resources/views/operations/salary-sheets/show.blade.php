@@ -16,6 +16,7 @@
 
     <div class="ph sg-show-head">
         <div>
+            <x-back :href="route('salary-sheets.index')" :label="($selfOnly ?? false) ? __('My salary sheets') : __('Salary sheets')" />
             <div class="sg-title">
                 <h1>{{ $sheet->title }}</h1>
                 @unless($selfOnly ?? false)
@@ -25,6 +26,7 @@
             <p class="sg-show-sub">{{ $sheet->starts_on->format('d M Y') }} – {{ $sheet->ends_on->format('d M Y') }} · {{ $sheet->lines->count() }} {{ $sheet->lines->count() === 1 ? 'person' : 'people' }}</p>
         </div>
         <div class="sg-ops" id="sgShowOps">
+            <a class="btn" href="{{ route('salary-sheets.index') }}" data-back><x-i name="back" :size="14" /> {{ __('Back') }}</a>
             <a class="btn" href="{{ route('salary-sheets.index') }}">{{ ($selfOnly ?? false) ? __('My salary sheets') : __('Salary sheets') }}</a>
             @if(($selfOnly ?? false) && $sheet->lines->first())
                 <a class="btn pr" href="{{ route('salary-sheets.line.pdf', [$sheet, $sheet->lines->first()]) }}"><x-i name="file" :size="14" /> {{ __('Download PDF') }}</a>

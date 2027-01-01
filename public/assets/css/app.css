@@ -3414,7 +3414,8 @@ html[data-theme="dark"] .el-devgate-cell {
   grid-row: 1 / span 2
 }
 
-.ph>div:has(> .ed-back)>h1 {
+.ph>div:has(> .ed-back)>h1,
+.ph>div:has(> .ed-back)>.sg-title {
   grid-column: 2;
   grid-row: 1;
   margin: 0;
@@ -23488,6 +23489,53 @@ html[data-theme="dark"] .sg-self-kpi {
 
 #stOutLockPick {
   margin-top: 8px
+}
+
+.st-busy {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, .28)
+}
+
+.st-busy[hidden] {
+  display: none
+}
+
+.st-busy-card {
+  min-width: min(360px, calc(100vw - 32px));
+  padding: 16px 18px;
+  border: 1px solid var(--bd);
+  border-radius: 14px;
+  background: var(--sf);
+  display: grid;
+  gap: 8px
+}
+
+.st-busy-card span,
+.st-out-lock-progress p {
+  color: var(--mu);
+  font-size: 12.5px
+}
+
+.st-out-lock-progress {
+  margin-top: 12px
+}
+
+.st-out-lock-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--s2, rgba(148, 163, 184, .18));
+  overflow: hidden
+}
+
+.st-out-lock-bar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--ac, #c81e1e)
 }
 
 /* ==== Gate Pass Requested By & Approved / Decided By Audit Cells ==== */

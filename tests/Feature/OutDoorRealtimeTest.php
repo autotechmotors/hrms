@@ -142,6 +142,40 @@ class OutDoorRealtimeTest extends TestCase
         $this->assertFalse($this->allows($employee3->fresh()));
     }
 
+    public function test_a_shift_change_keeps_out_open_while_a_pass_is_still_active(): void
+    {
+        $employee = $this->inside('SHP1');
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+        Carbon::setTestNow(Carbon::parse('2026-12-28 12:00:00', 'Asia/Kolkata'));
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('gate-passes.store'), $this->passPayload($employee->id, '12:10'))
+            ->assertOk();
+        $this->assertTrue($this->allows($employee->fresh()));
+
+        $this->saveHours($employee, '19:00');
+        $this->assertTrue($this->allows($employee->fresh()));
+        $this->assertNotNull(app(\App\Services\Operations\GatePassAccess::class)->authorized($employee->fresh(), now()->timezone('Asia/Kolkata')));
+    }
+
+    public function test_approving_at_1240_opens_a_1240_pass_inside_the_buffer(): void
+    {
+        $employee = $this->inside('BUF1');
+        $staff = $this->login($employee, 'employee');
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+
+        $this->actingAsScoped($staff)
+            ->postJson(route('gate-passes.store'), $this->passPayload($employee->id, '12:40'))
+            ->assertOk();
+        $pass = GatePass::query()->first();
+        $this->assertFalse($this->allows($employee->fresh()));
+
+        Carbon::setTestNow(Carbon::parse('2026-12-28 12:40:00', 'Asia/Kolkata'));
+        $this->actingAsScoped($hr)->postJson(route('gate-passes.approve', $pass))->assertOk();
+        $this->assertTrue($this->allows($employee->fresh()));
+        $this->assertSame('12:30', app(\App\Services\Operations\GatePassAccess::class)->opensAt($pass->fresh())->format('H:i'));
+    }
+
     public function test_pause_out_lock_all_on_and_off_recalculates_inside_people(): void
     {
         $employee = $this->inside('PAU1');

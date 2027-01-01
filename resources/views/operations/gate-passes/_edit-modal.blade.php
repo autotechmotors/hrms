@@ -11,6 +11,12 @@
         }
 
         function send(target) {
+            const submit = target.querySelector('[type="submit"]');
+            const previous = submit ? submit.textContent : '';
+            if (submit) {
+                submit.disabled = true;
+                submit.textContent = target.id === 'gpCutForm' ? 'Approving…' : 'Saving…';
+            }
             $.ajax({
                 url: target.action,
                 method: 'POST',
@@ -35,6 +41,10 @@
                 const errors = xhr.responseJSON && xhr.responseJSON.errors;
                 const first = errors ? Object.values(errors)[0] : null;
                 if (window.toast) window.toast((first && first[0]) || (xhr.responseJSON && xhr.responseJSON.message) || 'Could not save', 'er');
+            }).always(function () {
+                if (!submit) return;
+                submit.disabled = false;
+                submit.textContent = previous;
             });
         }
 

@@ -50,16 +50,9 @@
                     $outPunch = $rows->last(fn ($punch) => $punch->device?->punch_role !== 'in' && ($punch->device?->punch_role === 'out' || $punch->direction === 'out'));
                     $portrait = $portraits->get($employee->id);
                     $cards = $gates[$employee->id] ?? ($gates->get($employee->id) ?? []);
-                    $outMinute = $day?->punch_out ? \Carbon\Carbon::parse($day->punch_out)->format('H:i') : '';
-                    $outShown = $formatTime($day?->punch_out);
-                    foreach ($cards as $card) {
-                        if (! empty($card['early'])) {
-                            continue;
-                        }
-                        if ($outMinute !== '' && ($card['out_minute'] ?? '') === $outMinute) {
-                            $outShown = '—';
-                        }
-                    }
+                    $outEntry = $outs[$employee->id] ?? null;
+                    $outShown = $outEntry['display'] ?? $formatTime($day?->punch_out);
+                    $outInput = $outEntry['input'] ?? $formatInput($day?->punch_out);
                 @endphp
                 <article class="att-card {{ $statusKey === 'absent' ? 'att-row-absent' : ($statusKey === 'pending' ? 'att-row-pending' : '') }}" data-employee="{{ $employee->id }}">
                     <div class="who">
@@ -120,7 +113,7 @@
                             data-employee-id="{{ $employee->id }}"
                             data-employee-name="{{ $employee->employee_code }} — {{ $employee->full_name }}"
                             data-punch-in="{{ $formatInput($day?->punch_in) }}"
-                            data-punch-out="{{ $formatInput($day?->punch_out) }}"
+                            data-punch-out="{{ $outInput }}"
                             data-remarks="{{ $day?->remarks }}"
                         >{{ __('Edit') }}</button>
                     @endif
@@ -185,16 +178,9 @@
                             $inPunch = $rows->first(fn ($punch) => $punch->device?->punch_role !== 'out' && $punch->direction === 'in');
                             $outPunch = $rows->last(fn ($punch) => $punch->device?->punch_role !== 'in' && ($punch->device?->punch_role === 'out' || $punch->direction === 'out'));
                             $cards = $gates[$employee->id] ?? ($gates->get($employee->id) ?? []);
-                            $outMinute = $day?->punch_out ? \Carbon\Carbon::parse($day->punch_out)->format('H:i') : '';
-                            $outShown = $formatTime($day?->punch_out);
-                            foreach ($cards as $card) {
-                                if (! empty($card['early'])) {
-                                    continue;
-                                }
-                                if ($outMinute !== '' && ($card['out_minute'] ?? '') === $outMinute) {
-                                    $outShown = '—';
-                                }
-                            }
+                            $outEntry = $outs[$employee->id] ?? null;
+                            $outShown = $outEntry['display'] ?? $formatTime($day?->punch_out);
+                            $outInput = $outEntry['input'] ?? $formatInput($day?->punch_out);
                         @endphp
                         <td class="att-time js-in">
                             <span class="js-clock">{{ $formatTime($day?->punch_in) }}</span>
@@ -231,7 +217,7 @@
                                     data-employee-id="{{ $employee->id }}"
                                     data-employee-name="{{ $employee->employee_code }} — {{ $employee->full_name }}"
                                     data-punch-in="{{ $formatInput($day?->punch_in) }}"
-                                    data-punch-out="{{ $formatInput($day?->punch_out) }}"
+                                    data-punch-out="{{ $outInput }}"
                                     data-remarks="{{ $day?->remarks }}"
                                 >
                                     <x-i name="pen" :size="14" />

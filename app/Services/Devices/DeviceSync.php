@@ -284,6 +284,9 @@ class DeviceSync
                 if (! $knownOnly) {
                     app(PunchForward::class)->send($device, $event, $seq, $image);
                 }
+            } else {
+                // Live already stored this IN. The OUT lock still has to follow.
+                $this->syncFace($employee);
             }
         }
 
@@ -746,13 +749,19 @@ class DeviceSync
 
     private function syncFace($employee): void
     {
-        if (! app()->runningInConsole()) {
+        // Attendance page repair stays off the terminal. The live IN push and
+        // the minute pull write OUT in that same punch save.
+        if (! app()->runningInConsole()
+            && ! request()->is('hikvision-events/*')
+            && ! request()->is('device-events')) {
             return;
         }
 
         try {
-            app(FaceAccess::class)->sync($employee);
-        } catch (\Throwable) {
+            app(\App\Services\GatePass\OutDoorAuthorizationService::class)
+                ->syncEmployee($employee, true, 'realtime');
+        } catch (\Throwable $exception) {
+            report($exception);
         }
     }
 
