@@ -11,9 +11,6 @@
             </div>
             <p>{{ ($selfOnly ?? false) ? __('Your approved date-range salary records. View earned pay, cutoff, overtime, attendance, advance deductions, and download PDF.') : __('Generate monthly or date-range salary sheets for both Hours-based and Piece-based employees together, track attendance, and export approved bank payout sheets.') }}</p>
         </div>
-        @unless($selfOnly ?? false)
-            <a class="btn" href="{{ route('hours-pay.index') }}">Hours &amp; pay</a>
-        @endunless
     </div>
 
     @include('operations.errors')
@@ -81,11 +78,15 @@
                         </select>
                     </div>
                     <div class="sg-actions">
-                        <button class="btn" id="sgAttendanceBtn" type="submit" formaction="{{ route('salary-sheets.attendance') }}" formmethod="get">Attendance list</button>
-                        <button class="btn pr" id="sgConfirmApproveBtn" type="button">
-                            <x-i name="check" :size="15" /> {{ __('Confirm & Approve') }}
-                        </button>
-                        {{-- <button class="btn pr" id="sgGenerateBtn" type="submit">Generate salary</button> --}}
+                        @if($canDecide ?? false)
+                            <button class="btn pr" id="sgConfirmApproveBtn" type="button">
+                                <x-i name="check" :size="15" /> {{ __('Confirm & Approve') }}
+                            </button>
+                        @else
+                            <span class="sg-draft-mode-pill" title="{{ __('You can review, import piece pay, and save deduction drafts. Confirm & Approve requires approval permission.') }}">
+                                <x-i name="pen" :size="13" /> {{ __('Draft & Review access') }}
+                            </span>
+                        @endif
                     </div>
                 </div>
                 <div class="sg-alert-inline" id="sgClientError" role="alert" hidden></div>
@@ -137,6 +138,7 @@
 (function ($) {
     var historyUrl = @json(route('salary-sheets.index'));
     var peopleUrl = @json(route('salary-sheets.people'));
+    var draftUrl = @json(route('salary-sheets.draft'));
     var confirmUrl = @json(route('salary-sheets.confirm'));
     var maxPayDate = @json($maxDate ?? now()->toDateString());
     var monthOptionsBaseUrl = @json(url('salary-sheets/months'));
@@ -147,10 +149,27 @@
     var monthRecReq = null;
     var lastSubmitKind = 'generate';
 
+    function setScopedLoader($box, loading, label) {
+        if (!$box || !$box.length) return;
+        $box.toggleClass('is-loading', !!loading);
+        var overlay = $box.children('.sg-scoped-loader');
+        if (loading) {
+            if (!overlay.length) {
+                overlay = $('<div class="sg-scoped-loader" aria-live="polite"><div class="sg-spinner"></div><span class="sg-loader-txt"></span></div>');
+                $box.append(overlay);
+            }
+            overlay.find('.sg-loader-txt').text(label || @json(__('Loading...')));
+        } else {
+            overlay.remove();
+        }
+    }
+
     function loadHistory(page) {
         if (current && current.readyState !== 4) {
             current.abort();
         }
+        var $historyBox = $('#sgHistory');
+        setScopedLoader($historyBox, true, @json(__('Loading payroll records...')));
         var req = $.ajax({
             url: historyUrl,
             data: { partial: 1, q: $('#sgQ').val(), status: $('#sgStatus').val(), page: page || 1 },
@@ -159,7 +178,11 @@
         current = req;
         req.done(function (html) {
             if (req !== current) return;
-            $('#sgHistory').html(html);
+            $historyBox.html(html);
+            setScopedLoader($historyBox, false);
+        }).fail(function (_xhr, status) {
+            if (status === 'abort') return;
+            setScopedLoader($historyBox, false);
         });
     }
 
@@ -171,12 +194,12 @@
             if (!id) return;
             var check = row.find('.sg-pick');
             var deduct = row.find('.sg-deduct-in');
-            var rent = row.find('.sg-rent-in');
             drafts[id] = {
                 checked: check.length ? check.prop('checked') : null,
                 amount: row.find('.sg-piece-amount').val(),
                 deduction: deduct.length ? deduct.val() : null,
-                rent: rent.length ? rent.val() : null
+                deductDirty: deduct.length ? deduct.attr('data-deduct-dirty') === '1' : false,
+                prevPending: parseFloat(row.attr('data-total-pending') || '0') || 0
             };
         });
         return drafts;
@@ -189,32 +212,28 @@
             var id = row.attr('data-employee-id');
             var saved = id ? drafts[id] : null;
             if (!saved) return;
-            if (saved.checked !== null) {
-                row.find('.sg-pick').prop('checked', !!saved.checked);
-            }
             if (saved.amount !== undefined && saved.amount !== '') {
                 row.find('.sg-piece-amount').val(saved.amount);
             }
-            if (saved.deduction !== null && saved.deduction !== undefined && saved.deduction !== '') {
+            var pick = row.find('.sg-pick');
+            if (pick.length && row.attr('data-approved-overlap') !== '1') {
+                if (row.attr('data-kind') === 'piece') {
+                    var amtVal = parseFloat(row.find('.sg-piece-amount').val() || '0');
+                    var rentPay = parseFloat(row.attr('data-rent-pay') || '0') || 0;
+                    var enablePiece = (!isNaN(amtVal) && amtVal > 0) || rentPay > 0;
+                    pick.prop('disabled', !enablePiece).prop('checked', enablePiece ? !!saved.checked : false);
+                } else if (saved.checked !== null && !pick.prop('disabled')) {
+                    pick.prop('checked', !!saved.checked);
+                }
+            }
+            if (saved.deductDirty && saved.deduction !== null && saved.deduction !== undefined && saved.deduction !== '') {
                 var deductEl = row.find('.sg-deduct-in');
                 if (deductEl.length) {
                     var maxPending = parseFloat(row.attr('data-total-pending') || '0') || 0;
                     var val = parseFloat(saved.deduction);
                     if (!isNaN(val)) {
-                        deductEl.val(Math.min(Math.max(0, val), maxPending).toFixed(2));
-                    }
-                }
-            }
-            if (saved.rent !== null && saved.rent !== undefined && saved.rent !== '') {
-                var rentEl = row.find('.sg-rent-in');
-                if (rentEl.length) {
-                    var rentVal = parseFloat(saved.rent);
-                    var maxRent = parseFloat(rentEl.attr('max') || rentEl.attr('data-rent-max') || '');
-                    if (!isNaN(rentVal) && rentVal >= 0) {
-                        if (!isNaN(maxRent) && maxRent >= 0) {
-                            rentVal = Math.min(rentVal, maxRent);
-                        }
-                        rentEl.val(rentVal.toFixed(2));
+                        var delta = Math.max(0, maxPending - (saved.prevPending || 0));
+                        deductEl.val(Math.min(Math.max(0, val + delta), maxPending).toFixed(2)).attr('data-deduct-dirty', '1');
                     }
                 }
             }
@@ -258,7 +277,8 @@
             if (peopleReq && peopleReq.readyState !== 4) {
                 peopleReq.abort();
             }
-            $('#sgPeople').html('<p class="sg-empty">' + @json(__('Select one, multiple, or All Departments above.')) + '</p>').removeClass('is-loading');
+            setScopedLoader($('#sgPeople'), false);
+            $('#sgPeople').html('<p class="sg-empty">' + @json(__('Select one, multiple, or All Departments above.')) + '</p>');
             paintCount();
             paintPieceTotal();
             return;
@@ -271,7 +291,7 @@
         if (peopleReq && peopleReq.readyState !== 4) {
             peopleReq.abort();
         }
-        $('#sgPeople').addClass('is-loading');
+        setScopedLoader($('#sgPeople'), true, @json(__('Calculating attendance, advances & pay...')));
         var req = $.get(peopleUrl, {
             department_ids: deptIds,
             starts_on: starts,
@@ -280,14 +300,15 @@
         peopleReq = req;
         req.done(function (html) {
             if (req !== peopleReq) return;
-            $('#sgPeople').html(html).removeClass('is-loading');
+            setScopedLoader($('#sgPeople'), false);
+            $('#sgPeople').html(html);
             if (preserveDrafts) restorePieceDrafts(drafts);
             applyPeopleFilter();
             paintCount();
             paintPieceTotal();
         }).fail(function (_xhr, status) {
             if (status === 'abort') return;
-            $('#sgPeople').removeClass('is-loading');
+            setScopedLoader($('#sgPeople'), false);
         });
     }
 
@@ -459,7 +480,7 @@
     }
 
     function paintCount() {
-        var boxes = $('#sgPeople .sg-pick');
+        var boxes = $('#sgPeople .sg-pick:not(:disabled)');
         var on = boxes.filter(':checked').length;
         $('#sgCount').text(on + ' selected');
         var all = document.getElementById('sgAll');
@@ -476,9 +497,15 @@
                 box.prop('checked', false);
                 return;
             }
+            if (box.prop('disabled')) {
+                box.prop('checked', false);
+                return;
+            }
             if (box.data('kind') === 'piece') {
-                var amount = parseFloat(box.closest('.sg-pick-row').find('.sg-piece-amount').val());
-                box.prop('checked', !isNaN(amount) && amount > 0);
+                var row = box.closest('.sg-pick-row');
+                var amount = parseFloat(row.find('.sg-piece-amount').val());
+                var rentPay = parseFloat(row.attr('data-rent-pay') || '0') || 0;
+                box.prop('checked', (!isNaN(amount) && amount > 0) || rentPay > 0);
                 return;
             }
             box.prop('checked', true);
@@ -498,24 +525,23 @@
     });
 
     $(document).on('input', '.sg-piece-amount', function () {
-        var val = parseFloat(this.value);
+        var raw = $.trim(this.value || '');
+        var val = parseFloat(raw);
         var row = $(this).closest('.sg-pick-row');
-        if (!isNaN(val) && val > 0) {
+        var pick = row.find('.sg-pick');
+        var rentPay = parseFloat(row.attr('data-rent-pay') || '0') || 0;
+        var hasSalary = raw !== '' && !isNaN(val) && val > 0;
+        var rentZeroAllowed = raw !== '' && !isNaN(val) && val === 0 && rentPay > 0;
+
+        if (hasSalary || rentZeroAllowed) {
             $(this).removeClass('is-invalid');
             row.removeClass('is-missing-pay');
-            row.find('.sg-pick').prop('checked', true);
+            pick.prop('disabled', false).prop('checked', true);
+        } else {
+            pick.prop('checked', false).prop('disabled', true);
         }
         paintCount();
         paintPieceTotal();
-    });
-
-    $('#sgAttendanceBtn').on('click', function () {
-        lastSubmitKind = 'attendance';
-        hideClientError();
-    });
-
-    $('#sgGenerateBtn').on('click', function () {
-        lastSubmitKind = 'generate';
     });
 
     function collectConfirmPayload(reviewOk) {
@@ -558,6 +584,7 @@
         var btn = $('#sgConfirmApproveBtn');
         var prevHtml = btn.data('prev-html') || btn.html();
         btn.data('prev-html', prevHtml).prop('disabled', true).text(@json(__('Confirming...')));
+        setScopedLoader($('#sgPeople'), true, @json(__('Confirming & approving payroll...')));
 
         $.ajax({
             url: confirmUrl,
@@ -567,8 +594,9 @@
             data: collectConfirmPayload(reviewOk)
         }).done(function (res) {
             hideClientError();
+            setScopedLoader($('#sgPeople'), false);
             if (res.people_html) {
-                $('#sgPeople').html(res.people_html).removeClass('is-loading');
+                $('#sgPeople').html(res.people_html);
                 applyPeopleFilter();
                 paintCount();
                 paintPieceTotal();
@@ -580,6 +608,7 @@
                 window.toast(res.message, 'ok');
             }
         }).fail(function (xhr) {
+            setScopedLoader($('#sgPeople'), false);
             var payload = xhr.responseJSON || {};
             if (payload.review && !reviewOk) {
                 window.askConfirm(payload.message, { label: @json(__('Confirm anyway')) }).then(function (ok) {
@@ -715,6 +744,7 @@
     });
 
     $(document).on('input', '.sg-deduct-in', function () {
+        $(this).attr('data-deduct-dirty', '1');
         var row = $(this).closest('.sg-pick-row');
         var maxPending = parseFloat(row.attr('data-total-pending') || '0') || 0;
         var val = parseFloat(this.value);
@@ -771,6 +801,94 @@
         if (raw === undefined) raw = $(this).attr('data-preset');
         var preset = parseFloat(raw || '0') || 0;
         row.find('.sg-rent-in').val(preset.toFixed(2)).trigger('input');
+    });
+
+    function renderDraftAuditTipHtml(label, editor, events) {
+        var esc = function (s) { return $('<div/>').text(s || '').html(); };
+        var money = function (n) { return '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+        var html = '<b>' + esc(label) + ' · ' + esc(@json(__('Draft audit log'))) + '</b>';
+        if (editor && editor.name) {
+            html += '<small class="sg-tip-adv-meta">' + esc(@json(__('Latest save'))) + ': ' + esc(editor.name) + ' (' + esc(editor.code) + ') · ' + esc(editor.at) + '</small>';
+        }
+        (events || []).forEach(function (evt) {
+            html += '<div class="sg-tip-adv-item"><div class="sg-tip-adv-top"><b>' + esc(evt.editor_name) + ' (' + esc(evt.editor_code) + ')</b><span class="sg-tip-tag is-range">' + esc(evt.edited_at_label) + '</span></div>';
+            if (evt.new_deduction !== null && evt.new_deduction !== undefined) {
+                html += '<div class="sg-tip-adv-nums"><span>' + esc(@json(__('Deduction'))) + ': ' + money(evt.old_deduction || 0) + ' → <b>' + money(evt.new_deduction) + '</b></span></div>';
+            }
+            if (evt.new_piece_amount !== null && evt.new_piece_amount !== undefined) {
+                html += '<div class="sg-tip-adv-nums"><span>' + esc(@json(__('Piece pay'))) + ': <b>' + money(evt.new_piece_amount) + '</b></span></div>';
+            }
+            html += '</div>';
+        });
+        return html;
+    }
+
+    $(document).on('click', '.sg-save-draft-btn', function () {
+        var btn = $(this);
+        var row = btn.closest('.sg-pick-row');
+        var empId = row.attr('data-employee-id');
+        var label = row.attr('data-label') || 'Employee';
+        var kind = row.attr('data-kind') || '';
+        var starts = $('#sgStartsOn').val();
+        var ends = $('#sgEndsOn').val();
+        if (!empId || !starts || !ends || btn.prop('disabled')) return;
+
+        var deductEl = row.find('.sg-deduct-in');
+        var pieceEl = row.find('.sg-piece-amount');
+        var deductVal = deductEl.length && deductEl.val() !== '' ? parseFloat(deductEl.val()) : null;
+        var pieceVal = kind === 'piece' && pieceEl.length && pieceEl.val() !== '' ? parseFloat(pieceEl.val()) : null;
+
+        var parts = [];
+        if (kind === 'piece' && pieceVal !== null && !isNaN(pieceVal)) {
+            parts.push('Piece salary: ' + formatRupees(pieceVal));
+        }
+        if (deductVal !== null && !isNaN(deductVal)) {
+            parts.push('Advance deduction: ' + formatRupees(deductVal));
+        }
+        if (!parts.length) {
+            window.toast(@json(__('Enter an amount to save as a draft.')), 'wn');
+            return;
+        }
+
+        var askMsg = 'Save draft for ' + label + ' (' + starts + ' – ' + ends + ')? ' + parts.join(' · ') + '.';
+        window.askConfirm(askMsg, { label: @json(__('Save draft')) }).then(function (ok) {
+            if (!ok) return;
+            var prevHtml = btn.html();
+            btn.prop('disabled', true).addClass('is-saving');
+
+            $.ajax({
+                url: btn.attr('data-url') || draftUrl,
+                method: 'POST',
+                dataType: 'json',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                data: {
+                    _token: $('meta[name="csrf-token"]').attr('content'),
+                    employee_id: empId,
+                    starts_on: starts,
+                    ends_on: ends,
+                    advance_deduction: deductVal !== null && !isNaN(deductVal) ? deductVal.toFixed(2) : null,
+                    piece_amount: pieceVal !== null && !isNaN(pieceVal) ? pieceVal.toFixed(2) : null
+                }
+            }).done(function (res) {
+                var empCell = row.find('.sg-emp-cell');
+                if (empCell.length && !empCell.find('.sg-draft-tag').length) {
+                    $('<span class="sg-draft-tag"></span>').text(@json(__('Draft'))).appendTo(empCell);
+                }
+                var tipBtn = row.find('.sg-draft-info-btn');
+                if (tipBtn.length) {
+                    tipBtn.prop('hidden', false);
+                    tipBtn.find('.sg-draft-tipbox').html(renderDraftAuditTipHtml(label, res.editor, res.events));
+                }
+                if (window.toast && res.message) {
+                    window.toast(res.message, 'ok');
+                }
+            }).fail(function (xhr) {
+                var msg = (xhr.responseJSON && xhr.responseJSON.message) || @json(__('Could not save draft.'));
+                if (window.toast) window.toast(msg, 'er');
+            }).always(function () {
+                btn.prop('disabled', false).removeClass('is-saving').html(prevHtml);
+            });
+        });
     });
 
     $(document).on('click', '#sgTypeFilter .sg-tf-btn', function () {
@@ -846,6 +964,7 @@
         body.append('starts_on', starts);
         body.append('ends_on', ends);
         body.append('_token', $('meta[name="csrf-token"]').attr('content'));
+        setScopedLoader($('#sgPeople'), true, @json(__('Importing piece salaries...')));
         $.ajax({
             url: @json(route('salary-sheets.piece-import')),
             method: 'POST',
@@ -854,12 +973,11 @@
             contentType: false,
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
         }).done(function (payload) {
+            setScopedLoader($('#sgPeople'), false);
             (payload.applied || []).forEach(function (row) {
                 var field = $('#sgPeople').find('input.sg-piece-amount[name="piece_amounts[' + row.id + ']"]');
                 if (!field.length) return;
                 field.val(Number(row.amount).toFixed(2)).trigger('input');
-                var pick = field.closest('tr').find('.sg-pick');
-                if (pick.length && !pick.prop('disabled')) pick.prop('checked', true);
             });
             paintCount();
             paintPieceTotal();
@@ -870,6 +988,7 @@
                 }).join(' · '), 'wn', 6500);
             }
         }).fail(function (xhr) {
+            setScopedLoader($('#sgPeople'), false);
             var message = (xhr.responseJSON && (xhr.responseJSON.message || (xhr.responseJSON.errors && Object.values(xhr.responseJSON.errors)[0][0]))) || @json(__('Could not import this Excel file.'));
             window.toast(message, 'er');
         }).always(function () {
@@ -927,7 +1046,7 @@
             monthRecReq.abort();
         }
         var box = $('#sgMonthModalResults');
-        box.addClass('is-loading');
+        setScopedLoader(box, true, @json(__('Loading monthly salary records...')));
         var url = monthOptionsBaseUrl + '/' + encodeURIComponent(month) + '/records';
         var req = $.ajax({
             url: url,
@@ -937,10 +1056,12 @@
         monthRecReq = req;
         req.done(function (html) {
             if (req !== monthRecReq) return;
-            box.html(html).removeClass('is-loading');
+            setScopedLoader(box, false);
+            box.html(html);
         }).fail(function (_xhr, status) {
             if (status === 'abort') return;
-            box.removeClass('is-loading').html('<p class="sg-empty">' + @json(__('Could not load monthly salary records.')) + '</p>');
+            setScopedLoader(box, false);
+            box.html('<p class="sg-empty">' + @json(__('Could not load monthly salary records.')) + '</p>');
         });
     }
 

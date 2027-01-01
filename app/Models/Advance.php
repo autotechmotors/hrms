@@ -68,6 +68,11 @@ class Advance extends Model
 
     public function payoutLine(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
-        return $this->hasOne(AdvancePayoutSheetLine::class);
+        return $this->hasOne(AdvancePayoutSheetLine::class)->latestOfMany();
+    }
+
+    public function payoutLines(): HasMany
+    {
+        return $this->hasMany(AdvancePayoutSheetLine::class);
     }
 }

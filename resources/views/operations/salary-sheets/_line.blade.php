@@ -181,6 +181,34 @@
             </div>
         @endif
 
+        @if(! ($isSelfOnly ?? false) && isset($draftEvents) && $draftEvents->isNotEmpty())
+            <div class="sg-adv is-premium">
+                <div class="sg-adv-head">
+                    <b>{{ __('Saved table draft audit log') }}</b>
+                    <span>{{ __('Changes saved via the pen button on Salary sheets before final approval.') }}</span>
+                </div>
+                @foreach($draftEvents as $draftEvt)
+                    @php
+                        $draftActor = \App\Support\PayrollMath::actorSummary($draftEvt->editor, $draftEvt->created_at);
+                    @endphp
+                    <article class="sg-adv-card">
+                        <div>
+                            <b>{{ $draftActor['name'] }} ({{ $draftActor['code'] }})</b>
+                            <small>{{ $draftActor['at'] }} · {{ $draftEvt->note ?: __('Saved draft') }}</small>
+                        </div>
+                        <div class="sg-adv-amt">
+                            @if($draftEvt->new_deduction !== null)
+                                <span>{{ __('Deduction') }}: ₹{{ number_format((float) ($draftEvt->old_deduction ?? 0), 2) }} → <b class="sg-neg">₹{{ number_format((float) $draftEvt->new_deduction, 2) }}</b></span>
+                            @endif
+                            @if($draftEvt->new_piece_amount !== null)
+                                <span>{{ __('Piece pay') }}: <b>₹{{ number_format((float) $draftEvt->new_piece_amount, 2) }}</b></span>
+                            @endif
+                        </div>
+                    </article>
+                @endforeach
+            </div>
+        @endif
+
         @if(($advHist['taken'] ?? 0) > 0)
             <section class="sg-adv-ledger">
                 <div class="sg-adv-ledger-head">

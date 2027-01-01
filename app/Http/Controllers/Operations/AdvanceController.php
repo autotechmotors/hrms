@@ -55,7 +55,7 @@ class AdvanceController extends Controller
             return view('operations.advances._payouts', [
                 'payoutSheets' => $this->payoutSheets($user),
                 'canPayout' => $canPayout,
-                'canDeletePayout' => $user->isSuperAdmin() || $canPayout,
+                'canDeletePayout' => $user->isSuperAdmin(),
             ]);
         }
 
@@ -115,7 +115,7 @@ class AdvanceController extends Controller
             'isWorkerView' => $isWorkerView,
             'canDecide' => $canDecide,
             'canPayout' => $canPayout,
-            'canDeletePayout' => $user->isSuperAdmin() || $canPayout,
+            'canDeletePayout' => $user->isSuperAdmin(),
             'isSuperAdmin' => $user->isSuperAdmin(),
             'stats' => $stats,
             'filters' => $filters,
@@ -450,12 +450,12 @@ class AdvanceController extends Controller
 
     public function payoutDestroy(Request $request, AdvancePayoutSheet $sheet): JsonResponse
     {
-        $this->authorizePayout($request);
+        abort_unless($request->user()->isSuperAdmin(), 403, 'Only Super Admin can delete payout sheets.');
         abort_unless((int) $sheet->company_id === $this->companyId(), 404);
         $this->payouts->deleteSheet($sheet);
 
         return response()->json([
-            'message' => __('Advance payout sheet removed. Approved advances are available to batch again.'),
+            'message' => __('Advance payout sheet removed.'),
         ]);
     }
 
@@ -614,12 +614,19 @@ class AdvanceController extends Controller
     private function payoutRange(Request $request): array
     {
         $data = $request->validate([
-            'from' => ['required', 'date'],
-            'to' => ['required', 'date', 'after_or_equal:from'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
             'department_id' => ['nullable', 'integer'],
             'advance_ids' => ['nullable', 'array'],
             'advance_ids.*' => ['integer'],
         ]);
+
+        $from = ! empty($data['from'])
+            ? Carbon::parse($data['from'], 'Asia/Kolkata')->toDateString()
+            : now('Asia/Kolkata')->startOfMonth()->toDateString();
+        $to = ! empty($data['to'])
+            ? Carbon::parse($data['to'], 'Asia/Kolkata')->toDateString()
+            : now('Asia/Kolkata')->toDateString();
 
         $ids = collect($data['advance_ids'] ?? [])
             ->map(fn ($id) => (int) $id)
@@ -629,8 +636,8 @@ class AdvanceController extends Controller
             ->all();
 
         return [
-            'from' => Carbon::parse($data['from'], 'Asia/Kolkata')->toDateString(),
-            'to' => Carbon::parse($data['to'], 'Asia/Kolkata')->toDateString(),
+            'from' => $from,
+            'to' => $to,
             'department_id' => $this->payouts->departmentId($this->companyId(), $request->user(), $data['department_id'] ?? null),
             'advance_ids' => $ids !== [] ? $ids : null,
         ];

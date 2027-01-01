@@ -44,15 +44,15 @@ class RoleAndPermissionSeeder extends Seeder
             $this->role('Payroll Admin', 'payroll-admin', true, true, $all->only([
                 'dashboard.view', 'profile.view', 'employees.view', 'org_chart.view', 'employee_notes.view',
                 'documents.view', 'employee_bank.view', 'bank_accounts.view', 'bank.view',
-                'salary.view', 'salary.manage', 'salary_slips.view', 'salary_slips.export',
+                'salary.view', 'salary.draft', 'salary.manage', 'salary_slips.view', 'salary_slips.export',
                 'advances.view', 'advances.manage', 'holidays.view',
             ])->values()->all());
             $this->role('Accounts', 'accounts', true, true, $all->only([
                 'dashboard.view', 'profile.view', 'employees.view', 'org_chart.view', 'employee_notes.view',
                 'documents.view', 'employee_bank.view',
                 'bank.view', 'bank_accounts.view', 'bank_accounts.manage', 'payments.release',
-                'salary.view', 'salary.decide', 'salary_slips.view', 'salary_slips.export',
-                'advances.view', 'advances.decide', 'holidays.view',
+                'salary.view', 'salary.draft', 'salary.manage', 'salary.decide', 'salary_slips.view', 'salary_slips.export',
+                'advances.view', 'advances.manage', 'advances.decide', 'holidays.view',
             ])->values()->all());
             $this->role('Manager', 'manager', true, false, $all->only([
                 'dashboard.view', 'profile.view', 'profile.edit',
@@ -61,7 +61,7 @@ class RoleAndPermissionSeeder extends Seeder
                 'org_chart.view', 'employee_notes.view', 'employee_notes.create', 'employee_notes.edit', 'employee_notes.delete', 'employee_notes.readers',
                 'attendance.view', 'leave.view', 'leave.create', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
-                'advances.view',
+                'salary.draft', 'advances.view',
             ])->values()->all(), true, true);
             $this->role('Head', 'head', true, false, $all->only([
                 'dashboard.view', 'profile.view', 'profile.edit',
@@ -70,7 +70,7 @@ class RoleAndPermissionSeeder extends Seeder
                 'org_chart.view', 'employee_notes.view', 'employee_notes.create', 'employee_notes.edit', 'employee_notes.delete', 'employee_notes.readers',
                 'attendance.view', 'leave.view', 'leave.create', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
-                'advances.view',
+                'salary.draft', 'advances.view',
             ])->values()->all(), true, true);
             $this->role('Director', 'director', true, false, $all->only([
                 'dashboard.view', 'profile.view', 'profile.edit',
@@ -79,7 +79,7 @@ class RoleAndPermissionSeeder extends Seeder
                 'org_chart.view', 'employee_notes.view', 'employee_notes.create', 'employee_notes.edit', 'employee_notes.delete', 'employee_notes.readers',
                 'attendance.view', 'reports.view', 'leave.view', 'leave.create', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
-                'advances.view',
+                'salary.draft', 'advances.view',
             ])->values()->all(), false, true);
             $this->role('Device Administrator', 'device-administrator', true, false, $all->only([
                 'dashboard.view', 'profile.view', 'devices.view', 'devices.manage',

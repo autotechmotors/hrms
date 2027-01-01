@@ -352,15 +352,8 @@ class AdvanceRecoveryService
             ->where('advance_id', $advance->id)
             ->where('status', 'posted')
             ->sum('amount'), 2);
-        $ledgerBalance = round(min((float) $advance->balance, max(0.0, (float) $advance->amount - $posted)), 2);
 
-        $reserved = (float) AdvanceRecovery::query()
-            ->where('advance_id', $advance->id)
-            ->where('status', 'planned')
-            ->when($exceptSheetId, fn ($query) => $query->where('salary_sheet_id', '!=', $exceptSheetId))
-            ->sum('amount');
-
-        return round(max(0, $ledgerBalance - $reserved), 2);
+        return round(min((float) $advance->balance, max(0.0, (float) $advance->amount - $posted)), 2);
     }
 
     public function hasPendingRecovery(Advance $advance): bool
@@ -465,10 +458,11 @@ class AdvanceRecoveryService
      */
     private function plan(Employee $employee, int $sheetId, Carbon $to, float $payable, ?SalarySheetLine $line = null): array
     {
+        // Include every active advance with open balance (even later-dated ones when running earlier cycle).
         $advances = Advance::query()
             ->where('employee_id', $employee->id)
             ->where('status', 'active')
-            ->whereDate('starts_on', '<=', $to->toDateString())
+            ->where('balance', '>', 0)
             ->orderBy('id')
             ->get();
 

@@ -190,13 +190,14 @@ class AdvanceRecoveryTest extends TestCase
             ->assertStatus(422);
     }
 
-    public function test_parent_outside_the_tree_and_accounts_cannot_edit_a_deduction(): void
+    public function test_parent_outside_the_tree_and_accounts_deduction_edit_permissions(): void
     {
         [$org, $hr, $accounts, $employee] = $this->piecePerson('SCP', 20000);
         $advance = $this->activeAdvance($employee->id, $hr->id, 2000, '2026-12-01');
         $sheet = $this->sheet($org, $hr, $employee, '2026-12-01', '2026-12-31', 20000);
         $line = $sheet->lines->first();
 
+        // Accounts can edit advance deductions on pending salary lines across departments.
         $this->actingAsScoped($accounts)
             ->postJson(route('salary-sheets.line.advance', [$sheet, $line]), [
                 'advance_id' => $advance->id,
@@ -204,7 +205,7 @@ class AdvanceRecoveryTest extends TestCase
                 'reason' => 'Management decision.',
                 'confirmed' => 1,
             ])
-            ->assertForbidden();
+            ->assertOk();
 
         $other = Department::query()->create([
             'company_id' => $org['company']->id,

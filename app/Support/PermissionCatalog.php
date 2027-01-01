@@ -129,8 +129,9 @@ class PermissionCatalog
                 'label' => 'Hours & pay / Salary sheets',
                 'actions' => [
                     ['slug' => 'salary.view', 'name' => 'View'],
+                    ['slug' => 'salary.draft', 'name' => 'Edit & Save Deductions / Piece Drafts'],
                     ['slug' => 'salary.manage', 'name' => 'Manage'],
-                    ['slug' => 'salary.decide', 'name' => 'Decide'],
+                    ['slug' => 'salary.decide', 'name' => 'Decide (Confirm & Approve)'],
                 ],
             ],
             [

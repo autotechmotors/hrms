@@ -104,9 +104,7 @@ class MonthlySalaryService
         $currentMonth = $today->format('Y-m');
         $monthEndLimit = $today->copy()->endOfMonth()->toDateString();
 
-        $activeCount = Employee::query()
-            ->visibleTo($user)
-            ->where('company_id', $companyId)
+        $activeCount = $this->salaryEmployeesQuery($user, $companyId)
             ->where('is_blocked', false)
             ->whereHas('employmentStatus', fn (Builder $query) => $query
                 ->where('is_exit', false)
@@ -117,9 +115,7 @@ class MonthlySalaryService
             })
             ->count();
 
-        $visibleIds = Employee::query()
-            ->visibleTo($user)
-            ->where('company_id', $companyId)
+        $visibleIds = $this->salaryEmployeesQuery($user, $companyId)
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
@@ -226,9 +222,7 @@ class MonthlySalaryService
     {
         [$start, $end] = $this->parseMonth($month);
 
-        $visibleIds = Employee::query()
-            ->visibleTo($user)
-            ->where('company_id', $companyId)
+        $visibleIds = $this->salaryEmployeesQuery($user, $companyId)
             ->when($departmentId, fn (Builder $query) => $query->where('department_id', $departmentId))
             ->when($employeeId, fn (Builder $query) => $query->whereKey($employeeId))
             ->pluck('id')
@@ -472,5 +466,21 @@ class MonthlySalaryService
             'advance' => round((float) $lines->sum('advance'), 2),
             'net' => round((float) $lines->sum('net'), 2),
         ];
+    }
+
+    /**
+     * Owners, HR Admin, Head, Director, Accounts, and unscoped Payroll Admin view all company employees
+     * in Salary sheets / Monthly Approved Payroll; subordinate parents see only their own reporting tree.
+     *
+     * @return Builder<Employee>
+     */
+    private function salaryEmployeesQuery(User $user, int $companyId): Builder
+    {
+        $query = Employee::query()->where('company_id', $companyId);
+        if (! \App\Support\PayAccess::canSeeAllSalaryDepartments($user)) {
+            $query->visibleTo($user);
+        }
+
+        return $query;
     }
 }

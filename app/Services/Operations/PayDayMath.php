@@ -523,8 +523,9 @@ class PayDayMath
                 ? 'Leave · '.($leave->leaveType?->name ?: 'Leave').($leave->leaveType && ! $leave->leaveType->is_paid ? ' · cutoff' : ' · no cutoff')
                 : '';
             $cell['grid']['gate'] = $this->gateNotes($employee, $cursor, $gatePasses->get($key) ?? collect(), $kind);
-            if ($kind === 'working' && ! $this->sundayOff($employee, $cursor)) {
-                $slice = $this->overtimeOn($employee, $cursor, $attendance->get($key), $gatePasses->get($key) ?? collect(), $daySessions);
+            $isPaidHolidayOrSundayOff = $kind === 'holiday' || ($kind === 'working' && $this->sundayOff($employee, $cursor));
+            if ($kind === 'working' || $kind === 'holiday') {
+                $slice = $this->overtimeOn($employee, $cursor, $attendance->get($key), $gatePasses->get($key) ?? collect(), $daySessions, $isPaidHolidayOrSundayOff);
                 if ($slice['minutes'] > 0) {
                     $window = $this->hours->windowFor($employee, $cursor, $rosters->get($key)?->shift);
                     $standardHours = max(1, (int) $window['standard_minutes']) / 60;
@@ -670,6 +671,14 @@ class PayDayMath
         if ($kind === 'holiday') {
             $grid['status'] = 'H';
             $grid['pay'] = $dayPay;
+            $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
+            if ($sessions->isNotEmpty()) {
+                $grid['session_items'] = $this->sessionItems($sessions);
+                $grid['sessions'] = $this->sessionLines($sessions);
+                if ($grid['attended'] <= 0) {
+                    $grid['attended'] = max(0, $this->sessions->grossMinutes($sessions) - (int) ($attendance?->minutes_personal ?? 0));
+                }
+            }
 
             return [
                 'day_pay' => $dayPay,
@@ -720,6 +729,14 @@ class PayDayMath
             $grid['status'] = 'N';
             $grid['window'] = 'Sunday off';
             $grid['pay'] = $dayPay;
+            $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
+            if ($sessions->isNotEmpty()) {
+                $grid['session_items'] = $this->sessionItems($sessions);
+                $grid['sessions'] = $this->sessionLines($sessions);
+                if ($grid['attended'] <= 0) {
+                    $grid['attended'] = max(0, $this->sessions->grossMinutes($sessions) - (int) ($attendance?->minutes_personal ?? 0));
+                }
+            }
 
             return ['day_pay' => $dayPay, 'net' => $dayPay, 'cutoff' => 0.0, 'cuts' => [], 'grid' => $grid];
         }
@@ -876,21 +893,26 @@ class PayDayMath
      * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>|null  $sessions
      * @return array{minutes: int, end: string, out: string, sessions: list<array{index: int, minutes: int}>}
      */
-    public function overtimeOn(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes, ?Collection $sessions = null): array
+    public function overtimeOn(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes, ?Collection $sessions = null, bool $paidOffDay = false): array
     {
         $empty = ['minutes' => 0, 'end' => '', 'out' => '', 'sessions' => []];
         $day = Carbon::parse($date)->timezone('Asia/Kolkata')->startOfDay();
         $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
-        $rows = $this->sessions->extraBySession($employee, $day, $sessions, $passes);
+        $rows = $paidOffDay
+            ? $this->sessions->offDayExtraBySession($employee, $day, $sessions, $passes)
+            : $this->sessions->extraBySession($employee, $day, $sessions, $passes);
         if ($rows === []) {
             return $empty;
         }
 
-        $lastOut = $sessions->filter(fn (array $session) => $session['out'] !== null)->last()['out'];
+        $closed = $sessions->filter(fn (array $session) => $session['out'] !== null);
+        $lastOut = $closed->last()['out'];
 
         return [
             'minutes' => (int) collect($rows)->sum('minutes'),
-            'end' => $this->hours->fullShiftEnd($employee, $day)->format('d M Y h:i A'),
+            'end' => $paidOffDay
+                ? ($closed->first()['in']->format('d M Y h:i A').' · '.($this->sundayOff($employee, $day) ? 'Sunday off' : 'Holiday'))
+                : $this->hours->fullShiftEnd($employee, $day)->format('d M Y h:i A'),
             'out' => $lastOut->format('d M Y h:i A'),
             'sessions' => $rows,
         ];
@@ -984,10 +1006,14 @@ class PayDayMath
 
     public function overtimeLabel(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes, ?Collection $sessions = null): ?string
     {
-        if ($this->sundayOff($employee, Carbon::parse($date)->startOfDay())) {
-            return null;
-        }
-        $slice = $this->overtimeOn($employee, $date, $attendance, $passes, $sessions);
+        $day = Carbon::parse($date)->startOfDay();
+        $companyHoliday = Holiday::query()
+            ->where('company_id', (int) $employee->company_id)
+            ->whereDate('holiday_date', $day->toDateString())
+            ->where('kind', '!=', 'cutoff')
+            ->exists();
+        $paidOffDay = $companyHoliday || $this->sundayOff($employee, $day);
+        $slice = $this->overtimeOn($employee, $date, $attendance, $passes, $sessions, $paidOffDay);
 
         return $slice['minutes'] > 0 ? $this->hourText($slice['minutes']) : null;
     }

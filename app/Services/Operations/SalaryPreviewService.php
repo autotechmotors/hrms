@@ -3,7 +3,6 @@
 namespace App\Services\Operations;
 
 use App\Models\Advance;
-use App\Models\AdvanceRecovery;
 use App\Models\Employee;
 use App\Models\SalarySheetLine;
 use App\Support\PayrollMath;
@@ -91,8 +90,8 @@ class SalaryPreviewService
 
         $advancesByEmployee = Advance::query()
             ->whereIn('employee_id', $employeeIds)
-            ->whereIn('status', ['active', 'completed', 'closed'])
-            ->whereDate('starts_on', '<=', $end->toDateString())
+            ->where('status', 'active')
+            ->where('balance', '>', 0)
             ->with([
                 'author:id,name',
                 'author.employee:id,user_id,employee_code',
@@ -105,14 +104,24 @@ class SalaryPreviewService
             ->get()
             ->groupBy('employee_id');
 
-        $reservedByAdvance = AdvanceRecovery::query()
-            ->whereIn('employee_id', $employeeIds)
-            ->where('status', 'planned')
-            ->selectRaw('advance_id, SUM(amount) as reserved')
-            ->groupBy('advance_id')
-            ->pluck('reserved', 'advance_id')
-            ->map(fn ($val) => round((float) $val, 2))
-            ->all();
+        $draftsByEmployee = collect();
+        if ($companyId > 0) {
+            $draftsByEmployee = \App\Models\SalarySheetDraft::query()
+                ->where('company_id', $companyId)
+                ->whereDate('starts_on', $start->toDateString())
+                ->whereDate('ends_on', $end->toDateString())
+                ->whereIn('employee_id', $employeeIds)
+                ->with([
+                    'editor:id,name',
+                    'editor.employee:id,user_id,employee_code',
+                    'events' => fn ($query) => $query->with([
+                        'editor:id,name',
+                        'editor.employee:id,user_id,employee_code',
+                    ])->limit(10),
+                ])
+                ->get()
+                ->keyBy('employee_id');
+        }
 
         $hoursTotal = 0.0;
         $pieceTotal = 0.0;
@@ -142,8 +151,40 @@ class SalaryPreviewService
             $otPay = $isPiece ? 0.0 : round((float) ($pay['overtime_pay'] ?? 0.0), 2);
 
             $empAdvances = $advancesByEmployee->get($empId) ?? collect();
-            $advPartition = PayrollMath::computeAdvancePartition($empAdvances, $start, $end, $reservedByAdvance);
+            $advPartition = PayrollMath::computeAdvancePartition($empAdvances, $start, $end, []);
             $defaultDeduction = PayrollMath::defaultPreviewDeduction($advPartition['total_pending']);
+            $draft = $draftsByEmployee->get($empId);
+            $savedPieceAmount = ($isPiece && $draft && $draft->piece_amount !== null)
+                ? round(max(0.0, (float) $draft->piece_amount), 2)
+                : null;
+            $activeDeduction = PayrollMath::resolveDraftDeduction(
+                $empAdvances,
+                $draft?->advance_deduction !== null ? (float) $draft->advance_deduction : null,
+                $draft?->edited_at,
+                (float) $advPartition['total_pending'],
+                $defaultDeduction,
+            );
+
+            $draftEvents = $draft
+                ? $draft->events->map(function ($event): array {
+                    $actor = PayrollMath::actorSummary($event->editor, $event->created_at);
+
+                    return [
+                        'old_deduction' => $event->old_deduction !== null ? round((float) $event->old_deduction, 2) : null,
+                        'new_deduction' => $event->new_deduction !== null ? round((float) $event->new_deduction, 2) : null,
+                        'old_piece_amount' => $event->old_piece_amount !== null ? round((float) $event->old_piece_amount, 2) : null,
+                        'new_piece_amount' => $event->new_piece_amount !== null ? round((float) $event->new_piece_amount, 2) : null,
+                        'note' => (string) ($event->note ?? ''),
+                        'editor_name' => $actor['name'],
+                        'editor_code' => $actor['code'],
+                        'edited_at_label' => $actor['at'],
+                    ];
+                })->values()->all()
+                : [];
+            $draftEditor = $draft && $draft->edited_at
+                ? PayrollMath::actorSummary($draft->editor, $draft->edited_at)
+                : null;
+
             $rentPartition = $rentPartitions[$empId] ?? [
                 'current_month' => $end->format('Y-m'),
                 'current_rate' => 0.0,
@@ -155,7 +196,8 @@ class SalaryPreviewService
                 'all_months' => [],
             ];
             $defaultRent = round((float) ($rentPartition['total_pending'] ?? 0.0), 2);
-            $netPay = PayrollMath::computeNetPay($baseSalary, $otPay, $defaultDeduction, 0.0, $defaultRent);
+            $effectiveBase = $isPiece ? ($savedPieceAmount ?? 0.0) : $baseSalary;
+            $netPay = PayrollMath::computeNetPay($effectiveBase, $otPay, $activeDeduction, 0.0, $defaultRent);
 
             $overlap = $approvedOverlaps[$empId] ?? null;
 
@@ -168,6 +210,11 @@ class SalaryPreviewService
                 'overtime_pay' => $otPay,
                 'advance' => $advPartition,
                 'default_deduction' => $defaultDeduction,
+                'active_deduction' => $activeDeduction,
+                'saved_piece_amount' => $savedPieceAmount,
+                'draft_saved' => $draft !== null,
+                'draft_editor' => $draftEditor,
+                'draft_events' => $draftEvents,
                 'rent' => $rentPartition,
                 'default_rent' => $defaultRent,
                 'net_pay' => $netPay,
@@ -177,7 +224,7 @@ class SalaryPreviewService
 
             if ($isPiece) {
                 $pieceCount++;
-                if ($defaultRent > 0 && ! $overlap) {
+                if ((($savedPieceAmount !== null && $savedPieceAmount > 0) || $defaultRent > 0) && ! $overlap) {
                     $pieceTotal = round($pieceTotal + $netPay, 2);
                 }
             } elseif ($person->isHoursSalary()) {

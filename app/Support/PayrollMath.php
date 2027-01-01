@@ -108,19 +108,7 @@ class PayrollMath
         $items = [];
 
         $relevant = $advances
-            ->filter(function (Advance $advance) use ($fromDate, $toDate): bool {
-                $givenDate = $advance->starts_on?->toDateString();
-                if ($givenDate === null || $givenDate > $toDate) {
-                    return false;
-                }
-                if ($givenDate >= $fromDate) {
-                    // Show every approved/settled advance taken inside the chosen date partition.
-                    return in_array($advance->status, ['active', 'completed', 'closed'], true);
-                }
-
-                // Before the chosen start date, keep open active advances that still have pending balance.
-                return $advance->status === 'active' && (float) $advance->balance > 0.001;
-            })
+            ->filter(fn (Advance $advance): bool => $advance->status === 'active' && (float) $advance->balance > 0.001)
             ->sortBy([
                 ['starts_on', 'asc'],
                 ['id', 'asc'],
@@ -128,25 +116,28 @@ class PayrollMath
             ->values();
 
         foreach ($relevant as $advance) {
-            $givenDate = $advance->starts_on->toDateString();
+            $givenDate = $advance->starts_on?->toDateString() ?? $fromDate;
             $inRange = $givenDate >= $fromDate && $givenDate <= $toDate;
 
             $principal = round((float) $advance->amount, 2);
-            $rawBalance = $advance->status === 'active' ? round((float) $advance->balance, 2) : 0.0;
-            $reserved = $advance->status === 'active' ? round((float) ($reservedByAdvanceId[(int) $advance->id] ?? 0.0), 2) : 0.0;
+            $rawBalance = round((float) $advance->balance, 2);
+            $reserved = round((float) ($reservedByAdvanceId[(int) $advance->id] ?? 0.0), 2);
             $available = round(max(0.0, $rawBalance - $reserved), 2);
             $recovered = round(max(0.0, $principal - $rawBalance), 2);
+
+            if ($available <= 0.0 && $rawBalance <= 0.0) {
+                continue;
+            }
 
             if ($inRange) {
                 $rangeCount++;
                 $periodTaken = round($periodTaken + $principal, 2);
                 $periodPending = round($periodPending + $available, 2);
+                $scope = 'range';
             } else {
-                if ($available <= 0.0 && $rawBalance <= 0.0) {
-                    continue;
-                }
                 $carryoverCount++;
                 $carryoverPending = round($carryoverPending + $available, 2);
+                $scope = $givenDate > $toDate ? 'open' : 'carryover';
             }
 
             $creator = self::actorSummary($advance->author, $advance->created_at);
@@ -168,10 +159,10 @@ class PayrollMath
 
             $items[] = [
                 'id' => (int) $advance->id,
-                'title' => (string) $advance->title,
+                'title' => (string) ($advance->title ?: 'Advance'),
                 'date' => $givenDate,
-                'date_label' => $advance->starts_on->format('d M Y'),
-                'scope' => $inRange ? 'range' : 'carryover',
+                'date_label' => $advance->starts_on?->format('d M Y') ?? $givenDate,
+                'scope' => $scope,
                 'status' => (string) $advance->status,
                 'amount' => $principal,
                 'recovered' => $recovered,
@@ -209,6 +200,42 @@ class PayrollMath
     public static function defaultPreviewDeduction(float $totalPending): float
     {
         return round(max(0.0, $totalPending), 2);
+    }
+
+    /**
+     * Resolve effective advance deduction when a saved table draft exists.
+     * Preserves prior draft deduction edits on older advances while automatically
+     * adding any advances approved AFTER the draft was last saved (`edited_at`).
+     *
+     * @param  Collection<int, Advance>  $advances
+     */
+    public static function resolveDraftDeduction(
+        Collection $advances,
+        ?float $savedDraftDeduction,
+        ?CarbonInterface $draftEditedAt,
+        float $totalPending,
+        float $defaultDeduction,
+    ): float {
+        if ($savedDraftDeduction === null) {
+            return $defaultDeduction;
+        }
+
+        $baseDraft = round(max(0.0, $savedDraftDeduction), 2);
+        $newlyApproved = 0.0;
+        if ($draftEditedAt) {
+            $newlyApproved = round((float) $advances
+                ->filter(function (Advance $advance) use ($draftEditedAt): bool {
+                    if ($advance->status !== 'active' || (float) $advance->balance <= 0.001) {
+                        return false;
+                    }
+                    $approvedAt = $advance->decided_at ?? $advance->created_at;
+
+                    return $approvedAt !== null && $approvedAt->gt($draftEditedAt);
+                })
+                ->sum(fn (Advance $advance) => round((float) $advance->balance, 2)), 2);
+        }
+
+        return round(min(max(0.0, $totalPending), $baseDraft + $newlyApproved), 2);
     }
 
     /**

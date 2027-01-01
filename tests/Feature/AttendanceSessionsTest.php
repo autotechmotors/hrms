@@ -1006,6 +1006,77 @@ class AttendanceSessionsTest extends TestCase
         $this->assertSame([0, 120], [$day, $night]);
     }
 
+    public function test_early_leave_and_multi_session_worked_hours_stay_in_sync_across_views(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-31 20:00:00', 'Asia/Kolkata'));
+        $this->hours();
+        $employee = $this->makeEmployee($this->org, 'EL259');
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+
+        // Scenario 1: Early-leave personal gate pass (no_cutoff=true) with IN 08:39 and pass OUT 12:59.
+        // Even before day->punch_out is synced on AttendanceDay, Last Out MUST show 12:59 PM and Worked = 4h 20m.
+        $pass = GatePass::query()->create([
+            'company_id' => $this->org['company']->id,
+            'number' => 'GP-EL259',
+            'employee_id' => $employee->id,
+            'date' => '2026-12-31',
+            'out_time' => '12:55:00',
+            'duration_minutes' => 300,
+            'is_early_leave' => true,
+            'no_cutoff' => true,
+            'work_type' => 'personal',
+            'reason' => 'Home',
+            'status' => GatePass::STATUS_APPROVED,
+            'expires_at' => '2026-12-31 18:00:00',
+            'out_at' => '2026-12-31 12:59:00',
+        ]);
+        AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $this->in->id,
+            'punched_at' => '2026-12-31 08:39:00',
+            'direction' => 'in',
+            'external_key' => 'el259|in',
+        ]);
+        AttendancePunch::query()->create([
+            'employee_id' => $employee->id,
+            'device_id' => $this->out->id,
+            'gate_pass_id' => $pass->id,
+            'punched_at' => '2026-12-31 12:59:00',
+            'direction' => 'out',
+            'external_key' => 'el259|out',
+        ]);
+
+        $dayFeed = collect($this->actingAsScoped($hr)
+            ->getJson(route('attendance.employee.feed', ['employee' => $employee, 'month' => '2026-12']))
+            ->assertOk()
+            ->json('days'))->firstWhere('date', '2026-12-31');
+
+        $this->assertSame('12:59 PM', $dayFeed['out']);
+        $this->assertSame('4h 20m', $dayFeed['worked']);
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.show', ['employee' => $employee, 'date' => '2026-12-31']))
+            ->assertOk()
+            ->assertSee('12:59 PM')
+            ->assertSee('4h 20m')
+            ->assertSee('No cutoff');
+
+        // Scenario 2: Employee with two closed sessions (08:39-12:59 = 4h 20m and 13:52-19:52 = 6h 00m) shows 10h 20m total.
+        $multiEmp = $this->makeEmployee($this->org, 'MLT259');
+        $this->feed($multiEmp, [
+            ['2026-12-30 08:39', 'in'], ['2026-12-30 12:59', 'out'],
+            ['2026-12-30 13:52', 'in'], ['2026-12-30 19:52', 'out'],
+        ]);
+        $multiFeed = collect($this->actingAsScoped($hr)
+            ->getJson(route('attendance.employee.feed', ['employee' => $multiEmp, 'month' => '2026-12']))
+            ->assertOk()
+            ->json('days'))->firstWhere('date', '2026-12-30');
+
+        $this->assertSame('07:52 PM', $multiFeed['out']);
+        $this->assertSame('10h 20m', $multiFeed['worked']);
+        Carbon::setTestNow();
+    }
+
     /** Punch like the device does: one punch at a time, rebuilding the day each time. */
     private function feed(Employee $employee, array $punches): void
     {

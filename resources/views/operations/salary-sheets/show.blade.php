@@ -87,6 +87,7 @@
                 'line' => $line,
                 'dates' => $dates,
                 'advanceHistory' => $advanceHistories[(int) $line->employee_id] ?? [],
+                'draftEvents' => ($draftEventsByEmployee ?? collect())->get((int) $line->employee_id) ?? collect(),
                 'canViewAdvanceRecords' => $canViewAdvanceRecords ?? false,
                 'canAdjustNet' => $canAdjustNet ?? false,
                 'canEditAdvance' => $canEditAdvance ?? false,

@@ -43,7 +43,18 @@ class AdvancePayoutFilterTest extends TestCase
             ->get(route('advances.index'))
             ->assertOk()
             ->assertSee('Approve selected')
-            ->assertSee('Generate advance payout Excel');
+            ->assertSee('Generate advance payout Excel')
+            ->assertSee('id="adBarGenerateExcel"', false)
+            ->assertDontSee('id="adBulkApprovePayout"', false)
+            ->assertDontSee('triggerPayoutGenerationForIds', false)
+            ->assertSeeInOrder(['Employee', 'Amount', 'Reason', 'Send request'])
+            ->assertDontSee('class="ib ad-payout-del"', false);
+
+        $superAdmin = $this->makeUser('super-admin', $org['company']);
+        $this->actingAsScoped($superAdmin)
+            ->get(route('advances.index'))
+            ->assertOk()
+            ->assertSee('id="adBarGenerateExcel"', false);
 
         $this->actingAsScoped($payroll)
             ->get(route('advances.index'))
@@ -89,7 +100,7 @@ class AdvancePayoutFilterTest extends TestCase
         ]);
 
         $this->actingAsScoped($accounts)
-            ->get(route('advances.index', ['department_id' => $other->id, 'from' => '2027-01-01', 'to' => '2027-01-31']))
+            ->get(route('advances.index', ['department_id' => $other->id, 'from' => '2027-01-01', 'to' => '2027-01-31', 'partial' => 1]))
             ->assertOk()
             ->assertSee('B2')
             ->assertDontSee('B1');
@@ -190,7 +201,8 @@ class AdvancePayoutFilterTest extends TestCase
             ->assertSee('Kotak to Other')
             ->assertSee('Payout Excel')
             ->assertSee('K1')
-            ->assertSee('O1');
+            ->assertSee('O1')
+            ->assertDontSee('ad-payout-del', false);
 
         $excel = $this->actingAsScoped($accounts)
             ->get(route('advances.payouts.excel', [$sheet, 'format' => 'kotak']));
@@ -216,19 +228,38 @@ class AdvancePayoutFilterTest extends TestCase
             ])
             ->assertForbidden();
 
-        // Duplicate batch over already batched advances fails until that sheet is removed.
-        $this->actingAsScoped($accounts)
+        // Multi-time generation: generating again over already-batched approved advances succeeds anytime.
+        $secondGen = $this->actingAsScoped($accounts)
             ->postJson(route('advances.payouts.store'), [
                 'from' => '2027-01-01',
                 'to' => '2027-01-31',
             ])
-            ->assertStatus(422);
+            ->assertOk()
+            ->assertJsonPath('message', 'Advance payout sheet generated.');
+        $secondSheet = AdvancePayoutSheet::query()->findOrFail((int) $secondGen->json('id'));
+        $this->assertNotSame($sheet->id, $secondSheet->id);
 
-        // Deleting a payout sheet releases those approved advances back to queue so they can be regenerated (or filtered by department).
+        // Deleting a generated payout sheet is strictly limited to Super Admin (403 for Accounts / HR Admin).
         $this->actingAsScoped($accounts)
+            ->deleteJson(route('advances.payouts.destroy', $sheet))
+            ->assertForbidden();
+        $this->actingAsScoped($hr)
+            ->deleteJson(route('advances.payouts.destroy', $sheet))
+            ->assertForbidden();
+
+        $superAdmin = $this->makeUser('super-admin', $org['company']);
+        $this->actingAsScoped($superAdmin)
+            ->get(route('advances.index'))
+            ->assertOk()
+            ->assertSee('ad-payout-del', false);
+
+        $this->actingAsScoped($superAdmin)
             ->deleteJson(route('advances.payouts.destroy', $sheet))
             ->assertOk();
         $this->assertDatabaseMissing('advance_payout_sheets', ['id' => $sheet->id]);
+        $this->actingAsScoped($superAdmin)
+            ->deleteJson(route('advances.payouts.destroy', $secondSheet))
+            ->assertOk();
 
         // Department filter on generation scopes only matching department.
         $otherDept = Department::query()->create([

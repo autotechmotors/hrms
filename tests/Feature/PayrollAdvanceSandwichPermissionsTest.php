@@ -361,4 +361,134 @@ class PayrollAdvanceSandwichPermissionsTest extends TestCase
             ->assertDontSee('****987')
             ->assertSee('el-cred-locked', false);
     }
+
+    public function test_next_day_approved_advance_shows_immediately_in_prior_month_salary_sheet_for_hours_and_piece(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-01 15:30:00', 'Asia/Kolkata'));
+
+        try {
+            $org = $this->makeCompany('J1D');
+            $hr = $this->makeUser('hr-admin', $org['company']);
+            $accounts = $this->makeUser('accounts', $org['company']);
+
+            $hoursEmp = $this->makeEmployee($org, 'J1H1');
+            $hoursEmp->forceFill(['salary_type' => 'hours', 'joining_date' => '2026-12-01'])->save();
+            EmployeeSalary::query()->create([
+                'employee_id' => $hoursEmp->id,
+                'gross_monthly' => 31000,
+                'effective_from' => '2026-12-01',
+            ]);
+
+            $pieceEmp = $this->makeEmployee($org, 'J1P1');
+            $pieceEmp->forceFill(['salary_type' => 'piece', 'joining_date' => '2026-12-01'])->save();
+
+            // Simulate user opening pending View sheets & saving an earlier draft BEFORE approving new advances on Jan 1.
+            $this->actingAsScoped($hr)->postJson(route('salary-sheets.open-employee'), [
+                'employee_id' => $hoursEmp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-30',
+            ])->assertOk();
+
+            $this->actingAsScoped($hr)->postJson(route('salary-sheets.open-employee'), [
+                'employee_id' => $pieceEmp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-31',
+                'piece_amount' => 12000,
+            ])->assertOk();
+
+            // Also save an earlier Dec 1-31 draft for both (Hours: older 1,000 advance or 0; Piece: 12,000 + 0 deduction) at 15:30.
+            $this->actingAsScoped($hr)->postJson(route('salary-sheets.draft'), [
+                'employee_id' => $hoursEmp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-31',
+                'advance_deduction' => 0,
+            ])->assertOk();
+
+            $this->actingAsScoped($hr)->postJson(route('salary-sheets.draft'), [
+                'employee_id' => $pieceEmp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-31',
+                'piece_amount' => 12000,
+                'advance_deduction' => 0,
+            ])->assertOk();
+
+            // Advance 5 mins -> HR creates advances on 1 Jan (2027-01-01) and Accounts approves them WITHOUT generating payout Excel.
+            $this->travel(5)->minutes();
+
+            $this->actingAsScoped($hr)->postJson(route('advances.store'), [
+                'employee_id' => $hoursEmp->id,
+                'title' => 'Jan 1 Cash Hours',
+                'amount' => 3000,
+            ])->assertOk();
+
+            $this->actingAsScoped($hr)->postJson(route('advances.store'), [
+                'employee_id' => $pieceEmp->id,
+                'title' => 'Jan 1 Cash Piece',
+                'amount' => 4500,
+            ])->assertOk();
+
+            $hoursAdv = Advance::query()->where('employee_id', $hoursEmp->id)->firstOrFail();
+            $pieceAdv = Advance::query()->where('employee_id', $pieceEmp->id)->firstOrFail();
+            $this->assertSame('2027-01-01', $hoursAdv->starts_on->toDateString());
+            $this->assertSame('2027-01-01', $pieceAdv->starts_on->toDateString());
+
+            // Pending advances stay excluded before approval.
+            $beforeApproveHtml = $this->actingAsScoped($accounts)
+                ->get(route('salary-sheets.people', [
+                    'department_ids' => [$org['department']->id],
+                    'starts_on' => '2026-12-01',
+                    'ends_on' => '2026-12-31',
+                ]))
+                ->assertOk()
+                ->assertDontSee('Jan 1 Cash Hours')
+                ->assertDontSee('Jan 1 Cash Piece')
+                ->getContent();
+
+            // Approve both advances without touching any payout Excel generation.
+            $this->actingAsScoped($accounts)->postJson(route('advances.approve', $hoursAdv))->assertOk();
+            $this->actingAsScoped($accounts)->postJson(route('advances.approve', $pieceAdv))->assertOk();
+
+            // Immediately upon approval, BOTH Hours (counted) and Piece employees show the Jan 1 advances & deductions in Dec 1-31 sheet!
+            $afterApproveHtml = $this->actingAsScoped($accounts)
+                ->get(route('salary-sheets.people', [
+                    'department_ids' => [$org['department']->id],
+                    'starts_on' => '2026-12-01',
+                    'ends_on' => '2026-12-31',
+                ]))
+                ->assertOk()
+                ->assertSee('Jan 1 Cash Hours')
+                ->assertSee('Jan 1 Cash Piece')
+                ->assertSee('− ₹3,000.00')
+                ->assertSee('− ₹4,500.00')
+                ->assertSee('name="advance_deductions['.$hoursEmp->id.']"', false)
+                ->assertSee('value="3000.00"', false)
+                ->assertSee('name="advance_deductions['.$pieceEmp->id.']"', false)
+                ->assertSee('value="4500.00"', false)
+                ->assertSee('+₹7,500.00')
+                ->getContent();
+
+            $this->assertStringContainsString('01 Jan 2027 · Jan 1 Cash Hours', $afterApproveHtml);
+            $this->assertStringContainsString('01 Jan 2027 · Jan 1 Cash Piece', $afterApproveHtml);
+
+            // Confirming Dec 1-31 directly deducts both Jan 1 advances properly.
+            $this->actingAsScoped($accounts)
+                ->postJson(route('salary-sheets.confirm'), [
+                    'starts_on' => '2026-12-01',
+                    'ends_on' => '2026-12-31',
+                    'department_ids' => [$org['department']->id],
+                    'employee_ids' => [$hoursEmp->id, $pieceEmp->id],
+                    'piece_amounts' => [$pieceEmp->id => 12000],
+                    'advance_deductions' => [$hoursEmp->id => 3000, $pieceEmp->id => 4500],
+                    'review_ok' => 1,
+                ])
+                ->assertOk();
+
+            $this->assertSame(0.0, (float) $hoursAdv->fresh()->balance);
+            $this->assertSame('completed', $hoursAdv->fresh()->status);
+            $this->assertSame(0.0, (float) $pieceAdv->fresh()->balance);
+            $this->assertSame('completed', $pieceAdv->fresh()->status);
+        } finally {
+            $this->travelBack();
+        }
+    }
 }

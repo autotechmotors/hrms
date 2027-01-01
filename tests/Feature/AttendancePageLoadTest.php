@@ -299,5 +299,25 @@ class AttendancePageLoadTest extends TestCase
             ->firstOrFail();
         $this->assertSame('08:55:00', (string) $day->punch_in);
         $this->assertNull($day->punch_out);
+
+        // Visiting GET /attendance and GET /attendance/feed on a date with populated AttendanceDay rows
+        // (including with session records) must resolve without calling AttendanceDay::keys().
+        $this->actingAsScoped($hr)
+            ->postJson(route('attendance.day.update', $employee), [
+                'work_date' => '2026-12-29',
+                'punch_in' => '08:55',
+                'punch_out' => '17:25',
+            ])
+            ->assertOk();
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.index', ['date' => '2026-12-29']))
+            ->assertOk()
+            ->assertSee('8h 30m');
+
+        $this->actingAsScoped($hr)
+            ->getJson(route('attendance.feed', ['date' => '2026-12-29']))
+            ->assertOk()
+            ->assertJsonPath('rows.'.$employee->id.'.worked', '8h 30m');
     }
 }

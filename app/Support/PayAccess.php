@@ -64,7 +64,55 @@ class PayAccess
     {
         return $user->isSuperAdmin()
             || $user->hasRole('hr-admin')
-            || $user->hasAnyPermission(['salary.manage', 'salary.decide']);
+            || $user->hasAnyPermission(['salary.draft', 'salary.manage', 'salary.decide']);
+    }
+
+    public static function canEditSalaryDraft(User $user): bool
+    {
+        return $user->isSuperAdmin()
+            || $user->hasRole('hr-admin')
+            || $user->hasAnyPermission(['salary.draft', 'salary.manage', 'salary.decide']);
+    }
+
+    public static function canDecideSalary(User $user): bool
+    {
+        return $user->hasPermission('salary.decide');
+    }
+
+    /**
+     * Owner, HR Admin, Director, Head, Accounts, and unscoped Payroll Admin view every company department on Salary sheets.
+     * Subordinate parent logins (e.g. Manager) see only their own reporting-tree departments/employees.
+     */
+    public static function canSeeAllSalaryDepartments(User $user): bool
+    {
+        if (self::selfSalary($user)) {
+            return false;
+        }
+
+        $user->loadMissing('roles');
+        if ($user->isSuperAdmin() || $user->roles->pluck('slug')->intersect(['hr-admin', 'director', 'head', 'accounts'])->isNotEmpty()) {
+            return true;
+        }
+
+        return $user->hasRole('payroll-admin') && $user->scopes()->doesntExist();
+    }
+
+    /**
+     * @return list<int>|null Null means all company employees are allowed; array restricts to those employee IDs.
+     */
+    public static function allowedSalaryEmployeeIds(User $user, int $companyId): ?array
+    {
+        if (self::canSeeAllSalaryDepartments($user)) {
+            return null;
+        }
+
+        return Employee::query()
+            ->visibleTo($user)
+            ->where('company_id', $companyId)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
     }
 
     public static function selfSalary(User $user): bool

@@ -6,9 +6,9 @@ Outstanding balance lives on `advances.balance`. Planned rows live on `advance_r
 
 ## Month plan
 
-Generate looks at every approved advance whose given date is on or before the sheet end, and whose outstanding amount is still open. The default deduction is the outstanding amount, limited to what that person can pay this month (earned plus overtime, or the piece amount). Two advances recover one after the other. A planned recovery on another pending sheet is reserved, so the same rupees are not planned twice.
+Generate and Salary Sheets live preview inspect every open active advance owed to the company (`status = 'active'` and `balance > 0`), regardless of advance `starts_on` date (so even a later-dated advance such as Dec 30 appears and defaults into full pending deduction on Dec 1–15). Completed/settled advances (`balance <= 0`) do not appear in open deductions. Two advances recover one after the other. A planned recovery on another pending sheet is reserved, so the same rupees are not planned twice.
 
-On the sheet, each advance shows opening balance, default deduction, this month’s deduction, and the amount left. `salary.manage` or `advances.manage` may edit the deduction while the sheet is pending. The amount cannot be negative or higher than the outstanding balance. A reduction or a zero skip needs a reason. Save asks for confirmation, then updates the person’s net on the page.
+Before confirming, Manager, Head, Accounts, HR Admin, and Super Admin (`salary.draft` / `salary.manage`) can edit live deductions in `/salary-sheets` and save a persistent draft (`POST /salary-sheets/draft`, `salary_sheet_drafts` + `salary_sheet_draft_events`) with confirmation and `i` audit logging. On pending sheets (`/salary-sheets/{sheet}`), `salary.draft`, `salary.manage`, `salary.decide`, or `advances.manage` may edit the deduction; a reduction or a zero skip needs a reason. Save asks for confirmation, then updates the person’s net on the page.
 
 The default never takes more than payable salary. An authorized user may raise the deduction up to the outstanding balance. If that makes net pay negative, the sheet shows the negative amount and a review warning. Approve then needs that review. Bank payout and Payout Excel skip a zero or negative net.
 

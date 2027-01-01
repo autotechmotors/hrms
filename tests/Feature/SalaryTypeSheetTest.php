@@ -777,7 +777,7 @@ class SalaryTypeSheetTest extends TestCase
             'status' => 'active',
         ]);
 
-        // Index hides commented Generate button and keeps Attendance list.
+        // Index hides Hours & pay header link, Attendance list button, and commented Generate button.
         $this->actingAsScoped($hr)
             ->get(route('salary-sheets.index', [
                 'department_id' => $org['department']->id,
@@ -786,7 +786,8 @@ class SalaryTypeSheetTest extends TestCase
             ]))
             ->assertOk()
             ->assertDontSee('id="sgGenerateBtn"', false)
-            ->assertSee('id="sgAttendanceBtn"', false)
+            ->assertDontSee('id="sgAttendanceBtn"', false)
+            ->assertDontSee('<a class="btn" href="'.route('hours-pay.index').'">Hours &amp; pay</a>', false)
             ->assertSee('Piece pay total')
             ->assertSee('Hours pay total')
             ->assertSee('id="sgTypeFilter"', false);

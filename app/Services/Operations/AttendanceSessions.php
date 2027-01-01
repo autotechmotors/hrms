@@ -558,7 +558,10 @@ class AttendanceSessions
         $out = collect();
         foreach ($employees as $employee) {
             $empId = (int) $employee->id;
-            $days = $attendanceByEmployee->get($empId) ?? collect();
+            $rawDays = $attendanceByEmployee->get($empId);
+            $days = $rawDays instanceof AttendanceDay
+                ? collect([$rawDays->work_date->toDateString() => $rawDays])
+                : ($rawDays ?? collect());
             $rows = ($rowsByEmployee->get($empId) ?? collect())
                 ->groupBy(fn (AttendanceSession $row) => $row->work_date->toDateString());
 
@@ -840,6 +843,53 @@ class AttendanceSessions
                 }
             }
 
+            if ($minutes > 0) {
+                $rows[] = ['index' => $index, 'minutes' => $minutes];
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * All net worked minutes on a paid Company Holiday or Sunday Off count as Overtime.
+     * Unpaid personal gate passes outside the break window reduce worked OT; office passes stay worked.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
+     * @param  Collection<int, \App\Models\GatePass>  $passes
+     * @return list<array{index: int, minutes: int}>
+     */
+    public function offDayExtraBySession(Employee $employee, CarbonInterface $date, Collection $sessions, Collection $passes): array
+    {
+        $day = Carbon::parse($date)->timezone(self::ZONE)->startOfDay();
+        $clocks = $this->hours->breakClocks($employee, $day);
+        $rows = [];
+
+        foreach ($sessions as $index => $session) {
+            if ($session['out'] === null) {
+                continue;
+            }
+            $in = $session['in'];
+            $out = $session['out'];
+            $minutes = max(0, (int) round($in->diffInMinutes($out, true)));
+
+            foreach ($passes as $pass) {
+                if ($pass->isOfficeWork() || $pass->no_cutoff || ! $pass->out_at || ! $pass->in_at) {
+                    continue;
+                }
+                $left = $pass->out_at->copy()->timezone(self::ZONE);
+                $back = $pass->in_at->copy()->timezone(self::ZONE);
+                if ($back->lessThanOrEqualTo($left)) {
+                    continue;
+                }
+                $from = $left->greaterThan($in) ? $left : $in;
+                $to = $back->lessThan($out) ? $back : $out;
+                if ($to->greaterThan($from)) {
+                    $minutes -= $this->hours->minutesOutsideBreak($from, $to, $clocks['start'], $clocks['end']);
+                }
+            }
+
+            $minutes = max(0, $minutes);
             if ($minutes > 0) {
                 $rows[] = ['index' => $index, 'minutes' => $minutes];
             }

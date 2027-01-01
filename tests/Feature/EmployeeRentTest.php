@@ -179,13 +179,14 @@ class EmployeeRentTest extends TestCase
         $secondHalfStart = $m1->copy()->addDays(15)->toDateString();
         $secondHalfEnd = $m1->copy()->endOfMonth()->toDateString();
 
-        // 1) Previewing M1 first half must already accumulate M3 (500) + M2 (500) + M1 (500) = 1500 pending rent.
+        // 1) Previewing M1 first half must already accumulate M3 (500) + M2 (500) + M1 (500) = 1500 read-only pending rent.
         $this->actingAsScoped($hr)->get(route('salary-sheets.index', [
             'department_id' => $org['department']->id,
             'starts_on' => $firstHalfStart,
             'ends_on' => $firstHalfEnd,
         ]))->assertOk()
-            ->assertSee('value="1500.00"', false)
+            ->assertSee('+ ₹1,500.00')
+            ->assertDontSee('name="rent_amounts[', false)
             ->assertSee($m3->format('M Y'))
             ->assertSee($m2->format('M Y'))
             ->assertSee($m1->format('M Y'));
@@ -261,7 +262,7 @@ class EmployeeRentTest extends TestCase
             'starts_on' => $firstHalfStart,
             'ends_on' => $firstHalfEnd,
         ]))->assertOk()
-            ->assertSee('value="1500.00"', false);
+            ->assertSee('+ ₹1,500.00');
     }
 
     public function test_piece_employee_supports_rent_payout_with_zero_piece_pay_and_pending_line_adjustment(): void

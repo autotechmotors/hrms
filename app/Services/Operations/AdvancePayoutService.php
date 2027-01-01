@@ -19,8 +19,8 @@ class AdvancePayoutService
     public function __construct(private readonly KotakBankExporter $exporter) {}
 
     /**
-     * Approved advances whose request date or approve date sits in the range,
-     * and that are not already on a generated payout sheet.
+     * Approved advances whose request date or approve date sits in the range.
+     * Multiple payout batches may include the same advances (multi-time generation).
      *
      * @param  list<int>|null  $onlyAdvanceIds
      * @return Collection<int, Advance>
@@ -35,7 +35,6 @@ class AdvancePayoutService
             ->with(['employee.department', 'employee.activeBankAccount', 'decider.employee', 'author.employee'])
             ->whereIn('employee_id', $visible->all() ?: [0])
             ->whereIn('status', ['active', 'completed'])
-            ->whereDoesntHave('payoutLine')
             ->when(
                 $onlyAdvanceIds !== null && $onlyAdvanceIds !== [],
                 fn ($query) => $query->whereIn('id', $onlyAdvanceIds),

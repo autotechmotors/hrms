@@ -1,4 +1,12 @@
-@if($people->isEmpty())
+@if($deptNotAvailable ?? false)
+    <div class="sg-not-avail" role="status">
+        <div class="sg-not-avail-icon"><x-i name="alert" :size="18" /></div>
+        <div>
+            <b>{{ __('Not available') }}</b>
+            <p>{{ __('You do not have access to this department. Select your own department or All Departments.') }}</p>
+        </div>
+    </div>
+@elseif($people->isEmpty())
     <p class="sg-empty">{{ ($hasSelection ?? true) ? __('No active people in the selected department(s).') : __('Select one, multiple, or All Departments above.') }}</p>
 @else
     @php
@@ -7,12 +15,14 @@
         $pieceCount = $people->filter(fn ($person) => $person->isPieceSalary())->count();
         $hoursTotalInit = (float) ($previewSummary['hours_total'] ?? 0.0);
         $pieceTotalInit = (float) ($previewSummary['piece_total'] ?? 0.0);
+        $allowDraftEdit = (bool) ($canDraftEdit ?? true);
+        $draftUrl = route('salary-sheets.draft');
     @endphp
     <div class="sg-people-bar">
         <div class="sg-bar-left">
             <label class="sg-all">
                 <input type="checkbox" id="sgAll">
-                <span>{{ __('Select all ready') }}</span>
+                <span>{{ __('Select all') }}</span>
             </label>
             <div class="sg-bar-meta">
                 <b id="sgCount">0 selected</b>
@@ -26,7 +36,7 @@
                 <button type="button" class="sg-tf-btn" data-type-filter="piece">{{ __('Piece') }} ({{ $pieceCount }})</button>
                 <button type="button" class="sg-tf-btn" data-type-filter="hours">{{ __('Hours') }} ({{ $hoursCount }})</button>
             </div>
-            @if($pieceCount > 0)
+            @if($pieceCount > 0 && $allowDraftEdit)
                 <div class="sg-import">
                     <label class="btn sm sg-import-btn" for="sgPieceFile">{{ __('Import Excel') }}</label>
                     <input id="sgPieceFile" type="file" accept=".xlsx,.xls,.csv" hidden data-plain-file>
@@ -47,7 +57,6 @@
                 <th>{{ __('Rent (+)') }}</th>
                 <th>{{ __('Advance') }}</th>
                 <th>{{ __('Deduction') }}</th>
-                <th>{{ __('Total Overtime Pay') }}</th>
                 <th>{{ __('Net Salary') }}</th>
                 <th class="sg-view-col">{{ __('View') }}</th>
             </tr>
@@ -68,13 +77,13 @@
                     $monthly = (float) ($pv['monthly_salary'] ?? ($person->currentSalary?->gross_monthly ?? 0));
                     $hoursReadyPerson = ! $isLockedApproved && $person->isHoursSalary() && ($monthly > 0 || $rentPending > 0);
                     $piece = $person->isPieceSalary();
-                    $canPick = ! $isLockedApproved && ($hoursReadyPerson || $piece);
                     $att = $pv['attendance'] ?? ($person->getAttribute('attendance_summary') ?? []);
                     $baseSalary = (float) ($pv['base_salary'] ?? 0.0);
                     $cutoff = (float) ($pv['cutoff'] ?? 0.0);
                     $otMinutes = (int) ($pv['overtime_minutes'] ?? 0);
                     $otLabel = (string) ($pv['overtime_label'] ?? \App\Support\PayrollMath::formatDuration($otMinutes));
                     $otPay = (float) ($pv['overtime_pay'] ?? 0.0);
+                    $baseWithOt = round($baseSalary + $otPay, 2);
 
                     $adv = $pv['advance'] ?? ['period_taken' => 0.0, 'period_pending' => 0.0, 'carryover_pending' => 0.0, 'total_pending' => 0.0, 'range_count' => 0, 'carryover_count' => 0, 'items' => []];
                     $periodTaken = (float) ($adv['period_taken'] ?? 0.0);
@@ -83,31 +92,45 @@
                     $totalPending = (float) ($adv['total_pending'] ?? 0.0);
                     $advItems = (array) ($adv['items'] ?? []);
 
+                    $savedPiece = $pv['saved_piece_amount'] ?? null;
+                    $draftSaved = (bool) ($pv['draft_saved'] ?? false);
+                    $draftEditor = $pv['draft_editor'] ?? null;
+                    $draftEvents = (array) ($pv['draft_events'] ?? []);
+
                     $oldAmount = old('piece_amounts.'.$person->id);
                     $oldDeduct = old('advance_deductions.'.$person->id);
-                    $oldRent = old('rent_amounts.'.$person->id);
                     $oldIds = collect(old('employee_ids', []))->map(fn ($id) => (int) $id);
                     $hasOld = old('employee_ids') !== null;
-                    $pieceAmount = is_numeric($oldAmount) ? (float) $oldAmount : 0.0;
-                    $rowBase = $piece ? $pieceAmount : $baseSalary;
+
+                    $pieceAmount = is_numeric($oldAmount)
+                        ? (float) $oldAmount
+                        : ($savedPiece !== null ? (float) $savedPiece : null);
+                    $pieceInputVal = $pieceAmount !== null && $pieceAmount > 0
+                        ? number_format($pieceAmount, 2, '.', '')
+                        : (is_numeric($oldAmount) ? (string) $oldAmount : '');
+                    $pieceReadyNow = ! $isLockedApproved && $piece && (($pieceAmount !== null && $pieceAmount > 0) || $rentPending > 0);
+                    $canPick = ! $isLockedApproved && ($hoursReadyPerson || $piece);
+
+                    $rowBase = $piece ? (float) ($pieceAmount ?? 0.0) : $baseSalary;
                     $defaultDeduction = (float) ($pv['default_deduction'] ?? \App\Support\PayrollMath::defaultPreviewDeduction($totalPending));
+                    $initialDeduction = (float) ($pv['active_deduction'] ?? $defaultDeduction);
                     $activeDeduction = is_numeric($oldDeduct)
                         ? round(min(max(0.0, (float) $oldDeduct), $totalPending), 2)
-                        : $defaultDeduction;
+                        : $initialDeduction;
                     $defaultRent = round((float) ($pv['default_rent'] ?? $rentPending), 2);
-                    $activeRent = is_numeric($oldRent)
-                        ? round(min(max(0.0, (float) $oldRent), $rentPending), 2)
-                        : $defaultRent;
+                    $activeRent = $defaultRent;
+
                     $rowNet = \App\Support\PayrollMath::computeNetPay($rowBase, $otPay, $activeDeduction, 0.0, $activeRent);
                     $netFormatted = \App\Support\PayrollMath::formatSignedRupees($rowNet);
                     $remainingAfterCut = round(max(0.0, $totalPending - $activeDeduction), 2);
 
                     $checked = ! $isLockedApproved && ($hasOld
                         ? $oldIds->contains((int) $person->id)
-                        : ($hoursReadyPerson || ($piece && $pieceAmount > 0)));
+                        : ($hoursReadyPerson || $pieceReadyNow));
+                    $checkboxEnabled = ! $isLockedApproved && ($hoursReadyPerson || $pieceReadyNow);
                     $payNote = match (true) {
                         $isLockedApproved => 'Already approved for '.$approvedOverlap['label'],
-                        $piece => 'Piece based',
+                        $piece => 'Piece based · add salary to select',
                         ! $person->isHoursSalary() => 'Set salary type on profile',
                         $monthly <= 0 && $rentPending <= 0 => 'Hours based · monthly amount not set',
                         default => '₹'.number_format($monthly, 2).' / month',
@@ -123,7 +146,8 @@
                     data-ot-pay="{{ number_format($otPay, 2, '.', '') }}"
                     data-total-pending="{{ number_format($totalPending, 2, '.', '') }}"
                     data-carryover-pending="{{ number_format($carryoverPending, 2, '.', '') }}"
-                    data-rent-pending="{{ number_format($rentPending, 2, '.', '') }}"
+                    data-rent-pending="{{ number_format($defaultRent, 2, '.', '') }}"
+                    data-rent-pay="{{ number_format($defaultRent, 2, '.', '') }}"
                     data-label="{{ $person->employee_code }} · {{ $person->full_name }}"
                     @unless($canPick) title="{{ $payNote }}" @endunless
                 >
@@ -136,6 +160,7 @@
                                 value="{{ $person->id }}"
                                 data-kind="{{ $piece ? 'piece' : 'hours' }}"
                                 @checked($checked)
+                                @disabled(! $checkboxEnabled)
                             >
                         @else
                             <input type="checkbox" disabled>
@@ -155,6 +180,9 @@
                             @else
                                 <span class="sg-type-pill is-unset">{{ __('Unset') }}</span>
                             @endif
+                            @if($draftSaved && ! $isLockedApproved)
+                                <span class="sg-draft-tag">{{ __('Draft') }}</span>
+                            @endif
                             @if($isLockedApproved)
                                 <span class="sg-approved-lock-pill" title="{{ __('Already approved salary exists for :dates', ['dates' => $approvedOverlap['label']]) }}">
                                     {{ __('Approved') }}: {{ $approvedOverlap['label'] }}
@@ -173,17 +201,28 @@
                             <div class="sg-piece-pay">
                                 <div class="sg-mini-field is-salary">
                                     <span>{{ __('Salary ₹') }} <em>*</em></span>
-                                    <input
-                                        class="in sg-mini-in sg-piece-amount @error('piece_amounts.'.$person->id) is-invalid @enderror"
-                                        type="number"
-                                        step="0.01"
-                                        min="0"
-                                        name="piece_amounts[{{ $person->id }}]"
-                                        value="{{ $oldAmount }}"
-                                        placeholder="{{ __('Add salary ₹') }}"
-                                        autocomplete="off"
-                                        @disabled($isLockedApproved)
-                                    >
+                                    <div class="sg-piece-input-row">
+                                        <input
+                                            class="in sg-mini-in sg-piece-amount @error('piece_amounts.'.$person->id) is-invalid @enderror"
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            name="piece_amounts[{{ $person->id }}]"
+                                            value="{{ $pieceInputVal }}"
+                                            placeholder="{{ __('Add salary ₹') }}"
+                                            autocomplete="off"
+                                            @disabled($isLockedApproved || ! $allowDraftEdit)
+                                        >
+                                        @if($allowDraftEdit && $totalPending <= 0 && ! $isLockedApproved)
+                                            <button
+                                                type="button"
+                                                class="sg-draft-btn sg-save-draft-btn"
+                                                data-url="{{ $draftUrl }}"
+                                                title="{{ __('Save piece salary draft') }}"
+                                                aria-label="{{ __('Save draft for :name', ['name' => $person->full_name]) }}"
+                                            ><x-i name="pen" :size="12" /></button>
+                                        @endif
+                                    </div>
                                 </div>
                             </div>
                             @error('piece_amounts.'.$person->id)
@@ -193,9 +232,12 @@
                             @if($person->isHoursSalary() && ! $hoursReadyPerson)
                                 <a class="sg-pay-note is-link" href="{{ route('hours-pay.show', $person) }}">{{ __('Salary not set') }}</a>
                             @elseif($person->isHoursSalary())
-                                <div class="sg-base-val">₹{{ number_format($baseSalary, 2) }}</div>
+                                <div class="sg-base-val">₹{{ number_format($baseWithOt, 2) }}</div>
                                 <small class="sg-pay-note">
                                     {{ __('Monthly') }}: ₹{{ number_format($monthly, 0) }}
+                                    @if($otMinutes > 0 || $otPay > 0)
+                                        · <span class="sg-pos">{{ __('OT') }} +₹{{ number_format($otPay, 2) }} ({{ $otLabel }})</span>
+                                    @endif
                                     @if($cutoff > 0)
                                         · <span class="sg-neg">{{ __('Cut') }} -₹{{ number_format($cutoff, 0) }}</span>
                                     @endif
@@ -207,20 +249,9 @@
                     </td>
                     <td class="sg-rent-cell">
                         @if($rentPending > 0)
-                            <div class="sg-rent-box">
+                            <div class="sg-rent-box is-readonly">
                                 <div class="sg-rent-wrap">
-                                    <span class="sg-rent-plus">+ ₹</span>
-                                    <input
-                                        class="in sg-mini-in sg-rent-in"
-                                        type="number"
-                                        step="0.01"
-                                        min="0"
-                                        max="{{ number_format($rentPending, 2, '.', '') }}"
-                                        name="rent_amounts[{{ $person->id }}]"
-                                        value="{{ number_format($activeRent, 2, '.', '') }}"
-                                        autocomplete="off"
-                                        @disabled($isLockedApproved)
-                                    >
+                                    <span class="sg-rent-ro sg-pos">+ ₹{{ number_format($activeRent, 2) }}</span>
                                     <button type="button" class="sg-i sg-adv-info-btn" aria-label="{{ __('Rent details for :name', ['name' => $person->full_name]) }}">i
                                         <span class="sg-tipbox" hidden>
                                             <b>{{ $person->full_name }} · {{ __('Month-wise rent') }}</b>
@@ -252,13 +283,6 @@
                                         </span>
                                     </button>
                                 </div>
-                                <div class="sg-deduct-presets">
-                                    <button type="button" class="sg-rent-preset-btn" data-rent-preset="{{ number_format($rentPending, 2, '.', '') }}" @disabled($isLockedApproved)>{{ __('Full') }}</button>
-                                    @if($rentArrearsPending > 0 && $rentCurrPending > 0)
-                                        <button type="button" class="sg-rent-preset-btn" data-rent-preset="{{ number_format($rentCurrPending, 2, '.', '') }}" @disabled($isLockedApproved)>{{ __('Curr') }} ₹{{ number_format($rentCurrPending, 0) }}</button>
-                                    @endif
-                                    <button type="button" class="sg-rent-preset-btn" data-rent-preset="0.00" @disabled($isLockedApproved)>0</button>
-                                </div>
                                 <small class="sg-pay-note">
                                     {{ count($rentItems) }} {{ \Illuminate\Support\Str::plural('mo', count($rentItems)) }}@if($rentArrearsPending > 0) ({{ __('Arrears') }}: ₹{{ number_format($rentArrearsPending, 0) }})@endif
                                 </small>
@@ -274,21 +298,19 @@
                         <div class="sg-adv-wrap">
                             @if($totalPending > 0)
                                 <span class="sg-adv-red">− ₹{{ number_format($totalPending, 2) }}</span>
-                            @elseif($periodTaken > 0)
-                                <span class="sg-adv-settled">₹{{ number_format($periodTaken, 2) }}</span>
                             @else
                                 <span class="sg-muted-zero">₹0.00</span>
                             @endif
                             @if($advItems !== [])
                                 <button type="button" class="sg-i sg-adv-info-btn" aria-label="{{ __('Advance details for :name', ['name' => $person->full_name]) }}">i
                                     <span class="sg-tipbox" hidden>
-                                        <b>{{ $person->full_name }} · {{ __('Advance details') }}</b>
+                                        <b>{{ $person->full_name }} · {{ __('Open pending advances') }}</b>
                                         <span class="sg-tiprow">
                                             <span>{{ __('Selected dates taken') }} ({{ (int) ($adv['range_count'] ?? 0) }})</span>
                                             <em>₹{{ number_format($periodTaken, 2) }}</em>
                                         </span>
                                         <span class="sg-tiprow">
-                                            <span>{{ __('Prev pending carryover') }} ({{ (int) ($adv['carryover_count'] ?? 0) }})</span>
+                                            <span>{{ __('Other open carryover') }} ({{ (int) ($adv['carryover_count'] ?? 0) }})</span>
                                             <em>₹{{ number_format($carryoverPending, 2) }}</em>
                                         </span>
                                         <span class="sg-tiprow">
@@ -299,8 +321,8 @@
                                             <div class="sg-tip-adv-item">
                                                 <div class="sg-tip-adv-top">
                                                     <b>{{ $advItem['date_label'] }} · {{ $advItem['title'] }}</b>
-                                                    <span class="sg-tip-tag {{ $advItem['scope'] === 'carryover' ? 'is-prev' : 'is-range' }}">
-                                                        {{ $advItem['scope'] === 'carryover' ? __('Carryover pending') : __('In range') }}
+                                                    <span class="sg-tip-tag {{ $advItem['scope'] === 'range' ? 'is-range' : 'is-prev' }}">
+                                                        {{ $advItem['scope'] === 'range' ? __('In range') : ($advItem['scope'] === 'open' ? __('Open pending') : __('Carryover pending')) }}
                                                     </span>
                                                 </div>
                                                 <div class="sg-tip-adv-nums">
@@ -330,47 +352,105 @@
                         @if($periodTaken > 0 && $carryoverPending > 0)
                             <small class="sg-adv-split">{{ __('Dates') }}: ₹{{ number_format($periodTaken, 0) }} · {{ __('Prev') }}: ₹{{ number_format($carryoverPending, 0) }}</small>
                         @elseif($carryoverPending > 0)
-                            <small class="sg-adv-split">{{ __('Prev pending carryover') }}</small>
+                            <small class="sg-adv-split">{{ __('Open pending carryover') }}</small>
                         @elseif($periodTaken > 0 && $totalPending > 0)
                             <small class="sg-adv-split">{{ $adv['range_count'] }} {{ \Illuminate\Support\Str::plural('advance', (int) $adv['range_count']) }} {{ __('in dates') }}</small>
-                        @elseif($periodTaken > 0)
-                            <small class="sg-adv-split">{{ __('Already settled') }}</small>
                         @endif
                     </td>
                     <td class="sg-deduct-cell">
                         @if($totalPending > 0)
                             <div class="sg-deduct-box">
-                                <input
-                                    class="in sg-mini-in sg-deduct-in"
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    max="{{ number_format($totalPending, 2, '.', '') }}"
-                                    name="advance_deductions[{{ $person->id }}]"
-                                    value="{{ number_format($activeDeduction, 2, '.', '') }}"
-                                    autocomplete="off"
-                                    @disabled($isLockedApproved)
-                                >
-                                <div class="sg-deduct-presets">
-                                    <button type="button" class="sg-preset-btn" data-deduct-preset="{{ number_format($totalPending, 2, '.', '') }}" @disabled($isLockedApproved)>{{ __('Full') }}</button>
-                                    @if($carryoverPending > 0 && $periodPending > 0)
-                                        <button type="button" class="sg-preset-btn" data-deduct-preset="{{ number_format($carryoverPending, 2, '.', '') }}" @disabled($isLockedApproved)>{{ __('Prev') }} ₹{{ number_format($carryoverPending, 0) }}</button>
+                                <div class="sg-deduct-input-row">
+                                    <input
+                                        class="in sg-mini-in sg-deduct-in"
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        max="{{ number_format($totalPending, 2, '.', '') }}"
+                                        name="advance_deductions[{{ $person->id }}]"
+                                        value="{{ number_format($activeDeduction, 2, '.', '') }}"
+                                        autocomplete="off"
+                                        @disabled($isLockedApproved || ! $allowDraftEdit)
+                                    >
+                                    @if($allowDraftEdit && ! $isLockedApproved)
+                                        <button
+                                            type="button"
+                                            class="sg-draft-btn sg-save-draft-btn"
+                                            data-url="{{ $draftUrl }}"
+                                            title="{{ __('Save deduction draft') }}"
+                                            aria-label="{{ __('Save deduction draft for :name', ['name' => $person->full_name]) }}"
+                                        ><x-i name="pen" :size="12" /></button>
                                     @endif
-                                    <button type="button" class="sg-preset-btn" data-deduct-preset="0.00" @disabled($isLockedApproved)>0</button>
+                                    <button
+                                        type="button"
+                                        class="sg-i sg-draft-info-btn"
+                                        aria-label="{{ __('Draft edit history for :name', ['name' => $person->full_name]) }}"
+                                        @if($draftEvents === []) hidden @endif
+                                    >i
+                                        <span class="sg-tipbox sg-draft-tipbox" hidden>
+                                            <b>{{ $person->full_name }} · {{ __('Draft audit log') }}</b>
+                                            @if($draftEditor)
+                                                <small class="sg-tip-adv-meta">
+                                                    {{ __('Latest save') }}: {{ $draftEditor['name'] }} ({{ $draftEditor['code'] }}) · {{ $draftEditor['at'] }}
+                                                </small>
+                                            @endif
+                                            @foreach($draftEvents as $evt)
+                                                <div class="sg-tip-adv-item">
+                                                    <div class="sg-tip-adv-top">
+                                                        <b>{{ $evt['editor_name'] }} ({{ $evt['editor_code'] }})</b>
+                                                        <span class="sg-tip-tag is-range">{{ $evt['edited_at_label'] }}</span>
+                                                    </div>
+                                                    @if($evt['new_deduction'] !== null)
+                                                        <div class="sg-tip-adv-nums">
+                                                            <span>{{ __('Deduction') }}: ₹{{ number_format((float) ($evt['old_deduction'] ?? 0), 2) }} → <b>₹{{ number_format((float) $evt['new_deduction'], 2) }}</b></span>
+                                                        </div>
+                                                    @endif
+                                                    @if($evt['new_piece_amount'] !== null)
+                                                        <div class="sg-tip-adv-nums">
+                                                            <span>{{ __('Piece pay') }}: <b>₹{{ number_format((float) $evt['new_piece_amount'], 2) }}</b></span>
+                                                        </div>
+                                                    @endif
+                                                </div>
+                                            @endforeach
+                                        </span>
+                                    </button>
+                                </div>
+                                <div class="sg-deduct-presets">
+                                    <button type="button" class="sg-preset-btn" data-deduct-preset="{{ number_format($totalPending, 2, '.', '') }}" @disabled($isLockedApproved || ! $allowDraftEdit)>{{ __('Full') }}</button>
+                                    @if($carryoverPending > 0 && $periodPending > 0)
+                                        <button type="button" class="sg-preset-btn" data-deduct-preset="{{ number_format($carryoverPending, 2, '.', '') }}" @disabled($isLockedApproved || ! $allowDraftEdit)>{{ __('Prev') }} ₹{{ number_format($carryoverPending, 0) }}</button>
+                                    @endif
+                                    <button type="button" class="sg-preset-btn" data-deduct-preset="0.00" @disabled($isLockedApproved || ! $allowDraftEdit)>0</button>
                                 </div>
                                 <small class="sg-deduct-left">{{ __('Left') }}: <b class="js-row-adv-left">₹{{ number_format($remainingAfterCut, 2) }}</b></small>
                             </div>
                         @else
-                            <span class="sg-muted-zero">₹0.00</span>
-                        @endif
-                    </td>
-                    <td class="sg-ot-cell">
-                        @if($otMinutes > 0 || $otPay > 0)
-                            <div class="sg-ot-val {{ $otPay > 0 ? 'sg-pos' : '' }}">{{ $otPay > 0 ? '+' : '' }}₹{{ number_format($otPay, 2) }}</div>
-                            <small class="sg-pay-note">{{ __('Extra') }}: <b>{{ $otLabel }}</b></small>
-                        @else
-                            <span class="sg-muted-zero">₹0.00</span>
-                            <small class="sg-pay-note">0m</small>
+                            <div class="sg-deduct-empty-row">
+                                <span class="sg-muted-zero">₹0.00</span>
+                                <button
+                                    type="button"
+                                    class="sg-i sg-draft-info-btn"
+                                    aria-label="{{ __('Draft edit history for :name', ['name' => $person->full_name]) }}"
+                                    @if($draftEvents === []) hidden @endif
+                                >i
+                                    <span class="sg-tipbox sg-draft-tipbox" hidden>
+                                        <b>{{ $person->full_name }} · {{ __('Draft audit log') }}</b>
+                                        @foreach($draftEvents as $evt)
+                                            <div class="sg-tip-adv-item">
+                                                <div class="sg-tip-adv-top">
+                                                    <b>{{ $evt['editor_name'] }} ({{ $evt['editor_code'] }})</b>
+                                                    <span class="sg-tip-tag is-range">{{ $evt['edited_at_label'] }}</span>
+                                                </div>
+                                                @if($evt['new_piece_amount'] !== null)
+                                                    <div class="sg-tip-adv-nums">
+                                                        <span>{{ __('Piece pay') }}: <b>₹{{ number_format((float) $evt['new_piece_amount'], 2) }}</b></span>
+                                                    </div>
+                                                @endif
+                                            </div>
+                                        @endforeach
+                                    </span>
+                                </button>
+                            </div>
                         @endif
                     </td>
                     <td class="sg-net-cell">
@@ -393,6 +473,6 @@
         </table>
     </div>
     <p class="sg-people-hint">
-        {{ __('Hours based') }} ({{ $hoursReady }} ready) start ticked. {{ __('Piece based') }} ({{ $pieceCount }}) stay unticked until you add salary ₹. Default deduction cuts full pending advances (including previous carryover remaining balance); adjust deduction live or click View to inspect daily attendance timings &amp; pay details.
+        {{ __('Hours based') }} ({{ $hoursReady }} ready) start ticked. {{ __('Piece based') }} ({{ $pieceCount }}) can only be ticked once salary ₹ is added. Default deduction includes all unpaid active advances owed to the company; edit and click the pen icon to save a draft, or click View for daily attendance timings.
     </p>
 @endif

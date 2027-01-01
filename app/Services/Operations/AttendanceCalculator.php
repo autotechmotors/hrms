@@ -51,7 +51,7 @@ class AttendanceCalculator
         $in = $day->punch_in ? Carbon::parse($date->toDateString().' '.$day->punch_in) : null;
         $out = $day->punch_out ? Carbon::parse($date->toDateString().' '.$day->punch_out) : null;
         $open = $passes->first(fn (GatePass $pass) => $pass->isOpenOuting());
-        $officeStillOut = (bool) ($open?->isOfficeWork() && $open->out_at);
+        $officeStillOut = (bool) ($open && ! $open->isEarlyLeave() && $open->isOfficeWork() && $open->out_at);
         $passStillOpen = $open
             && ! $open->isEarlyLeave()
             && $open->isApproved()
@@ -104,12 +104,20 @@ class AttendanceCalculator
         }
         // Several sessions on one date: add the closed sessions. Each belongs to the date of its IN.
         $sessions = $this->sessions->forDay($employee, $date, $day->exists ? $day : null);
-        if ($sessions->count() >= 2 && $sessions->contains(fn (array $session) => $session['out'] !== null)) {
+        $hasMultiClosed = $sessions->count() >= 2 && $sessions->contains(fn (array $session) => $session['out'] !== null);
+        if ($hasMultiClosed) {
             $gross = $this->sessions->grossMinutes($sessions);
+            // Gaps between separate closed sessions already exclude away time; do not subtract $personal twice.
+            $minutes = max(0, $gross);
+        } else {
+            $closedTotal = $this->sessions->grossMinutes($sessions);
+            if (! $coverOpenOffice && $closedTotal > 0 && $sessions->count() === 1) {
+                $gross = max($gross, $closedTotal);
+            }
+            // Break stays working time (09:00–18:00 with a 13:00–14:00 break = 9h attended).
+            // Break only frees a personal gate pass that sits inside it; it never comes off the count.
+            $minutes = max(0, $gross - $personal);
         }
-        // Break stays working time (09:00–18:00 with a 13:00–14:00 break = 9h attended).
-        // Break only frees a personal gate pass that sits inside it; it never comes off the count.
-        $minutes = max(0, $gross - $personal);
 
         $status = 'absent';
         $remarks = $day->remarks === HolidaySandwichEvaluator::REMARK ? null : $day->remarks;

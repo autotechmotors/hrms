@@ -53,6 +53,9 @@
                     $outEntry = $outs[$employee->id] ?? null;
                     $outShown = $outEntry['display'] ?? $formatTime($day?->punch_out);
                     $outInput = $outEntry['input'] ?? $formatInput($day?->punch_out);
+                    $workedShown = array_key_exists($employee->id, $workeds ?? [])
+                        ? $workeds[$employee->id]
+                        : $day?->minutes_worked;
                 @endphp
                 <article class="att-card {{ $statusKey === 'absent' ? 'att-row-absent' : ($statusKey === 'pending' ? 'att-row-pending' : '') }}" data-employee="{{ $employee->id }}">
                     <div class="who">
@@ -90,7 +93,7 @@
                         </div>
                         <div>
                             <small>Worked</small>
-                            <b class="js-worked">{{ $formatMinutes($day?->minutes_worked) }}</b>
+                            <b class="js-worked">{{ $formatMinutes($workedShown) }}</b>
                         </div>
                         <div class="js-gate">
                             <small>Gate pass</small>
@@ -181,6 +184,9 @@
                             $outEntry = $outs[$employee->id] ?? null;
                             $outShown = $outEntry['display'] ?? $formatTime($day?->punch_out);
                             $outInput = $outEntry['input'] ?? $formatInput($day?->punch_out);
+                            $workedShown = array_key_exists($employee->id, $workeds ?? [])
+                                ? $workeds[$employee->id]
+                                : $day?->minutes_worked;
                         @endphp
                         <td class="att-time js-in">
                             <span class="js-clock">{{ $formatTime($day?->punch_in) }}</span>
@@ -194,7 +200,7 @@
                                 <button type="button" class="att-zoom" data-photo="{{ route('attendance.punch.photo', $outPunch) }}" title="View out photo"><img class="att-shot" src="{{ route('attendance.punch.photo', $outPunch) }}" alt="Out photo"></button>
                             @endif
                         </td>
-                        <td class="att-mins js-worked">{{ $formatMinutes($day?->minutes_worked) }}</td>
+                        <td class="att-mins js-worked">{{ $formatMinutes($workedShown) }}</td>
                         <td>
                             <span class="js-gate">@include('operations.attendance._gate_button', ['passes' => $cards])</span>
                             <span class="b {{ $badge }} js-status">{{ $label }}</span>

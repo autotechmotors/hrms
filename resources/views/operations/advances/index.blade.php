@@ -54,7 +54,7 @@
             <form id="advanceForm" class="ad-form" method="post" action="{{ route('advances.store') }}">
                 @csrf
                 <div class="ad-employee">
-                    <span>Employee</span>
+                    <span>{{ __('Employee') }}</span>
                     <div class="ad-employee-field">
                         <select name="employee_id" id="adEmployee" class="ad-pick" data-native required>
                             <option value="">Select employee</option>
@@ -64,13 +64,13 @@
                         </select>
                     </div>
                 </div>
-                <label class="ad-title-field">
-                    <span>Title</span>
-                    <input class="in" name="title" required maxlength="120" placeholder="{{ __('Salary advance') }}">
-                </label>
-                <label>
-                    <span>Amount</span>
+                <label class="ad-amount-field">
+                    <span>{{ __('Amount') }}</span>
                     <input class="in" type="number" name="amount" min="1" step="0.01" required placeholder="0.00">
+                </label>
+                <label class="ad-title-field">
+                    <span>{{ __('Reason') }}</span>
+                    <input class="in" name="title" required maxlength="120" placeholder="{{ __('e.g. Medical or salary advance') }}">
                 </label>
                 <div class="ad-form-actions">
                     <button class="btn pr" type="submit" id="adSendBtn">{{ __('Send request') }}</button>
@@ -183,9 +183,13 @@
                         readonly
                     >
                 </div>
-                <button class="btn sm ad-filter-reset" type="button" id="adFilterReset" title="{{ __('Reset filters') }}">{{ __('Reset') }}</button>
+                <button class="btn ad-filter-reset" type="button" id="adFilterReset" title="{{ __('Reset filters') }}">{{ __('Reset') }}</button>
+                @if($canPayout ?? false)
+                    <button class="btn pr ad-bar-gen-btn" type="button" id="adBarGenerateExcel" title="{{ __('Generate Kotak to Kotak, Kotak to Other & Payout Excel for this date range & department') }}">
+                        <x-i name="dl" :size="14" /> {{ __('Generate Excel') }}
+                    </button>
+                @endif
             @endunless
-            <div class="sp"></div>
             <span class="ad-count" id="adCount">{{ $advances->total() }} {{ \Illuminate\Support\Str::plural('advance', $advances->total()) }}</span>
         </form>
         @if($canDecide)
@@ -195,9 +199,6 @@
                 </div>
                 <div class="ad-bulk-actions">
                     <button class="btn sm pr" type="button" id="adBulkApprove" disabled>{{ __('Approve selected') }}</button>
-                    @if($canPayout ?? false)
-                        <button class="btn sm ad-bulk-payout-btn" type="button" id="adBulkApprovePayout" disabled>{{ __('Approve & Generate Excel') }}</button>
-                    @endif
                 </div>
             </div>
         @endif
@@ -207,50 +208,18 @@
     </section>
 
     @if($canPayout ?? false)
-        @php
-            $payFromInit = $filters['from'] ?: now()->startOfMonth()->toDateString();
-            $payToInit = $filters['to'] ?: now()->toDateString();
-        @endphp
         <section class="card ad-payout" id="adPayout">
             <header class="ad-payout-head">
                 <div>
                     <h3>{{ __('Generate advance payout Excel') }}</h3>
-                    <p>{{ __('Filter approved or requested advances by date range & department (defaults to All departments), then generate Kotak to Kotak, Kotak to Other & Payout Excel sheets.') }}</p>
+                    <p>{{ __('Filter by date range & department above, then click Generate Excel to create downloadable Kotak to Kotak, Kotak to Other & Payout Excel sheets.') }}</p>
                 </div>
-                <button type="button" class="btn sm" id="adPaySyncFilters">{{ __('Use list filters') }}</button>
+                <div class="ad-payout-head-right">
+                    <button type="button" class="btn sm" id="adPayPreview">{{ __('Check counts') }}</button>
+                </div>
             </header>
-            <form class="ad-payout-form" id="adPayoutForm">
-                <input type="hidden" name="from" id="adPayFrom" value="{{ $payFromInit }}">
-                <input type="hidden" name="to" id="adPayTo" value="{{ $payToInit }}">
-                <label class="ad-pay-range-field">
-                    <span>{{ __('Date range') }}</span>
-                    <input
-                        class="in ad-range-input"
-                        type="text"
-                        id="adPayDateRange"
-                        value="{{ \Carbon\Carbon::parse($payFromInit)->format('d M Y').' – '.\Carbon\Carbon::parse($payToInit)->format('d M Y') }}"
-                        placeholder="{{ __('Select start – end date') }}"
-                        autocomplete="off"
-                        readonly
-                        required
-                    >
-                </label>
-                <label class="ad-pay-dept-field">
-                    <span>{{ __('Department') }}</span>
-                    <select class="in ad-dept-sel" name="department_id" id="adPayDept" data-native>
-                        <option value="">{{ __('All departments') }}</option>
-                        @foreach($departments as $department)
-                            <option value="{{ $department->id }}">{{ $department->name }}</option>
-                        @endforeach
-                    </select>
-                </label>
-                <div class="ad-payout-actions">
-                    <button class="btn" type="button" id="adPayPreview">{{ __('Check') }}</button>
-                    <button class="btn pr" type="submit" id="adPayGenerate">{{ __('Generate Excel') }}</button>
-                </div>
-            </form>
             <div class="ad-payout-preview-bar" id="adPayPreviewBar">
-                <p class="ad-payout-preview" id="adPayPreviewNote">{{ __('Pick a date range, then check Kotak to Kotak, Kotak to Other, and Payout Excel counts.') }}</p>
+                <p class="ad-payout-preview" id="adPayPreviewNote">{{ __('Pick a date range or department in the filter row above to check eligible advances or generate Excel.') }}</p>
             </div>
             <div id="adPayoutResults">
                 @include('operations.advances._payouts')
@@ -317,10 +286,8 @@
     }
     bindSearchableSelect('#adEmployee');
     bindSearchableSelect('#adFilterDept');
-    bindSearchableSelect('#adPayDept');
 
     let filterRangePicker = null;
-    let payRangePicker = null;
     (function initRanges() {
         if (typeof window.flatpickr !== 'function') return;
         const filterInput = document.getElementById('adFilterRange');
@@ -341,33 +308,12 @@
                         filterFrom.value = window.flatpickr.formatDate(selectedDates[0], 'Y-m-d');
                         filterTo.value = window.flatpickr.formatDate(selectedDates[1], 'Y-m-d');
                         load({ page: 1 });
+                        if (typeof refreshPayoutPreview === 'function') refreshPayoutPreview(true);
                     } else if (selectedDates.length === 0) {
                         filterFrom.value = '';
                         filterTo.value = '';
                         load({ page: 1 });
-                    }
-                }
-            });
-        }
-
-        const payInput = document.getElementById('adPayDateRange');
-        const payFrom = document.getElementById('adPayFrom');
-        const payTo = document.getElementById('adPayTo');
-        if (payInput && payFrom && payTo) {
-            const initPayDates = [payFrom.value, payTo.value].filter(Boolean);
-            payRangePicker = window.flatpickr(payInput, {
-                mode: 'range',
-                dateFormat: 'd M Y',
-                locale: { rangeSeparator: ' – ' },
-                defaultDate: initPayDates.length === 2 ? initPayDates : [],
-                allowInput: false,
-                disableMobile: true,
-                showMonths: window.innerWidth >= 900 ? 2 : 1,
-                onChange: function (selectedDates) {
-                    if (selectedDates.length === 2) {
-                        payFrom.value = window.flatpickr.formatDate(selectedDates[0], 'Y-m-d');
-                        payTo.value = window.flatpickr.formatDate(selectedDates[1], 'Y-m-d');
-                        refreshPayoutPreview(true);
+                        if (typeof refreshPayoutPreview === 'function') refreshPayoutPreview(true);
                     }
                 }
             });
@@ -420,9 +366,29 @@
     function money(value) {
         return '₹' + Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
+    function setBoxLoading(selector, loading, label) {
+        const box = document.querySelector(selector);
+        if (!box) return;
+        box.classList.toggle('is-loading', !!loading);
+        let overlay = box.querySelector(':scope > .ad-scoped-loader');
+        if (loading) {
+            if (!overlay) {
+                overlay = document.createElement('div');
+                overlay.className = 'ad-scoped-loader';
+                overlay.innerHTML = '<div class="sg-spinner"></div><span class="sg-loader-txt"></span>';
+                box.appendChild(overlay);
+            }
+            const txt = overlay.querySelector('.sg-loader-txt');
+            if (txt) txt.textContent = label || @json(__('Loading...'));
+        } else if (overlay) {
+            overlay.remove();
+        }
+    }
+
     function refreshPayouts() {
         const host = document.getElementById('adPayoutResults');
         if (!host) return;
+        setBoxLoading('#adPayoutResults', true, @json(__('Loading payout sheets…')));
         return $.ajax({
             url: filters.attr('action'),
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -431,11 +397,13 @@
             host.innerHTML = html;
         }).fail(function (xhr) {
             window.toast(failMessage(xhr, 'Could not load payout sheets.'), 'er');
+        }).always(function () {
+            setBoxLoading('#adPayoutResults', false);
         });
     }
     function refreshPayoutPreview(silent) {
         const note = document.getElementById('adPayPreviewNote');
-        if (!note || !document.getElementById('adPayoutForm')) return $.Deferred().resolve().promise();
+        if (!note || !document.getElementById('adPayout')) return $.Deferred().resolve().promise();
         return $.ajax({
             url: @json(route('advances.payouts.preview')),
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -456,13 +424,11 @@
     }
     function paintBulk() {
         const btn = document.getElementById('adBulkApprove');
-        const payBtn = document.getElementById('adBulkApprovePayout');
         const label = document.getElementById('adBulkCount');
         if (!btn || !label) return;
         const rows = pickedRows();
         const total = rows.reduce(function (sum, box) { return sum + Number(box.getAttribute('data-amount') || 0); }, 0);
         btn.disabled = rows.length === 0;
-        if (payBtn) payBtn.disabled = rows.length === 0;
         label.textContent = rows.length
             ? (rows.length + (rows.length === 1 ? ' pending advance selected · ' : ' pending advances selected · ') + money(total))
             : @json(__('Select pending advances to approve together.'));
@@ -472,7 +438,7 @@
         if (req) req.abort();
         const params = query(extra);
         const url = filters.attr('action') + (params.toString() ? '?' + params.toString() : '');
-        if (!append) showBusy(@json(__('Loading advances')), @json(__('Please wait.')));
+        if (!append) setBoxLoading('#advanceResults', true, @json(__('Loading advances…')));
         const current = req = $.ajax({
             url: url,
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -510,6 +476,7 @@
             if (req !== current) return;
             loadingMore = false;
             req = null;
+            setBoxLoading('#advanceResults', false);
             hideBusy();
         });
     }
@@ -533,6 +500,7 @@
     });
     filters.on('change', 'select[name="status"], select[name="department_id"]', function () {
         load({ page: 1 });
+        if (typeof refreshPayoutPreview === 'function') refreshPayoutPreview(true);
     });
     $('#adFilterReset').on('click', function () {
         filters.find('input[name="q"]').val('');
@@ -548,6 +516,7 @@
         if (filterRangePicker) filterRangePicker.clear(false);
         else $('#adFilterRange').val('');
         load({ page: 1 });
+        if (typeof refreshPayoutPreview === 'function') refreshPayoutPreview(true);
     });
     root.on('click', '.pgn a', function (event) {
         event.preventDefault();
@@ -563,13 +532,11 @@
         }
         paintBulk();
     });
-    function submitBulkApprove(andGeneratePayout) {
+    function submitBulkApprove() {
         const rows = pickedRows();
         if (!rows.length) return;
         const total = rows.reduce(function (sum, box) { return sum + Number(box.getAttribute('data-amount') || 0); }, 0);
-        const text = (andGeneratePayout
-            ? @json(__('Approve selected advance requests and generate Kotak & Payout Excel sheets?'))
-            : @json(__('Approve the selected advance requests?'))) + ' ' + rows.length + ' · ' + money(total);
+        const text = @json(__('Approve the selected advance requests?')) + ' ' + rows.length + ' · ' + money(total);
         const go = function () {
             showBusy(@json(__('Approving advances')), @json(__('Updating status and recalculating balances…')));
             $.ajax({
@@ -580,9 +547,7 @@
             }).done(function (payload) {
                 window.toast((payload && payload.message) || 'Advances approved.');
                 load();
-                if (andGeneratePayout && payload && payload.approved_ids && payload.approved_ids.length && typeof triggerPayoutGenerationForIds === 'function') {
-                    triggerPayoutGenerationForIds(payload.approved_ids);
-                } else if (typeof refreshPayoutPreview === 'function') {
+                if (typeof refreshPayoutPreview === 'function') {
                     refreshPayoutPreview(true);
                 }
             }).fail(function (xhr) {
@@ -591,7 +556,7 @@
             });
         };
         if (window.askConfirm) {
-            window.askConfirm(text, { label: andGeneratePayout ? @json(__('Approve & Generate')) : @json(__('Approve')) }).then(function (ok) {
+            window.askConfirm(text, { label: @json(__('Approve')) }).then(function (ok) {
                 if (ok) go();
             });
             return;
@@ -599,10 +564,7 @@
         go();
     }
     $('#adBulkApprove').on('click', function () {
-        submitBulkApprove(false);
-    });
-    $('#adBulkApprovePayout').on('click', function () {
-        submitBulkApprove(true);
+        submitBulkApprove();
     });
     root.on('click', '.ad-approve', function () {
         const url = this.getAttribute('data-url');
@@ -616,9 +578,7 @@
             }).done(function (payload) {
                 window.toast((payload && payload.message) || 'Advance approved.');
                 load();
-                if (payload && payload.approved_id && typeof triggerPayoutGenerationForIds === 'function') {
-                    triggerPayoutGenerationForIds([payload.approved_id]);
-                } else if (typeof refreshPayoutPreview === 'function') {
+                if (typeof refreshPayoutPreview === 'function') {
                     refreshPayoutPreview(true);
                 }
             }).fail(function (xhr) {
@@ -805,12 +765,14 @@
     }
 
 @if($canPayout ?? false)
-    const payoutForm = $('#adPayoutForm');
+    const defaultFrom = @json(now()->startOfMonth()->toDateString());
+    const defaultTo = @json(now()->toDateString());
+
     function payoutPayload() {
         return {
-            from: $('#adPayFrom').val(),
-            to: $('#adPayTo').val(),
-            department_id: $('#adPayDept').val() || ''
+            from: $('#adFilterFrom').val() || defaultFrom,
+            to: $('#adFilterTo').val() || defaultTo,
+            department_id: $('#adFilterDept').val() || ''
         };
     }
     function paintPreview(data) {
@@ -849,82 +811,11 @@
             window.setTimeout(function () { downloadSheet(res.payout_url); }, delay);
         }
     }
-    function triggerPayoutGenerationForIds(ids) {
-        const hasPayout = !!document.getElementById('adPayoutForm');
-        if (!hasPayout || !ids || !ids.length) return;
-        const payload = {
-            from: $('#adPayFrom').val() || @json(now()->startOfMonth()->toDateString()),
-            to: $('#adPayTo').val() || @json(now()->toDateString()),
-            department_id: '',
-            advance_ids: ids
-        };
-        showBusy(@json(__('Checking payout eligibility')), @json(__('Preparing Kotak to Kotak, Kotak to Other & Payout Excel…')));
-        $.ajax({
-            url: @json(route('advances.payouts.preview')),
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            data: payload
-        }).done(function (data) {
-            hideBusy();
-            paintPreview(data);
-            if (!(data.ready > 0)) {
-                window.toast(@json(__('Approved cleanly. Add employee bank account details to generate payout Excel.')), 'wn', 5000);
-                return;
-            }
-            const promptMsg = @json(__('Generate Kotak to Kotak, Kotak to Other & Payout Excel sheet now?'))
-                + ' Kotak: ' + (data.kotak || 0) + ' (' + money(data.kotak_amount || 0) + ')'
-                + ' · Other: ' + (data.other || 0) + ' (' + money(data.other_amount || 0) + ')'
-                + ((data.missing || 0) ? (' · ' + data.missing + ' missing bank') : '');
-            const runStore = function () {
-                showBusy(@json(__('Generating payout sheet')), @json(__('Creating Kotak to Kotak, Kotak to Other & Payout Excel…')));
-                $.ajax({
-                    url: @json(route('advances.payouts.store')),
-                    method: 'POST',
-                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': token },
-                    data: Object.assign({ _token: token }, payload)
-                }).done(function (res) {
-                    window.toast((res && res.message) || 'Advance payout sheet generated.');
-                    const wait = refreshPayouts();
-                    triggerBatchDownloads(res);
-                    refreshPayoutPreview(true);
-                    if (wait && wait.always) wait.always(function () {
-                        hideBusy();
-                        document.getElementById('adPayoutResults')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                    });
-                    else hideBusy();
-                }).fail(function (xhr) {
-                    hideBusy();
-                    window.toast(failMessage(xhr, 'Could not generate payout sheet.'), 'er');
-                });
-            };
-            if (window.askConfirm) {
-                window.askConfirm(promptMsg, { label: @json(__('Generate Excel')) }).then(function (ok) {
-                    if (ok) runStore();
-                });
-                return;
-            }
-            runStore();
-        }).fail(function () {
-            hideBusy();
-        });
-    }
-    $('#adPayDept').on('change', function () {
-        refreshPayoutPreview(true);
-    });
-    $('#adPaySyncFilters').on('click', function () {
-        const from = $('#adFilterFrom').val() || @json(now()->startOfMonth()->toDateString());
-        const to = $('#adFilterTo').val() || @json(now()->toDateString());
-        const dept = $('#adFilterDept').val() || '';
-        $('#adPayFrom').val(from);
-        $('#adPayTo').val(to);
-        if (payRangePicker) payRangePicker.setDate([from, to], false);
-        const payDept = $('#adPayDept');
-        if (payDept.data('select2')) payDept.val(dept).trigger('change.select2');
-        else payDept.val(dept);
-        refreshPayoutPreview(false);
-    });
     $('#adPayPreview').on('click', function () {
-        showBusy(@json(__('Checking advances')), @json(__('Checking approved advances and bank routes…')));
-        refreshPayoutPreview(false).always(hideBusy);
+        setBoxLoading('#adPayoutResults', true, @json(__('Checking approved advances and bank routes…')));
+        refreshPayoutPreview(false).always(function () {
+            setBoxLoading('#adPayoutResults', false);
+        });
     });
     $(document).on('click', '.ad-sheet-toggle', function () {
         const targetSelector = this.getAttribute('data-sheet-target');
@@ -934,41 +825,42 @@
         target.hidden = !willOpen;
         this.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     });
-    $(document).on('click', '.ad-payout-del', function () {
-        const url = this.getAttribute('data-url');
-        if (!url) return;
-        const go = function () {
-            showBusy(@json(__('Removing payout sheet')), @json(__('Releasing approved advances back to queue…')));
-            $.ajax({
-                url: url,
-                method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': token },
-                data: { _token: token, _method: 'DELETE' }
-            }).done(function (res) {
-                window.toast((res && res.message) || 'Payout sheet removed.');
-                const wait = refreshPayouts();
-                refreshPayoutPreview(true);
-                if (wait && wait.always) wait.always(hideBusy);
-                else hideBusy();
-            }).fail(function (xhr) {
-                hideBusy();
-                window.toast(failMessage(xhr, 'Could not remove payout sheet.'), 'er');
-            });
-        };
-        if (window.askConfirm) {
-            window.askConfirm(@json(__('Delete this generated payout sheet? Approved advances inside it will become available again.')), { label: @json(__('Delete')), danger: true }).then(function (ok) {
-                if (ok) go();
-            });
-            return;
-        }
-        go();
-    });
-    payoutForm.on('submit', function (event) {
-        event.preventDefault();
+    @if($canDeletePayout ?? false)
+        $(document).on('click', '.ad-payout-del', function () {
+            const url = this.getAttribute('data-url');
+            if (!url) return;
+            const go = function () {
+                setBoxLoading('#adPayoutResults', true, @json(__('Removing payout sheet…')));
+                $.ajax({
+                    url: url,
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': token },
+                    data: { _token: token, _method: 'DELETE' }
+                }).done(function (res) {
+                    window.toast((res && res.message) || 'Payout sheet removed.');
+                    refreshPayouts();
+                    refreshPayoutPreview(true);
+                }).fail(function (xhr) {
+                    setBoxLoading('#adPayoutResults', false);
+                    window.toast(failMessage(xhr, 'Could not remove payout sheet.'), 'er');
+                });
+            };
+            if (window.askConfirm) {
+                window.askConfirm(@json(__('Delete this generated payout sheet?')), { label: @json(__('Delete')), danger: true }).then(function (ok) {
+                    if (ok) go();
+                });
+                return;
+            }
+            go();
+        });
+    @endif
+    $('#adBarGenerateExcel').on('click', function () {
         const payload = payoutPayload();
-        const text = @json(__('Generate Kotak to Kotak, Kotak to Other & Payout Excel sheets for approved advances in this date range?'));
+        const deptName = $('#adFilterDept option:selected').text() || @json(__('All departments'));
+        const text = @json(__('Generate Kotak to Kotak, Kotak to Other & Payout Excel sheets for approved advances?'))
+            + ' (' + payload.from + ' – ' + payload.to + ' · ' + $.trim(deptName) + ')';
         const go = function () {
-            showBusy(@json(__('Generating payout Excel')), @json(__('Creating Kotak to Kotak, Kotak to Other & Payout Excel…')));
+            setBoxLoading('#adPayoutResults', true, @json(__('Creating Kotak to Kotak, Kotak to Other & Payout Excel…')));
             $.ajax({
                 url: @json(route('advances.payouts.store')),
                 method: 'POST',
@@ -980,22 +872,20 @@
                 triggerBatchDownloads(res);
                 refreshPayoutPreview(true);
                 if (wait && wait.always) wait.always(function () {
-                    hideBusy();
                     document.getElementById('adPayoutResults')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 });
-                else hideBusy();
             }).fail(function (xhr) {
-                hideBusy();
+                setBoxLoading('#adPayoutResults', false);
                 window.toast(failMessage(xhr, 'Could not generate the payout sheet.'), 'er');
             });
         };
-        showBusy(@json(__('Checking advances')), @json(__('Checking eligible approved advances…')));
+        setBoxLoading('#adPayoutResults', true, @json(__('Checking eligible approved advances…')));
         $.ajax({
             url: @json(route('advances.payouts.preview')),
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
             data: payload
         }).done(function (data) {
-            hideBusy();
+            setBoxLoading('#adPayoutResults', false);
             paintPreview(data);
             if (!(data.ready > 0)) {
                 window.toast(@json(__('No approved advance with a bank account is ready in this date range.')), 'er');
@@ -1011,12 +901,12 @@
             }
             go();
         }).fail(function (xhr) {
-            hideBusy();
+            setBoxLoading('#adPayoutResults', false);
             window.toast(failMessage(xhr, 'Could not check this range.'), 'er');
         });
     });
 
-    if (document.getElementById('adPayoutForm')) {
+    if (document.getElementById('adPayout')) {
         refreshPayoutPreview(true);
     }
 @endif

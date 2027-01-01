@@ -1,0 +1,376 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Advance;
+use App\Models\AttendanceDay;
+use App\Models\Department;
+use App\Models\DepartmentWorkHour;
+use App\Models\EmployeeRent;
+use App\Models\EmployeeSalary;
+use App\Models\Holiday;
+use App\Models\Permission;
+use App\Models\Role;
+use App\Models\SalarySheet;
+use App\Models\SalarySheetDraft;
+use App\Services\Operations\PayDayMath;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\BuildsOrganization;
+use Tests\TestCase;
+
+class SalarySheetsWorkflowV2Test extends TestCase
+{
+    use BuildsOrganization, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedAccess();
+    }
+
+    public function test_role_permissions_scoping_and_not_available_department_validation(): void
+    {
+        $org = $this->makeCompany('SCP2');
+        $deptA = $org['department'];
+        $deptB = Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Cutting Dept',
+            'code' => 'CUT2',
+            'is_active' => true,
+        ]);
+
+        $headEmp = $this->makeEmployee($org, 'HEAD2');
+        $mgrEmp = $this->makeEmployee($org, 'MGR2', $headEmp->id);
+        $teamEmp = $this->makeEmployee($org, 'TEAM2', $mgrEmp->id);
+        $sameDeptOther = $this->makeEmployee($org, 'SAME2');
+        $cutEmp = $this->makeEmployee(array_merge($org, ['department' => $deptB]), 'CUT01');
+
+        foreach ([$teamEmp, $sameDeptOther, $cutEmp] as $emp) {
+            $emp->update(['salary_type' => 'hours', 'joining_date' => '2026-11-01']);
+            EmployeeSalary::query()->create([
+                'employee_id' => $emp->id,
+                'gross_monthly' => 15000,
+                'effective_from' => '2026-11-01',
+            ]);
+        }
+
+        $headUser = $this->makeUser('head', $org['company']);
+        $headEmp->update(['user_id' => $headUser->id]);
+        $mgrUser = $this->makeUser('manager', $org['company']);
+        $mgrEmp->update(['user_id' => $mgrUser->id]);
+        $accounts = $this->makeUser('accounts', $org['company']);
+
+        // Head sees all departments & both SEAT and CUT employees on /salary-sheets,
+        // without Confirm & Approve unless granted salary.decide.
+        $this->actingAsScoped($headUser->fresh())
+            ->get(route('salary-sheets.index'))
+            ->assertOk()
+            ->assertDontSee('id="sgAttendanceBtn"', false)
+            ->assertDontSee('<a class="btn" href="'.route('hours-pay.index').'">Hours &amp; pay</a>', false)
+            ->assertDontSee('id="sgConfirmApproveBtn"', false);
+
+        $this->actingAsScoped($headUser->fresh())
+            ->get(route('salary-sheets.people', [
+                'department_ids' => ['all'],
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+            ]))
+            ->assertOk()
+            ->assertSee('TEAM2')
+            ->assertSee('SAME2')
+            ->assertSee('CUT01');
+
+        // Head cannot confirm bulk without salary.decide.
+        $this->actingAsScoped($headUser->fresh())
+            ->postJson(route('salary-sheets.confirm'), [
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+                'department_ids' => [$deptA->id],
+                'employee_ids' => [$teamEmp->id],
+            ])
+            ->assertForbidden();
+
+        // Manager dropdown lists All Departments & both departments, yet "all" only returns their own team!
+        $this->actingAsScoped($mgrUser->fresh())
+            ->get(route('salary-sheets.index'))
+            ->assertOk()
+            ->assertSee('All Departments')
+            ->assertSee('Cutting Dept')
+            ->assertDontSee('id="sgConfirmApproveBtn"', false);
+
+        $this->actingAsScoped($mgrUser->fresh())
+            ->get(route('salary-sheets.people', [
+                'department_ids' => ['all'],
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+            ]))
+            ->assertOk()
+            ->assertSee('TEAM2')
+            ->assertDontSee('SAME2')
+            ->assertDontSee('CUT01');
+
+        // Selecting an inaccessible department shows "Not available" and blocks draft save with 403.
+        $this->actingAsScoped($mgrUser->fresh())
+            ->get(route('salary-sheets.people', [
+                'department_ids' => [$deptB->id],
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+            ]))
+            ->assertOk()
+            ->assertSee('Not available')
+            ->assertDontSee('CUT01');
+
+        $this->actingAsScoped($mgrUser->fresh())
+            ->postJson(route('salary-sheets.draft'), [
+                'employee_id' => $cutEmp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+                'advance_deduction' => 0,
+            ])
+            ->assertForbidden();
+
+        // Accounts sees all departments AND sees Confirm & Approve (salary.decide).
+        $this->actingAsScoped($accounts)
+            ->get(route('salary-sheets.index'))
+            ->assertOk()
+            ->assertSee('id="sgConfirmApproveBtn"', false);
+
+        $this->actingAsScoped($accounts)
+            ->get(route('salary-sheets.people', [
+                'department_ids' => [$deptB->id],
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+            ]))
+            ->assertOk()
+            ->assertSee('CUT01');
+    }
+
+    public function test_open_later_dated_advance_read_only_rent_merged_ot_and_draft_pen_save_workflow(): void
+    {
+        $org = $this->makeCompany('DRF');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $accounts = $this->makeUser('accounts', $org['company']);
+
+        $headEmp = $this->makeEmployee($org, 'HEAD3');
+        $mgrEmp = $this->makeEmployee($org, 'MGR3', $headEmp->id);
+        $worker = $this->makeEmployee($org, 'WRK3', $mgrEmp->id);
+        $pieceEmp = $this->makeEmployee($org, 'PCS3', $mgrEmp->id);
+
+        $mgrUser = $this->makeUser('manager', $org['company']);
+        $mgrEmp->update(['user_id' => $mgrUser->id]);
+
+        $worker->update(['salary_type' => 'hours', 'joining_date' => '2026-12-01']);
+        $pieceEmp->update(['salary_type' => 'piece', 'joining_date' => '2026-12-01']);
+
+        EmployeeSalary::query()->create([
+            'employee_id' => $worker->id,
+            'gross_monthly' => 31000, // 1,000/day in Dec -> Dec 1..15 = 15,000 + rent 500 = 15,500
+            'effective_from' => '2026-12-01',
+        ]);
+        EmployeeRent::query()->create([
+            'employee_id' => $worker->id,
+            'effective_month' => '2026-12',
+            'effective_from' => '2026-12-01',
+            'monthly_amount' => 500,
+        ]);
+
+        // Dec 30 open advance of 15,000 MUST still show & default into Dec 1..15 cycle!
+        $dec30Adv = Advance::query()->create([
+            'employee_id' => $worker->id,
+            'created_by' => $hr->id,
+            'decided_by' => $accounts->id,
+            'decided_at' => '2026-12-30 10:00:00',
+            'title' => 'Year End Emergency',
+            'amount' => 15000,
+            'emi' => 15000,
+            'balance' => 15000,
+            'starts_on' => '2026-12-30',
+            'status' => 'active',
+        ]);
+        // Settled/completed advance must stay hidden from open Advance deductions.
+        Advance::query()->create([
+            'employee_id' => $worker->id,
+            'created_by' => $hr->id,
+            'decided_by' => $accounts->id,
+            'decided_at' => '2026-11-05 10:00:00',
+            'title' => 'Already Paid Old Advance',
+            'amount' => 2000,
+            'emi' => 2000,
+            'balance' => 0,
+            'starts_on' => '2026-11-05',
+            'status' => 'completed',
+        ]);
+
+        $previewHtml = $this->actingAsScoped($mgrUser->fresh())
+            ->get(route('salary-sheets.people', [
+                'department_ids' => [$org['department']->id],
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+            ]))
+            ->assertOk()
+            ->assertSee('Year End Emergency')
+            ->assertDontSee('Already Paid Old Advance')
+            ->assertSee('value="15000.00"', false)
+            ->assertSee('sg-rent-ro', false)
+            ->assertDontSee('name="rent_amounts[', false)
+            ->assertDontSee('Total Overtime Pay')
+            ->assertDontSee('sg-ot-cell', false)
+            ->getContent();
+
+        $this->assertStringContainsString('sg-save-draft-btn', $previewHtml);
+
+        // Manager saves a Draft deduction = 5,000 for WRK3 and piece salary = 8,000 for PCS3 via pen button.
+        $this->actingAsScoped($mgrUser->fresh())
+            ->postJson(route('salary-sheets.draft'), [
+                'employee_id' => $worker->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+                'advance_deduction' => 5000,
+            ])
+            ->assertOk()
+            ->assertJsonPath('advance_deduction', 5000)
+            ->assertJsonPath('events.0.old_deduction', 15000)
+            ->assertJsonPath('events.0.new_deduction', 5000);
+
+        $this->actingAsScoped($mgrUser->fresh())
+            ->postJson(route('salary-sheets.draft'), [
+                'employee_id' => $pieceEmp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+                'piece_amount' => 8000,
+            ])
+            ->assertOk()
+            ->assertJsonPath('piece_amount', 8000);
+
+        $this->assertDatabaseHas('salary_sheet_drafts', [
+            'employee_id' => $worker->id,
+            'advance_deduction' => 5000.00,
+            'edited_by' => $mgrUser->id,
+        ]);
+
+        // Accounts opens /salary-sheets/people and sees saved Draft values + Draft audit log automatically!
+        $this->actingAsScoped($accounts)
+            ->get(route('salary-sheets.people', [
+                'department_ids' => [$org['department']->id],
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+            ]))
+            ->assertOk()
+            ->assertSee('value="5000.00"', false)
+            ->assertSee('value="8000.00"', false)
+            ->assertSee('Draft')
+            ->assertSee('MGR3');
+
+        // Accounts clicks Confirm & Approve without overriding -> triggers negative-net review guard when net < 0,
+        // and confirming with review_ok=1 applies saved draft deduction (5000) & piece salary (8000)!
+        $this->actingAsScoped($accounts)
+            ->postJson(route('salary-sheets.confirm'), [
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+                'department_ids' => [$org['department']->id],
+                'employee_ids' => [$worker->id, $pieceEmp->id],
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('review', true);
+
+        $this->actingAsScoped($accounts)
+            ->postJson(route('salary-sheets.confirm'), [
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+                'department_ids' => [$org['department']->id],
+                'employee_ids' => [$worker->id, $pieceEmp->id],
+                'review_ok' => 1,
+            ])
+            ->assertOk();
+
+        $sheet = SalarySheet::query()->latest('id')->firstOrFail();
+        $this->assertSame('approved', $sheet->status);
+        $workerLine = $sheet->lines()->where('employee_id', $worker->id)->firstOrFail();
+        $pieceLine = $sheet->lines()->where('employee_id', $pieceEmp->id)->firstOrFail();
+
+        $this->assertSame(5000.0, (float) $workerLine->advance);
+        $this->assertSame(500.0, (float) $workerLine->rent);
+        $this->assertSame(8000.0, (float) $pieceLine->earned);
+        $this->assertEqualsWithDelta(10000.0, (float) $dec30Adv->fresh()->balance, 0.01);
+
+        // Approved sheet show page keeps Saved table draft audit log visible.
+        $this->actingAsScoped($accounts)
+            ->get(route('salary-sheets.show', $sheet))
+            ->assertOk()
+            ->assertSee('Saved table draft audit log')
+            ->assertSee('MGR3');
+    }
+
+    public function test_company_holiday_and_sunday_off_punches_award_full_day_salary_plus_overtime(): void
+    {
+        $org = $this->makeCompany('HOLOT');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        DepartmentWorkHour::query()->create([
+            'department_id' => $org['department']->id,
+            'hours_per_day' => 9,
+            'weekday_start' => '09:00:00',
+            'weekday_end' => '18:00:00',
+            'works_sunday' => false,
+            'sunday_start' => '08:00:00',
+            'sunday_end' => '13:00:00',
+        ]);
+
+        $emp = $this->makeEmployee($org, 'HOL01');
+        $emp->update(['salary_type' => 'hours', 'joining_date' => '2026-12-01']);
+        EmployeeSalary::query()->create([
+            'employee_id' => $emp->id,
+            'gross_monthly' => 31000, // 1,000/day, 9h shift -> 111.1111/hr
+            'effective_from' => '2026-12-01',
+        ]);
+
+        // Dec 25 (Fri) = Company Public Holiday; employee works 09:00 -> 18:00 (540m = 9h).
+        Holiday::query()->create([
+            'company_id' => $org['company']->id,
+            'holiday_date' => '2026-12-25',
+            'name' => 'Christmas Holiday',
+            'kind' => 'public',
+        ]);
+        AttendanceDay::query()->create([
+            'employee_id' => $emp->id,
+            'work_date' => '2026-12-25',
+            'punch_in' => '09:00:00',
+            'punch_out' => '18:00:00',
+            'status' => 'holiday',
+            'source' => 'manual',
+        ]);
+
+        // Dec 20 (Sun) = Sunday Off (works_sunday = false); employee comes 09:00 -> 13:30 (270m = 4.5h).
+        AttendanceDay::query()->create([
+            'employee_id' => $emp->id,
+            'work_date' => '2026-12-20',
+            'punch_in' => '09:00:00',
+            'punch_out' => '13:30:00',
+            'status' => 'present',
+            'source' => 'manual',
+        ]);
+
+        $math = app(PayDayMath::class);
+        $holPay = $math->range($emp, Carbon::parse('2026-12-25'), Carbon::parse('2026-12-25'));
+        $this->assertEqualsWithDelta(1000.0, $holPay['earned'], 0.02);
+        $this->assertSame(540, $holPay['overtime_minutes']);
+        $this->assertEqualsWithDelta(1000.0, $holPay['overtime_pay'], 0.02);
+
+        $sunPay = $math->range($emp, Carbon::parse('2026-12-20'), Carbon::parse('2026-12-20'));
+        $this->assertEqualsWithDelta(1000.0, $sunPay['earned'], 0.02);
+        $this->assertSame(270, $sunPay['overtime_minutes']);
+        $this->assertEqualsWithDelta(500.0, $sunPay['overtime_pay'], 0.02);
+
+        // Live preview combines earned + OT inside Base Salary column (1000 + 500 = 1,500.00).
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.people', [
+                'department_ids' => [$org['department']->id],
+                'starts_on' => '2026-12-20',
+                'ends_on' => '2026-12-20',
+            ]))
+            ->assertOk()
+            ->assertSee('₹1,500.00')
+            ->assertSee('4h 30m')
+            ->assertDontSee('Total Overtime Pay');
+    }
+}

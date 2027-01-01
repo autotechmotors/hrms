@@ -3,7 +3,6 @@
 namespace App\Services\Operations;
 
 use App\Models\Advance;
-use App\Models\AdvanceRecovery;
 use App\Models\Employee;
 use App\Models\SalarySheet;
 use App\Models\SalarySheetLine;
@@ -87,8 +86,8 @@ class SalarySheetBuilder
 
         $advances = Advance::query()
             ->where('employee_id', $employee->id)
-            ->whereIn('status', ['active', 'completed', 'closed'])
-            ->whereDate('starts_on', '<=', $to->toDateString())
+            ->where('status', 'active')
+            ->where('balance', '>', 0)
             ->with([
                 'author:id,name',
                 'author.employee:id,user_id,employee_code',
@@ -100,16 +99,7 @@ class SalarySheetBuilder
             ->orderBy('id')
             ->get();
 
-        $reserved = AdvanceRecovery::query()
-            ->where('employee_id', $employee->id)
-            ->where('status', 'planned')
-            ->selectRaw('advance_id, SUM(amount) as reserved')
-            ->groupBy('advance_id')
-            ->pluck('reserved', 'advance_id')
-            ->map(fn ($val) => round((float) $val, 2))
-            ->all();
-
-        $partition = PayrollMath::computeAdvancePartition($advances, $from, $to, $reserved);
+        $partition = PayrollMath::computeAdvancePartition($advances, $from, $to, []);
         $cutAmount = $advanceOverride !== null
             ? round(min(max(0.0, $advanceOverride), $partition['total_pending']), 2)
             : PayrollMath::defaultPreviewDeduction($partition['total_pending']);
@@ -315,21 +305,12 @@ class SalarySheetBuilder
         if ($advanceOverride !== null && $sheet->isPending()) {
             $activeAdvances = Advance::query()
                 ->where('employee_id', $employee->id)
-                ->whereIn('status', ['active', 'completed', 'closed'])
-                ->whereDate('starts_on', '<=', $to->toDateString())
+                ->where('status', 'active')
+                ->where('balance', '>', 0)
                 ->orderBy('starts_on')
                 ->orderBy('id')
                 ->get();
-            $reserved = AdvanceRecovery::query()
-                ->where('employee_id', $employee->id)
-                ->where('status', 'planned')
-                ->where('salary_sheet_id', '!=', $sheet->id)
-                ->selectRaw('advance_id, SUM(amount) as reserved')
-                ->groupBy('advance_id')
-                ->pluck('reserved', 'advance_id')
-                ->map(fn ($v) => round((float) $v, 2))
-                ->all();
-            $partition = PayrollMath::computeAdvancePartition($activeAdvances, $from, $to, $reserved);
+            $partition = PayrollMath::computeAdvancePartition($activeAdvances, $from, $to, []);
             $defaultCut = round(min($partition['total_pending'], max(0.0, $payable)), 2);
             $defaultRows = PayrollMath::allocateDeductionAcrossAdvances($partition['items'], $defaultCut);
             $defaultsById = collect($defaultRows)->keyBy('advance_id');
