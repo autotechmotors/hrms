@@ -1671,6 +1671,8 @@ class EmployeeController extends Controller
 
     private function employeeListQuery(Request $request)
     {
+        $checklist = trim((string) $request->input('checklist', ''));
+
         return Employee::query()
             ->visibleTo($request->user())
             ->when($request->filled('role_id'), fn ($query) => $query->where('role_id', $request->integer('role_id')))
@@ -1678,6 +1680,18 @@ class EmployeeController extends Controller
             ->when(in_array((string) $request->input('blocked'), ['0', '1'], true), fn ($query) => $query->where('is_blocked', $request->input('blocked') === '1'))
             ->when($request->filled('employment_status_id'), fn ($query) => $query->where('employment_status_id', $request->integer('employment_status_id')))
             ->when(in_array($request->input('salary_type'), [Employee::SALARY_HOURS, Employee::SALARY_PIECE], true), fn ($query) => $query->where('employees.salary_type', $request->input('salary_type')))
+            ->when($checklist !== '', function ($query) use ($checklist): void {
+                match ($checklist) {
+                    'pending_any' => $query->where(fn ($inner) => $inner->whereDoesntHave('documents')->orWhereDoesntHave('activeBankAccount')),
+                    'both_missing' => $query->whereDoesntHave('documents')->whereDoesntHave('activeBankAccount'),
+                    'docs_missing' => $query->whereDoesntHave('documents'),
+                    'bank_missing' => $query->whereDoesntHave('activeBankAccount'),
+                    'docs_filled' => $query->whereHas('documents'),
+                    'bank_filled' => $query->whereHas('activeBankAccount'),
+                    'both_filled' => $query->whereHas('documents')->whereHas('activeBankAccount'),
+                    default => null,
+                };
+            })
             ->when($request->filled('q'), fn ($query) => $query->search((string) $request->input('q')));
     }
 
@@ -1979,8 +1993,17 @@ class EmployeeController extends Controller
      */
     private function applyEmployeeListOrder($query, Request $request, bool $withSalary)
     {
+        $checklist = trim((string) $request->input('checklist', ''));
         $sort = $withSalary ? trim((string) $request->input('salary_sort', '')) : '';
         if (! in_array($sort, ['high', 'low'], true)) {
+            if ($checklist === 'pending_any') {
+                // Surface employees missing BOTH Docs & Bank first, then missing either.
+                $query->orderByRaw(
+                    '((CASE WHEN EXISTS (SELECT 1 FROM employee_documents WHERE employee_documents.employee_id = employees.id) THEN 1 ELSE 0 END)'
+                    .' + (CASE WHEN EXISTS (SELECT 1 FROM employee_bank_accounts WHERE employee_bank_accounts.employee_id = employees.id AND employee_bank_accounts.is_active = 1) THEN 1 ELSE 0 END)) ASC'
+                );
+            }
+
             return $query->orderBy('employees.employee_code');
         }
 

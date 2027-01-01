@@ -67,6 +67,16 @@
                     <option value="synced" @selected(request('biometric_sync') === 'synced')>{{ __('IN = OUT (Synced)') }}</option>
                     <option value="missing" @selected(request('biometric_sync') === 'missing')>{{ __('No face & finger') }}</option>
                 </select>
+                <select class="in" name="checklist" data-filter form="employeeFilters" aria-label="{{ __('Docs & Bank checklist') }}">
+                    <option value="">{{ __('Docs & Bank (All)') }}</option>
+                    {{-- <option value="pending_any" @selected(request('checklist') === 'pending_any')>{{ __('Docs / Bank pending') }}</option> --}}
+                    <option value="both_missing" @selected(request('checklist') === 'both_missing')>{{ __('Not filled (No Docs & Bank)') }}</option>
+                    <option value="docs_missing" @selected(request('checklist') === 'docs_missing')>{{ __('Docs not filled') }}</option>
+                    <option value="bank_missing" @selected(request('checklist') === 'bank_missing')>{{ __('Bank not filled') }}</option>
+                    <option value="docs_filled" @selected(request('checklist') === 'docs_filled')>{{ __('Docs filled') }}</option>
+                    <option value="bank_filled" @selected(request('checklist') === 'bank_filled')>{{ __('Bank filled') }}</option>
+                    <option value="both_filled" @selected(request('checklist') === 'both_filled')>{{ __('Both filled (Docs + Bank)') }}</option>
+                </select>
                 <div class="el-sal-filters" id="elSalaryDevFilters" hidden>
                     <select class="in" name="salary_sort" data-filter form="employeeFilters" title="{{ __('Salary sort') }}">
                         <option value="">{{ __('Salary sort') }}</option>
@@ -1336,6 +1346,7 @@
                 employment_status_id: $(els.employment_status_id).val(),
                 salary_type: $(els.salary_type).val(),
                 biometric_sync: els.biometric_sync ? String(els.biometric_sync.value || '') : '',
+                checklist: els.checklist ? String(els.checklist.value || '') : '',
                 salary_sort: els.salary_sort ? String(els.salary_sort.value || '') : '',
                 salary_min: els.salary_min ? String(els.salary_min.value || '') : '',
                 salary_max: els.salary_max ? String(els.salary_max.value || '') : '',
@@ -1351,7 +1362,10 @@
         $(form.get(0).elements.employment_status_id).val(sheetSnapshot.employment_status_id).trigger('change.select2');
         $(form.get(0).elements.salary_type).val(sheetSnapshot.salary_type).trigger('change.select2');
         if (form.get(0).elements.biometric_sync) {
-            $(form.get(0).elements.biometric_sync).val(sheetSnapshot.biometric_sync);
+            $(form.get(0).elements.biometric_sync).val(sheetSnapshot.biometric_sync).trigger('change.select2');
+        }
+        if (form.get(0).elements.checklist) {
+            $(form.get(0).elements.checklist).val(sheetSnapshot.checklist).trigger('change.select2');
         }
         if (form.get(0).elements.salary_sort) {
             $(form.get(0).elements.salary_sort).val(sheetSnapshot.salary_sort || '');
@@ -1379,6 +1393,7 @@
             || String(els.employment_status_id?.value || '') !== ''
             || String(els.salary_type?.value || '') !== ''
             || String(els.biometric_sync?.value || '') !== ''
+            || String(els.checklist?.value || '') !== ''
             || String(els.salary_sort?.value || '') !== ''
             || String(els.salary_min?.value || '') !== ''
             || String(els.salary_max?.value || '') !== '';

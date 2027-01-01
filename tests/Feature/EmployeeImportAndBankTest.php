@@ -618,6 +618,100 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertNotEmpty($prep->json('batch_token'));
     }
 
+    public function test_employees_list_checklist_filter_filters_docs_and_bank_statuses(): void
+    {
+        $org = $this->makeCompany('CHK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+
+        $none = $this->makeEmployee($org, 'CHK01');
+        $docsOnly = $this->makeEmployee($org, 'CHK02');
+        $bankOnly = $this->makeEmployee($org, 'CHK03');
+        $both = $this->makeEmployee($org, 'CHK04');
+        $blockedNone = $this->makeEmployee($org, 'CHK05');
+        $blockedNone->update(['is_blocked' => true]);
+
+        foreach ([$docsOnly, $both] as $emp) {
+            EmployeeDocument::query()->create([
+                'employee_id' => $emp->id,
+                'title' => 'ID Proof',
+                'disk' => 'local',
+                'file_path' => 'docs/id_'.$emp->id.'.pdf',
+                'original_name' => 'id.pdf',
+                'mime_type' => 'application/pdf',
+                'file_size' => 1024,
+            ]);
+        }
+
+        foreach ([$bankOnly, $both] as $emp) {
+            EmployeeBankAccount::query()->create([
+                'employee_id' => $emp->id,
+                'beneficiary_name' => $emp->full_name,
+                'bank_name' => 'HDFC Bank',
+                'account_number' => '1234567890',
+                'account_last4' => '7890',
+                'ifsc' => '',
+                'effective_from' => '2026-12-01',
+                'is_active' => true,
+            ]);
+        }
+
+        // pending_any with blocked=0 excludes blocked employees & shows both-missing (CHK01) FIRST, then CHK02 & CHK03.
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['blocked' => '0', 'checklist' => 'pending_any']))
+            ->assertOk()
+            ->assertSeeInOrder(['CHK01', 'CHK02', 'CHK03'])
+            ->assertDontSee('CHK04')
+            ->assertDontSee('CHK05');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['blocked' => '0', 'checklist' => 'both_missing']))
+            ->assertOk()
+            ->assertSee('CHK01')
+            ->assertDontSee('CHK02')
+            ->assertDontSee('CHK03')
+            ->assertDontSee('CHK04');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['blocked' => '0', 'checklist' => 'docs_missing']))
+            ->assertOk()
+            ->assertSee('CHK01')
+            ->assertSee('CHK03')
+            ->assertDontSee('CHK02')
+            ->assertDontSee('CHK04');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['blocked' => '0', 'checklist' => 'bank_missing']))
+            ->assertOk()
+            ->assertSee('CHK01')
+            ->assertSee('CHK02')
+            ->assertDontSee('CHK03')
+            ->assertDontSee('CHK04');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['blocked' => '0', 'checklist' => 'docs_filled']))
+            ->assertOk()
+            ->assertSee('CHK02')
+            ->assertSee('CHK04')
+            ->assertDontSee('CHK01')
+            ->assertDontSee('CHK03');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['blocked' => '0', 'checklist' => 'bank_filled']))
+            ->assertOk()
+            ->assertSee('CHK03')
+            ->assertSee('CHK04')
+            ->assertDontSee('CHK01')
+            ->assertDontSee('CHK02');
+
+        $this->actingAsScoped($hr)
+            ->get(route('employees.index', ['blocked' => '0', 'checklist' => 'both_filled']))
+            ->assertOk()
+            ->assertSee('CHK04')
+            ->assertDontSee('CHK01')
+            ->assertDontSee('CHK02')
+            ->assertDontSee('CHK03');
+    }
+
     /**
      * @param  list<list<string>>  $rows
      */
