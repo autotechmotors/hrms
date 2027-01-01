@@ -188,6 +188,7 @@ class AdvancePayoutFilterTest extends TestCase
             ->assertOk()
             ->assertSee('Kotak to Kotak')
             ->assertSee('Kotak to Other')
+            ->assertSee('Payout Excel')
             ->assertSee('K1')
             ->assertSee('O1');
 
@@ -196,6 +197,18 @@ class AdvancePayoutFilterTest extends TestCase
         $excel->assertOk();
         $this->assertStringContainsString('ADVANCE_KOTAK_TO_KOTAK', (string) $excel->headers->get('content-disposition'));
 
+        // Consolidated Payout Excel export includes both Kotak and Other ready employees cleanly.
+        $payoutResp = $this->actingAsScoped($accounts)
+            ->get(route('advances.payouts.excel', [$sheet, 'format' => 'payout']));
+        $payoutResp->assertOk();
+        $this->assertStringContainsString('ADVANCE_PAYOUT', (string) $payoutResp->headers->get('content-disposition'));
+        $payoutBook = $this->readXlsxResponse($payoutResp);
+        $payoutRows = $payoutBook->getActiveSheet()->toArray(null, false, false);
+        $payoutJson = json_encode($payoutRows);
+        $this->assertStringContainsString('Employee Code', $payoutJson);
+        $this->assertStringContainsString('K1', $payoutJson);
+        $this->assertStringContainsString('O1', $payoutJson);
+
         $this->actingAsScoped($this->makeUser('payroll-admin', $org['company']))
             ->postJson(route('advances.payouts.store'), [
                 'from' => '2027-01-01',
@@ -203,11 +216,49 @@ class AdvancePayoutFilterTest extends TestCase
             ])
             ->assertForbidden();
 
+        // Duplicate batch over already batched advances fails until that sheet is removed.
         $this->actingAsScoped($accounts)
             ->postJson(route('advances.payouts.store'), [
                 'from' => '2027-01-01',
                 'to' => '2027-01-31',
             ])
             ->assertStatus(422);
+
+        // Deleting a payout sheet releases those approved advances back to queue so they can be regenerated (or filtered by department).
+        $this->actingAsScoped($accounts)
+            ->deleteJson(route('advances.payouts.destroy', $sheet))
+            ->assertOk();
+        $this->assertDatabaseMissing('advance_payout_sheets', ['id' => $sheet->id]);
+
+        // Department filter on generation scopes only matching department.
+        $otherDept = Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Cutting',
+            'code' => 'CUT',
+            'is_active' => true,
+        ]);
+        $other->update(['department_id' => $otherDept->id]);
+
+        $deptGen = $this->actingAsScoped($accounts)
+            ->postJson(route('advances.payouts.store'), [
+                'from' => '2027-01-01',
+                'to' => '2027-01-31',
+                'department_id' => $otherDept->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('kotak_url', null);
+        $this->assertNotNull($deptGen->json('other_url'));
+        $this->assertNotNull($deptGen->json('payout_url'));
+    }
+
+    private function readXlsxResponse($response): \PhpOffice\PhpSpreadsheet\Spreadsheet
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'adv_xlsx_');
+        file_put_contents($tmp, $response->streamedContent());
+        try {
+            return \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp);
+        } finally {
+            @unlink($tmp);
+        }
     }
 }

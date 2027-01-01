@@ -12323,11 +12323,81 @@ body>.select2-container--open .select2-dropdown {
 
 .ad-bulk {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 16px;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  background: linear-gradient(90deg, rgba(225, 6, 19, .04), rgba(15, 23, 42, .02));
   border-bottom: 1px solid var(--bd)
+}
+
+.ad-bulk-left {
+  font-size: 13px;
+  font-weight: 600;
+  color: #17171f
+}
+
+.ad-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center
+}
+
+.ad-bulk-payout-btn {
+  border-color: rgba(22, 163, 74, .32);
+  background: rgba(22, 163, 74, .08);
+  color: #15803d;
+  font-weight: 650
+}
+
+.ad-bulk-payout-btn:hover:not(:disabled) {
+  background: rgba(22, 163, 74, .16);
+  border-color: rgba(22, 163, 74, .5)
+}
+
+.ad-dept-filter-wrap,
+.ad-range-wrap {
+  min-width: 195px;
+  flex: 0 1 230px
+}
+
+.ad-status-sel {
+  width: 150px
+}
+
+.ad-range-input {
+  cursor: pointer;
+  background: #fff
+}
+
+.ad-bar .select2-container,
+.ad-pay-dept-field .select2-container {
+  width: 100% !important
+}
+
+.ad-bar .select2-container--default .select2-selection--single,
+.ad-pay-dept-field .select2-container--default .select2-selection--single {
+  height: 44px;
+  min-height: 44px;
+  border: 1px solid #cfcfdc;
+  border-radius: 12px;
+  background: #fff
+}
+
+.ad-bar .select2-container--default .select2-selection--single .select2-selection__rendered,
+.ad-pay-dept-field .select2-container--default .select2-selection--single .select2-selection__rendered {
+  line-height: 42px;
+  padding-left: 14px;
+  padding-right: 28px;
+  color: #17171f
+}
+
+.ad-bar .select2-container--default .select2-selection--single .select2-selection__arrow,
+.ad-pay-dept-field .select2-container--default .select2-selection--single .select2-selection__arrow {
+  height: 42px;
+  right: 8px
 }
 
 .ad-check-col {
@@ -12343,7 +12413,12 @@ body>.select2-container--open .select2-dropdown {
   margin-top: 16px
 }
 
-.ad-payout>header {
+.ad-payout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
   padding: 16px 16px 0
 }
 
@@ -12356,7 +12431,7 @@ body>.select2-container--open .select2-dropdown {
 
 .ad-payout-form {
   display: grid;
-  grid-template-columns: 160px 160px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(220px, 1.1fr) minmax(200px, 1fr) auto;
   gap: 12px;
   align-items: end;
   padding: 16px
@@ -12372,11 +12447,103 @@ body>.select2-container--open .select2-dropdown {
 
 .ad-payout-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px
 }
 
+.ad-payout-preview-bar {
+  padding: 0 16px 14px
+}
+
 .ad-payout-preview {
-  padding: 0 16px 12px
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center
+}
+
+.ad-prev-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #f5f5fa;
+  border: 1px solid #e4e4ee;
+  color: #17171f;
+  font-size: 12px;
+  font-weight: 550
+}
+
+.ad-prev-pill.is-ready {
+  background: rgba(22, 163, 74, .1);
+  border-color: rgba(22, 163, 74, .28);
+  color: #15803d
+}
+
+.ad-prev-pill.is-warn {
+  background: rgba(217, 119, 6, .1);
+  border-color: rgba(217, 119, 6, .28);
+  color: #b45309
+}
+
+.ad-sheet-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  align-items: center
+}
+
+.ad-dl-btn.is-kotak {
+  border-color: rgba(22, 163, 74, .32);
+  color: #15803d;
+  background: rgba(22, 163, 74, .06)
+}
+
+.ad-dl-btn.is-other {
+  border-color: rgba(37, 99, 235, .28);
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, .06)
+}
+
+.ad-dl-btn.is-payout {
+  border-color: rgba(225, 6, 19, .28);
+  color: #b91c1c;
+  background: rgba(225, 6, 19, .06)
+}
+
+.ad-subtable-wrap {
+  padding: 10px 14px;
+  background: #fafafd;
+  border: 1px solid #e6e6f0;
+  border-radius: 12px
+}
+
+.ad-subtable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px
+}
+
+.ad-subtable th {
+  text-align: left;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--mu);
+  padding: 6px 8px;
+  border-bottom: 1px solid #e6e6f0
+}
+
+.ad-subtable td {
+  padding: 8px;
+  border-bottom: 1px solid #efeff6;
+  vertical-align: top
+}
+
+.ad-subtable tbody tr:last-child td {
+  border-bottom: 0
 }
 
 .ad-payout-chip {
@@ -12391,6 +12558,23 @@ body>.select2-container--open .select2-dropdown {
 @media(max-width:900px) {
   html:not([data-shell="land"]) .ad-payout-form {
     grid-template-columns: 1fr 1fr
+  }
+  html:not([data-shell="land"]) .ad-payout-actions {
+    grid-column: 1 / -1
+  }
+}
+
+@media(max-width:700px) {
+  html:not([data-shell="land"]) .ad-payout-form,
+  html:not([data-shell="land"]) .ad-dept-filter-wrap,
+  html:not([data-shell="land"]) .ad-range-wrap,
+  html:not([data-shell="land"]) .ad-status-sel {
+    grid-template-columns: 1fr;
+    width: 100%;
+    flex: 1 1 100%
+  }
+  html:not([data-shell="land"]) .ad-sheet-btns {
+    justify-content: flex-start
   }
 }
 
@@ -12538,14 +12722,31 @@ html[data-theme="dark"] .ad-employee>span,
 html[data-theme="dark"] .pg .ad-form .in,
 html[data-theme="dark"] .pg .ad-form .form-control,
 html[data-theme="dark"] .pg .ad-bar .in,
+html[data-theme="dark"] .ad-range-input,
 html[data-theme="dark"] .ad-employee-field .select2-container--default .select2-selection--single,
+html[data-theme="dark"] .ad-bar .select2-container--default .select2-selection--single,
+html[data-theme="dark"] .ad-pay-dept-field .select2-container--default .select2-selection--single,
 html[data-theme="dark"] .ad-money,
 html[data-theme="dark"] th.ad-money,
 html[data-theme="dark"] .ad-card,
-html[data-theme="dark"] .ad-facts div {
+html[data-theme="dark"] .ad-facts div,
+html[data-theme="dark"] .ad-subtable-wrap,
+html[data-theme="dark"] .ad-prev-pill,
+html[data-theme="dark"] .ad-bulk {
   background: #1c161a;
   border-color: rgba(255, 255, 255, .16);
   color: var(--tx)
+}
+
+html[data-theme="dark"] .ad-bulk-left,
+html[data-theme="dark"] .ad-bar .select2-container--default .select2-selection--single .select2-selection__rendered,
+html[data-theme="dark"] .ad-pay-dept-field .select2-container--default .select2-selection--single .select2-selection__rendered {
+  color: var(--tx)
+}
+
+html[data-theme="dark"] .ad-subtable th,
+html[data-theme="dark"] .ad-subtable td {
+  border-color: rgba(255, 255, 255, .12)
 }
 
 html[data-theme="dark"] .ad-form label,
