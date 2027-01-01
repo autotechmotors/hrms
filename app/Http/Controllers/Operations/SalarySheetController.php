@@ -62,11 +62,15 @@ class SalarySheetController extends Controller
             ? collect()
             : $this->salaryDropdownDepartments($user);
 
-        $hasExplicitInput = $request->has('department_ids') || $request->has('department_id');
+        $hasExplicitInput = $request->has('department_ids') || $request->has('department_id') || $request->boolean('depts_empty');
         $deptScope = $selfOnly
             ? ['ids' => [], 'all' => false, 'raw' => [], 'departments' => collect(), 'label' => '', 'single' => null, 'not_available' => false]
             : $this->resolveDepartmentScope($request, $departments, ! $hasExplicitInput);
         $selected = (int) ($deptScope['single']?->id ?? ($deptScope['ids'][0] ?? 0));
+        $typeFilter = in_array((string) $request->input('type', 'all'), ['all', 'piece', 'hours'], true)
+            ? (string) $request->input('type', 'all')
+            : 'all';
+        $findQuery = trim((string) $request->input('find', ''));
 
         $canDecide = ! $selfOnly && PayAccess::canDecideSalary($user);
         $canDraftEdit = ! $selfOnly && PayAccess::canEditSalaryDraft($user);
@@ -115,12 +119,14 @@ class SalarySheetController extends Controller
             ? $this->peopleFor($request, $deptScope['ids'], $startDate, $endDate)
             : ['people' => collect(), 'hours_total' => 0.0, 'piece_total' => 0.0, 'hours_count' => 0, 'piece_count' => 0];
 
+        $this->storeSalaryReturnUrl($request);
+
         return view('operations.salary-sheets.index', [
             'departments' => $departments,
             'selected' => $selected,
             'selectedValues' => $deptScope['raw'],
             'selectedAll' => $deptScope['all'],
-            'hasDepartmentSelection' => $deptScope['ids'] !== [],
+            'hasDepartmentSelection' => $deptScope['ids'] !== [] || $request->boolean('depts_empty'),
             'deptNotAvailable' => (bool) ($deptScope['not_available'] ?? false),
             'showDepartmentTag' => count($deptScope['ids']) > 1,
             'people' => $previewSummary['people'],
@@ -136,6 +142,8 @@ class SalarySheetController extends Controller
             'starts' => $starts,
             'ends' => $ends,
             'maxDate' => $today,
+            'typeFilter' => $typeFilter,
+            'findQuery' => $findQuery,
         ]);
     }
 
@@ -152,6 +160,11 @@ class SalarySheetController extends Controller
             ? $this->peopleFor($request, $deptScope['ids'], $startDate, $endDate)
             : ['people' => collect(), 'hours_total' => 0.0, 'piece_total' => 0.0, 'hours_count' => 0, 'piece_count' => 0];
 
+        $typeFilter = in_array((string) $request->input('type', 'all'), ['all', 'piece', 'hours'], true)
+            ? (string) $request->input('type', 'all')
+            : 'all';
+        $findQuery = trim((string) $request->input('find', ''));
+
         return view('operations.salary-sheets._people', [
             'people' => $previewSummary['people'],
             'previewSummary' => $previewSummary,
@@ -160,6 +173,8 @@ class SalarySheetController extends Controller
             'showDepartmentTag' => count($deptScope['ids']) > 1,
             'canDraftEdit' => PayAccess::canEditSalaryDraft($user),
             'canDecide' => PayAccess::canDecideSalary($user),
+            'typeFilter' => $typeFilter,
+            'findQuery' => $findQuery,
         ]);
     }
 
@@ -179,6 +194,7 @@ class SalarySheetController extends Controller
             'piece_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'advance_deduction' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'rent_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'return_to' => ['nullable', 'string', 'max:2000'],
         ]);
 
         [$start, $end] = $this->resolveRange($data['starts_on'], $data['ends_on']);
@@ -217,6 +233,7 @@ class SalarySheetController extends Controller
             'piece_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'advance_deduction' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'rent_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'return_to' => ['nullable', 'string', 'max:2000'],
         ]);
 
         [$start, $end] = $this->resolveRange($data['starts_on'], $data['ends_on']);
@@ -316,7 +333,14 @@ class SalarySheetController extends Controller
             }
         }
 
-        $target = route('salary-sheets.show', $sheet);
+        $safeReturnTo = $this->sanitizeSalaryReturnUrl($data['return_to'] ?? null, $request);
+        if ($safeReturnTo !== null) {
+            $request->session()->put($this->salaryReturnSessionKey(), $safeReturnTo);
+        }
+
+        $target = $safeReturnTo !== null
+            ? route('salary-sheets.show', ['salarySheet' => $sheet->id, 'return_to' => $safeReturnTo])
+            : route('salary-sheets.show', $sheet);
         if ($request->expectsJson() || $request->ajax()) {
             return response()->json([
                 'sheet_id' => $sheet->id,
@@ -1067,7 +1091,7 @@ class SalarySheetController extends Controller
             return response()->json(['message' => $message]);
         }
 
-        return redirect()->route('salary-sheets.index')->with('status', $message);
+        return redirect()->to($this->resolveSalaryReturnUrl($request))->with('status', $message);
     }
 
     public function show(Request $request, SalarySheet $salarySheet): View
@@ -1119,8 +1143,14 @@ class SalarySheetController extends Controller
             ->get()
             ->groupBy('employee_id');
 
+        $returnTo = $this->resolveSalaryReturnUrl($request);
+        if ($returnTo !== $this->salarySheetsIndexPath()) {
+            $request->session()->put($this->salaryReturnSessionKey(), $returnTo);
+        }
+
         return view('operations.salary-sheets.show', [
             'sheet' => $salarySheet,
+            'returnTo' => $returnTo,
             'advanceHistories' => $advanceHistories,
             'draftEventsByEmployee' => $draftEventsByEmployee,
             'canViewAdvanceRecords' => $user->hasAnyPermission(['advances.view', 'advances.manage', 'advances.decide', 'salary.manage', 'salary.draft']),
@@ -2079,5 +2109,118 @@ class SalarySheetController extends Controller
     private function guard(Request $request, SalarySheet $sheet): void
     {
         abort_unless((int) $sheet->company_id === $this->companyId(), 404);
+    }
+
+    private function salarySheetsIndexPath(): string
+    {
+        return route('salary-sheets.index', [], false);
+    }
+
+    private function salaryReturnSessionKey(): string
+    {
+        return 'salary_sheets.return_to.company_'.$this->companyId();
+    }
+
+    private function sanitizeSalaryReturnUrl(mixed $candidate, Request $request): ?string
+    {
+        if (! is_scalar($candidate)) {
+            return null;
+        }
+        $raw = trim((string) $candidate);
+        if ($raw === '' || preg_match('/[\r\n\0]/', $raw)) {
+            return null;
+        }
+
+        $parsed = parse_url($raw);
+        if (! is_array($parsed)) {
+            return null;
+        }
+        if (isset($parsed['host']) && strcasecmp((string) $parsed['host'], $request->getHost()) !== 0) {
+            return null;
+        }
+
+        $indexPath = $this->salarySheetsIndexPath();
+        $path = '/'.ltrim((string) ($parsed['path'] ?? ''), '/');
+        if ($path !== $indexPath) {
+            return null;
+        }
+
+        $query = [];
+        if (! empty($parsed['query'])) {
+            parse_str((string) $parsed['query'], $query);
+        }
+
+        $clean = $this->cleanSalaryQueryParams($query);
+        $qs = http_build_query($clean);
+
+        return $qs !== '' ? $indexPath.'?'.$qs : $indexPath;
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     * @return array<string, mixed>
+     */
+    private function cleanSalaryQueryParams(array $query): array
+    {
+        $ignored = ['partial', '_', 'return_to'];
+        $clean = [];
+        foreach ($query as $key => $value) {
+            if (! is_string($key) || in_array($key, $ignored, true)) {
+                continue;
+            }
+            if (is_array($value)) {
+                $list = array_values(array_filter(
+                    array_map(fn ($item) => is_scalar($item) ? trim((string) $item) : '', $value),
+                    fn (string $item) => $item !== '',
+                ));
+                if ($list !== []) {
+                    $clean[$key] = $list;
+                }
+
+                continue;
+            }
+            if (is_scalar($value)) {
+                $str = trim((string) $value);
+                if ($str !== '') {
+                    $clean[$key] = $str;
+                }
+            }
+        }
+
+        return $clean;
+    }
+
+    private function storeSalaryReturnUrl(Request $request): string
+    {
+        $indexPath = $this->salarySheetsIndexPath();
+        $clean = $this->cleanSalaryQueryParams($request->query());
+        $qs = http_build_query($clean);
+        $url = $qs !== '' ? $indexPath.'?'.$qs : $indexPath;
+
+        if (! $request->ajax() && ! $request->boolean('partial')) {
+            $request->session()->put($this->salaryReturnSessionKey(), $url);
+        }
+
+        return $url;
+    }
+
+    private function resolveSalaryReturnUrl(Request $request): string
+    {
+        $fromQuery = $this->sanitizeSalaryReturnUrl($request->query('return_to'), $request);
+        if ($fromQuery !== null) {
+            return $fromQuery;
+        }
+
+        $fromReferer = $this->sanitizeSalaryReturnUrl($request->headers->get('referer'), $request);
+        if ($fromReferer !== null) {
+            return $fromReferer;
+        }
+
+        $fromSession = $this->sanitizeSalaryReturnUrl($request->session()->get($this->salaryReturnSessionKey()), $request);
+        if ($fromSession !== null) {
+            return $fromSession;
+        }
+
+        return route('salary-sheets.index');
     }
 }

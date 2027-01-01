@@ -1,5 +1,5 @@
 @php
-    $money = fn ($value) => '₹'.number_format((float) $value, 2);
+    $money = fn($value) => '₹' . number_format((float) $value, 2);
 @endphp
 <div class="ad-payout-body" id="adPayoutBody">
     <div class="tw">
@@ -15,166 +15,199 @@
                 </tr>
             </thead>
             <tbody>
-            @forelse($payoutSheets as $sheet)
-                @php
-                    $who = \App\Support\PayrollMath::actorSummary($sheet->generator, $sheet->generated_at);
-                    $approved = $sheet->lines->pluck('decided_at')->filter()->sort()->first();
-                    $approvedLast = $sheet->lines->pluck('decided_at')->filter()->sort()->last();
-                    $approvers = $sheet->lines
-                        ->map(fn ($line) => $line->advance?->decider?->employee
-                            ? ($line->advance->decider->employee->full_name.' ('.$line->advance->decider->employee->employee_code.')')
-                            : ($line->advance?->decider?->name ?? null))
-                        ->filter()
-                        ->unique()
-                        ->values();
-                    $totalAdvances = (int) ($sheet->kotak_count + $sheet->other_count + $sheet->missing_count);
-                    $readyCount = (int) ($sheet->kotak_count + $sheet->other_count);
-                    $totalAmount = (float) $sheet->kotak_amount + (float) $sheet->other_amount;
-                @endphp
-                <tr class="{{ $loop->first ? 'is-latest-sheet' : '' }}" data-sheet-row="{{ $sheet->id }}">
-                    <td>
-                        <b>{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('d M Y') }}</b>
-                        <small class="ad-actor-dt">{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('h:i A') }}</small>
-                    </td>
-                    <td class="ad-actor-cell">
-                        @if($who)
-                            <b>{{ $who['name'] }} <span class="ad-id-chip">{{ $who['code'] }}</span></b>
-                            <small>{{ $who['at'] }}</small>
-                        @else
-                            —
-                        @endif
-                    </td>
-                    <td>
-                        <b>{{ $sheet->from_on->format('d M Y') }} – {{ $sheet->to_on->format('d M Y') }}</b>
-                        <small class="ad-actor-dt">{{ $sheet->department?->name ?: __('All departments') }}</small>
-                    </td>
-                    <td>
-                        @if($approved && $approvedLast)
-                            <b>
-                                {{ $approved->timezone(config('app.timezone'))->format('d M Y') }}
-                                @if($approved->toDateString() !== $approvedLast->toDateString())
-                                    – {{ $approvedLast->timezone(config('app.timezone'))->format('d M Y') }}
+                @forelse($payoutSheets as $sheet)
+                    @php
+                        $who = \App\Support\PayrollMath::actorSummary($sheet->generator, $sheet->generated_at);
+                        $approved = $sheet->lines->pluck('decided_at')->filter()->sort()->first();
+                        $approvedLast = $sheet->lines->pluck('decided_at')->filter()->sort()->last();
+                        $approvers = $sheet->lines
+                            ->map(
+                                fn($line) => $line->advance?->decider?->employee
+                                    ? $line->advance->decider->employee->full_name .
+                                        ' (' .
+                                        $line->advance->decider->employee->employee_code .
+                                        ')'
+                                    : $line->advance?->decider?->name ?? null,
+                            )
+                            ->filter()
+                            ->unique()
+                            ->values();
+                        $totalAdvances = (int) ($sheet->kotak_count + $sheet->other_count + $sheet->missing_count);
+                        $readyCount = (int) ($sheet->kotak_count + $sheet->other_count);
+                        $totalAmount = (float) $sheet->kotak_amount + (float) $sheet->other_amount;
+                    @endphp
+                    <tr class="{{ $loop->first ? 'is-latest-sheet' : '' }}" data-sheet-row="{{ $sheet->id }}">
+                        <td>
+                            <b>{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('d M Y') }}</b>
+                            <small
+                                class="ad-actor-dt">{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('h:i A') }}</small>
+                        </td>
+                        <td class="ad-actor-cell">
+                            @if ($who)
+                                <b>{{ $who['name'] }} <span class="ad-id-chip">{{ $who['code'] }}</span></b>
+                                <small>{{ $who['at'] }}</small>
+                            @else
+                                —
+                            @endif
+                        </td>
+                        <td>
+                            <b>{{ $sheet->from_on->format('d M Y') }} – {{ $sheet->to_on->format('d M Y') }}</b>
+                            <small class="ad-actor-dt">{{ $sheet->department?->name ?: __('All departments') }}</small>
+                        </td>
+                        <td>
+                            @if ($approved && $approvedLast)
+                                <b>
+                                    {{ $approved->timezone(config('app.timezone'))->format('d M Y') }}
+                                    @if ($approved->toDateString() !== $approvedLast->toDateString())
+                                        – {{ $approvedLast->timezone(config('app.timezone'))->format('d M Y') }}
+                                    @endif
+                                </b>
+                            @else
+                                <b>—</b>
+                            @endif
+                            @if ($approvers->isNotEmpty())
+                                <small class="ad-actor-dt">{{ $approvers->implode(', ') }}</small>
+                            @endif
+                        </td>
+                        <td class="ad-money">
+                            <b>{{ $money($totalAmount) }}</b>
+                            <small class="ad-bal-inline">
+                                {{ $totalAdvances }} {{ \Illuminate\Support\Str::plural('advance', $totalAdvances) }}
+                                · Kotak {{ (int) $sheet->kotak_count }} ({{ $money($sheet->kotak_amount) }})
+                                · Other {{ (int) $sheet->other_count }} ({{ $money($sheet->other_amount) }})
+                            </small>
+                            @if ($sheet->missing_count)
+                                <small class="ad-over-inline">{{ $sheet->missing_count }}
+                                    {{ __('missing bank') }}</small>
+                            @endif
+                        </td>
+                        <td class="ad-act ad-sheet-actions">
+                            <div class="ad-sheet-btns">
+                                @if ($canPayout && $sheet->kotak_count)
+                                    <a class="btn sm ad-dl-btn is-kotak"
+                                        href="{{ route('advances.payouts.excel', [$sheet, 'format' => 'kotak']) }}">{{ __('Kotak to Kotak') }}</a>
                                 @endif
-                            </b>
-                        @else
-                            <b>—</b>
-                        @endif
-                        @if($approvers->isNotEmpty())
-                            <small class="ad-actor-dt">{{ $approvers->implode(', ') }}</small>
-                        @endif
-                    </td>
-                    <td class="ad-money">
-                        <b>{{ $money($totalAmount) }}</b>
-                        <small class="ad-bal-inline">
-                            {{ $totalAdvances }} {{ \Illuminate\Support\Str::plural('advance', $totalAdvances) }}
-                            · Kotak {{ (int) $sheet->kotak_count }} ({{ $money($sheet->kotak_amount) }})
-                            · Other {{ (int) $sheet->other_count }} ({{ $money($sheet->other_amount) }})
-                        </small>
-                        @if($sheet->missing_count)
-                            <small class="ad-over-inline">{{ $sheet->missing_count }} {{ __('missing bank') }}</small>
-                        @endif
-                    </td>
-                    <td class="ad-act ad-sheet-actions">
-                        <div class="ad-sheet-btns">
-                            @if($canPayout && $sheet->kotak_count)
-                                <a class="btn sm ad-dl-btn is-kotak" href="{{ route('advances.payouts.excel', [$sheet, 'format' => 'kotak']) }}">{{ __('Kotak to Kotak') }}</a>
-                            @endif
-                            @if($canPayout && $sheet->other_count)
-                                <a class="btn sm ad-dl-btn is-other" href="{{ route('advances.payouts.excel', [$sheet, 'format' => 'other']) }}">{{ __('Kotak to Other') }}</a>
-                            @endif
-                            @if($canPayout && $readyCount > 0)
-                                <a class="btn sm ad-dl-btn is-payout" href="{{ route('advances.payouts.excel', [$sheet, 'format' => 'payout']) }}">{{ __('Payout Excel') }}</a>
-                            @endif
-                            <button
-                                type="button"
-                                class="btn sm ad-sheet-toggle"
-                                data-sheet-target="#adSheetDetail{{ $sheet->id }}"
-                                aria-expanded="{{ $loop->first ? 'true' : 'false' }}"
-                            >
-                                {{ __('Details') }} ({{ $sheet->lines->count() }})
-                            </button>
-                            @if($canDeletePayout ?? false)
-                                <button
-                                    type="button"
-                                    class="ib ad-payout-del"
-                                    title="{{ __('Delete payout sheet') }}"
-                                    aria-label="{{ __('Delete payout sheet') }}"
-                                    data-url="{{ route('advances.payouts.destroy', $sheet) }}"
-                                ><x-i name="trash" :size="14" /></button>
-                            @endif
-                        </div>
-                    </td>
-                </tr>
-                <tr class="ad-payout-detail" id="adSheetDetail{{ $sheet->id }}" @unless($loop->first) hidden @endunless>
-                    <td colspan="6">
-                        <div class="ad-subtable-wrap">
-                            <table class="ad-subtable">
-                                <thead>
-                                    <tr>
-                                        <th>{{ __('Employee') }}</th>
-                                        <th>{{ __('Title') }}</th>
-                                        <th>{{ __('Bank & Route') }}</th>
-                                        <th>{{ __('Requested') }}</th>
-                                        <th>{{ __('Approved') }}</th>
-                                        <th class="ad-money">{{ __('Amount') }}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach($sheet->lines as $line)
-                                        @php
-                                            $bank = $line->employee?->activeBankAccount;
-                                            $decider = \App\Support\PayrollMath::actorSummary($line->advance?->decider, $line->decided_at);
-                                            $requester = \App\Support\PayrollMath::actorSummary($line->advance?->author, $line->requested_at);
-                                            $bucketLabel = $line->bucket === 'kotak'
-                                                ? __('Kotak to Kotak')
-                                                : ($line->bucket === 'other' ? __('Kotak to Other') : __('Missing bank'));
-                                            $bucketClass = $line->bucket === 'kotak' ? 'ok' : ($line->bucket === 'other' ? '' : 'er');
-                                        @endphp
+                                @if ($canPayout && $sheet->other_count)
+                                    <a class="btn sm ad-dl-btn is-other"
+                                        href="{{ route('advances.payouts.excel', [$sheet, 'format' => 'other']) }}">{{ __('Kotak to Other') }}</a>
+                                @endif
+                                @if ($canPayout && $readyCount > 0)
+                                    <a class="btn sm ad-dl-btn is-payout"
+                                        href="{{ route('advances.payouts.excel', [$sheet, 'format' => 'payout']) }}">{{ __('Payout Excel') }}</a>
+                                @endif
+                                <button type="button" class="btn sm ad-sheet-toggle"
+                                    data-sheet-target="#adSheetDetail{{ $sheet->id }}"
+                                    aria-expanded="{{ $loop->first ? 'true' : 'false' }}">
+                                    {{ __('Details') }} ({{ $sheet->lines->count() }})
+                                </button>
+                                @if ($canDeletePayout ?? false)
+                                    <button type="button" class="ib ad-payout-del"
+                                        title="{{ __('Delete payout sheet') }}"
+                                        aria-label="{{ __('Delete payout sheet') }}"
+                                        data-url="{{ route('advances.payouts.destroy', $sheet) }}"><x-i name="trash"
+                                            :size="14" /></button>
+                                @endif
+                            </div>
+                        </td>
+                    </tr>
+                    <tr class="ad-payout-detail" id="adSheetDetail{{ $sheet->id }}"
+                        @unless ($loop->first) hidden @endunless>
+                        <td colspan="6">
+                            <div class="ad-subtable-wrap">
+                                <table class="ad-subtable">
+                                    <thead>
                                         <tr>
-                                            <td>
-                                                <b>{{ $line->employee?->full_name ?? '—' }}</b>
-                                                <small class="d-block ad-muted">{{ $line->employee?->employee_code }}@if($line->employee?->department) · {{ $line->employee->department->name }}@endif</small>
-                                            </td>
-                                            <td>{{ $line->advance?->title ?: __('Advance') }}</td>
-                                            <td>
-                                                <span class="b {{ $bucketClass }}">{{ $bucketLabel }}</span>
-                                                @if($bank)
-                                                    <small class="d-block ad-muted">
-                                                        {{ \App\Support\BankName::orFromIfsc($bank->bank_name, $bank->ifsc) ?: 'Bank' }}
-                                                        · {{ $bank->masked_account }}
-                                                        @if(filled($bank->ifsc)) · {{ $bank->ifsc }} @endif
-                                                    </small>
-                                                @endif
-                                            </td>
-                                            <td>
-                                                @if($requester)
-                                                    <span>{{ $requester['name'] }}</span>
-                                                    <small class="d-block ad-muted">{{ $requester['at'] }}</small>
-                                                @else
-                                                    <span class="ad-muted">{{ optional($line->requested_at)?->timezone(config('app.timezone'))->format('d M Y h:i A') ?? '—' }}</span>
-                                                @endif
-                                            </td>
-                                            <td>
-                                                @if($decider)
-                                                    <b>{{ $decider['name'] }}</b>
-                                                    <small class="d-block ad-muted">{{ $decider['at'] }}</small>
-                                                @else
-                                                    <span class="ad-muted">{{ optional($line->decided_at)?->timezone(config('app.timezone'))->format('d M Y h:i A') ?? '—' }}</span>
-                                                @endif
-                                            </td>
-                                            <td class="ad-money"><b>{{ $money($line->amount) }}</b></td>
+                                            <th>{{ __('Employee') }}</th>
+                                            <th>{{ __('Title') }}</th>
+                                            <th>{{ __('Bank & Route') }}</th>
+                                            <th>{{ __('Requested') }}</th>
+                                            <th>{{ __('Approved') }}</th>
+                                            <th class="ad-money">{{ __('Amount') }}</th>
                                         </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        </div>
-                    </td>
-                </tr>
-            @empty
-                <tr>
-                    <td colspan="6" class="ad-empty">{{ __('No advance payout sheet generated yet.') }}</td>
-                </tr>
-            @endforelse
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($sheet->lines as $line)
+                                            @php
+                                                $bank = $line->employee?->activeBankAccount;
+                                                $decider = \App\Support\PayrollMath::actorSummary(
+                                                    $line->advance?->decider,
+                                                    $line->decided_at,
+                                                );
+                                                $requester = \App\Support\PayrollMath::actorSummary(
+                                                    $line->advance?->author,
+                                                    $line->requested_at,
+                                                );
+                                                $bucketLabel =
+                                                    $line->bucket === 'kotak'
+                                                        ? __('Kotak to Kotak')
+                                                        : ($line->bucket === 'other'
+                                                            ? __('Kotak to Other')
+                                                            : __('Missing bank'));
+                                                $bucketClass =
+                                                    $line->bucket === 'kotak'
+                                                        ? 'ok'
+                                                        : ($line->bucket === 'other'
+                                                            ? ''
+                                                            : 'er');
+                                            @endphp
+                                            <tr>
+                                                <td>
+                                                    <b>{{ $line->employee?->full_name ?? '—' }}</b>
+                                                    <small
+                                                        class="d-block ad-muted">{{ $line->employee?->employee_code }}
+                                                        @if ($line->employee?->department)
+                                                            · {{ $line->employee->department->name }}
+                                                        @endif
+                                                    </small>
+                                                </td>
+                                                <td>{{ $line->advance?->title ?: __('Advance') }}</td>
+                                                <td>
+                                                    <span class="b {{ $bucketClass }}">{{ $bucketLabel }}</span>
+
+                                                    @if ($bank)
+                                                        <small class="d-block ad-muted">
+                                                            {{ \App\Support\BankName::orFromIfsc($bank->bank_name, $bank->ifsc) ?: 'Bank' }}
+                                                            · A/C: {{ $bank->account_number }}
+                                                            @if (filled($bank->ifsc))
+                                                                · IFSC: {{ $bank->ifsc }}
+                                                            @endif
+                                                            @if (filled($bank->branch_name))
+                                                                · Branch: {{ $bank->branch_name }}
+                                                            @endif
+                                                        </small>
+                                                    @endif
+                                                </td>
+                                                <td>
+                                                    @if ($requester)
+                                                        <span>{{ $requester['name'] }}</span>
+                                                        <small class="d-block ad-muted">{{ $requester['at'] }}</small>
+                                                    @else
+                                                        <span
+                                                            class="ad-muted">{{ optional($line->requested_at)?->timezone(config('app.timezone'))->format('d M Y h:i A') ?? '—' }}</span>
+                                                    @endif
+                                                </td>
+                                                <td>
+                                                    @if ($decider)
+                                                        <b>{{ $decider['name'] }}</b>
+                                                        <small class="d-block ad-muted">{{ $decider['at'] }}</small>
+                                                    @else
+                                                        <span
+                                                            class="ad-muted">{{ optional($line->decided_at)?->timezone(config('app.timezone'))->format('d M Y h:i A') ?? '—' }}</span>
+                                                    @endif
+                                                </td>
+                                                <td class="ad-money"><b>{{ $money($line->amount) }}</b></td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        </td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="6" class="ad-empty">{{ __('No advance payout sheet generated yet.') }}</td>
+                    </tr>
+                @endforelse
             </tbody>
         </table>
     </div>

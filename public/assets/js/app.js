@@ -355,6 +355,9 @@ document.addEventListener('show.bs.modal', (event) => {
 document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('a[data-back]').forEach((link) => {
         link.addEventListener('click', (event) => {
+            if (link.hasAttribute('data-prefer-href')) {
+                return;
+            }
             const ref = document.referrer;
             if (!ref || window.history.length < 2) {
                 return;

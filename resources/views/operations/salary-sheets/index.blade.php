@@ -148,6 +148,95 @@
     var monthOptReq = null;
     var monthRecReq = null;
     var lastSubmitKind = 'generate';
+    var currentHistoryPage = Number(@json((int) request('page', 1))) || 1;
+    var scrollStorageKey = 'hrms_sg_moment_v1';
+
+    function indexBasePath() {
+        try {
+            return new URL(historyUrl, window.location.origin).pathname;
+        } catch (e) {
+            return '/salary-sheets';
+        }
+    }
+
+    function buildCurrentStateUrl(pageOverride) {
+        var params = new URLSearchParams();
+        var startsEl = document.getElementById('sgStartsOn');
+        var endsEl = document.getElementById('sgEndsOn');
+        var deptSel = document.getElementById('sgDept');
+
+        if (startsEl && startsEl.value) params.set('starts_on', startsEl.value);
+        if (endsEl && endsEl.value) params.set('ends_on', endsEl.value);
+        if (deptSel) {
+            var deptVals = ($('#sgDept').val() || []).map(String).filter(Boolean);
+            if (deptVals.length) {
+                deptVals.forEach(function (val) { params.append('department_ids[]', val); });
+            } else {
+                params.set('depts_empty', '1');
+            }
+        }
+        if (activeTypeFilter && activeTypeFilter !== 'all') {
+            params.set('type', activeTypeFilter);
+        }
+        var findVal = $.trim($('#sgFind').val() || '');
+        if (findVal !== '') {
+            params.set('find', findVal);
+        }
+        var qVal = $.trim($('#sgQ').val() || '');
+        if (qVal !== '') {
+            params.set('q', qVal);
+        }
+        var pageNum = Number(pageOverride !== undefined ? pageOverride : currentHistoryPage) || 1;
+        if (pageNum > 1) {
+            params.set('page', String(pageNum));
+        }
+        var qs = params.toString();
+        return indexBasePath() + (qs ? ('?' + qs) : '');
+    }
+
+    function syncBrowserUrl(pageOverride) {
+        if (pageOverride !== undefined) {
+            currentHistoryPage = Number(pageOverride) || 1;
+        }
+        if (window.history && window.history.replaceState) {
+            window.history.replaceState({}, '', buildCurrentStateUrl(currentHistoryPage));
+        }
+    }
+
+    function saveScrollMoment() {
+        try {
+            var box = document.querySelector('.sg-people-scroll');
+            var payload = {
+                url: buildCurrentStateUrl(currentHistoryPage),
+                winY: window.scrollY || window.pageYOffset || 0,
+                tblY: box ? box.scrollTop : 0,
+                ts: Date.now()
+            };
+            window.sessionStorage.setItem(scrollStorageKey, JSON.stringify(payload));
+        } catch (e) {}
+    }
+
+    function restoreScrollMoment() {
+        try {
+            var raw = window.sessionStorage.getItem(scrollStorageKey);
+            if (!raw) return;
+            var saved = JSON.parse(raw);
+            if (!saved || (Date.now() - (saved.ts || 0)) > 1800000) {
+                window.sessionStorage.removeItem(scrollStorageKey);
+                return;
+            }
+            window.sessionStorage.removeItem(scrollStorageKey);
+            window.requestAnimationFrame(function () {
+                var box = document.querySelector('.sg-people-scroll');
+                if (box && typeof saved.tblY === 'number' && saved.tblY > 0) {
+                    box.scrollTop = saved.tblY;
+                }
+                if (typeof saved.winY === 'number' && saved.winY > 0) {
+                    window.scrollTo(0, saved.winY);
+                }
+            });
+        } catch (e) {}
+    }
 
     function setScopedLoader($box, loading, label) {
         if (!$box || !$box.length) return;
@@ -165,6 +254,8 @@
     }
 
     function loadHistory(page) {
+        currentHistoryPage = Number(page) || 1;
+        syncBrowserUrl(currentHistoryPage);
         if (current && current.readyState !== 4) {
             current.abort();
         }
@@ -172,7 +263,7 @@
         setScopedLoader($historyBox, true, @json(__('Loading payroll records...')));
         var req = $.ajax({
             url: historyUrl,
-            data: { partial: 1, q: $('#sgQ').val(), status: $('#sgStatus').val(), page: page || 1 },
+            data: { partial: 1, q: $('#sgQ').val(), status: $('#sgStatus').val(), page: currentHistoryPage },
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         });
         current = req;
@@ -241,7 +332,7 @@
         });
     }
 
-    var activeTypeFilter = 'all';
+    var activeTypeFilter = @json($typeFilter ?? 'all');
 
     function applyPeopleFilter() {
         var q = String($('#sgFind').val() || '').toLowerCase();
@@ -270,6 +361,7 @@
     var syncingDept = false;
 
     function loadPeople(preserveDrafts) {
+        syncBrowserUrl();
         var deptIds = $('#sgDept').val() || [];
         var starts = $('#sgStartsOn').val();
         var ends = $('#sgEndsOn').val();
@@ -295,7 +387,9 @@
         var req = $.get(peopleUrl, {
             department_ids: deptIds,
             starts_on: starts,
-            ends_on: ends
+            ends_on: ends,
+            type: activeTypeFilter,
+            find: $.trim($('#sgFind').val() || '')
         });
         peopleReq = req;
         req.done(function (html) {
@@ -306,6 +400,7 @@
             applyPeopleFilter();
             paintCount();
             paintPieceTotal();
+            restoreScrollMoment();
         }).fail(function (_xhr, status) {
             if (status === 'abort') return;
             setScopedLoader($('#sgPeople'), false);
@@ -894,6 +989,7 @@
     $(document).on('click', '#sgTypeFilter .sg-tf-btn', function () {
         activeTypeFilter = $(this).attr('data-type-filter') || 'all';
         applyPeopleFilter();
+        syncBrowserUrl();
     });
 
     $(document).on('click', '.sg-view-btn', function () {
@@ -912,6 +1008,8 @@
         var prevLabel = labelEl.text();
         btn.prop('disabled', true);
         if (labelEl.length) labelEl.text(@json(__('Opening...')));
+        saveScrollMoment();
+        var returnTo = buildCurrentStateUrl(currentHistoryPage);
 
         $.ajax({
             url: url,
@@ -925,7 +1023,8 @@
                 ends_on: ends,
                 piece_amount: pieceAmount !== '' && pieceAmount !== undefined ? pieceAmount : null,
                 advance_deduction: advDeduct !== '' && advDeduct !== undefined ? advDeduct : null,
-                rent_amount: rentAmount !== '' && rentAmount !== undefined ? rentAmount : null
+                rent_amount: rentAmount !== '' && rentAmount !== undefined ? rentAmount : null,
+                return_to: returnTo
             }
         }).done(function (res) {
             if (res && res.redirect) {
@@ -942,8 +1041,22 @@
         });
     });
 
+    $(document).on('click', '#sgHistory a[href], #sgMonthModalResults a[href]', function () {
+        var href = this.getAttribute('href') || '';
+        if (!href || href.indexOf('salary-sheets/') === -1 || href.indexOf('/excel') !== -1 || href.indexOf('/pdf') !== -1 || href.indexOf('/payout') !== -1 || href.indexOf('/kotak') !== -1) {
+            return;
+        }
+        try {
+            var next = new URL(this.href, window.location.origin);
+            next.searchParams.set('return_to', buildCurrentStateUrl(currentHistoryPage));
+            this.href = next.toString();
+            saveScrollMoment();
+        } catch (e) {}
+    });
+
     $(document).on('input', '#sgFind', function () {
         applyPeopleFilter();
+        syncBrowserUrl();
     });
 
     $(document).on('change', '#sgPieceFile', function () {
@@ -1188,8 +1301,17 @@
         loadHistory(page);
     });
 
+    applyPeopleFilter();
     paintCount();
     paintPieceTotal();
+    syncBrowserUrl(currentHistoryPage);
+    restoreScrollMoment();
+
+    window.addEventListener('pageshow', function (event) {
+        if (!event.persisted) return;
+        loadPeople(true);
+        loadHistory(currentHistoryPage);
+    });
 })(jQuery);
 </script>
 @include('operations.salary-sheets._tip-script')

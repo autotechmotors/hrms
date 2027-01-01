@@ -17,6 +17,10 @@
         $pieceTotalInit = (float) ($previewSummary['piece_total'] ?? 0.0);
         $allowDraftEdit = (bool) ($canDraftEdit ?? true);
         $draftUrl = route('salary-sheets.draft');
+        $initType = in_array((string) ($typeFilter ?? request('type', 'all')), ['all', 'piece', 'hours'], true)
+            ? (string) ($typeFilter ?? request('type', 'all'))
+            : 'all';
+        $initFind = trim((string) ($findQuery ?? request('find', '')));
     @endphp
     <div class="sg-people-bar">
         <div class="sg-bar-left">
@@ -32,9 +36,9 @@
         </div>
         <div class="sg-bar-tools">
             <div class="sg-type-filter" id="sgTypeFilter" role="group" aria-label="{{ __('Salary type filter') }}">
-                <button type="button" class="sg-tf-btn is-active" data-type-filter="all">{{ __('All') }} ({{ $people->count() }})</button>
-                <button type="button" class="sg-tf-btn" data-type-filter="piece">{{ __('Piece') }} ({{ $pieceCount }})</button>
-                <button type="button" class="sg-tf-btn" data-type-filter="hours">{{ __('Hours') }} ({{ $hoursCount }})</button>
+                <button type="button" class="sg-tf-btn {{ $initType === 'all' ? 'is-active' : '' }}" data-type-filter="all">{{ __('All') }} ({{ $people->count() }})</button>
+                <button type="button" class="sg-tf-btn {{ $initType === 'piece' ? 'is-active' : '' }}" data-type-filter="piece">{{ __('Piece') }} ({{ $pieceCount }})</button>
+                <button type="button" class="sg-tf-btn {{ $initType === 'hours' ? 'is-active' : '' }}" data-type-filter="hours">{{ __('Hours') }} ({{ $hoursCount }})</button>
             </div>
             @if($pieceCount > 0 && $allowDraftEdit)
                 <div class="sg-import">
@@ -43,7 +47,7 @@
                     <a class="sg-import-sample" href="{{ route('salary-sheets.piece-template') }}">{{ __('Sample') }}</a>
                 </div>
             @endif
-            <input class="in" id="sgFind" type="search" placeholder="{{ __('Find a person by name or code') }}" autocomplete="off">
+            <input class="in" id="sgFind" type="search" value="{{ $initFind }}" placeholder="{{ __('Find a person by name or code') }}" autocomplete="off">
         </div>
     </div>
     <div class="tw sg-people-scroll">

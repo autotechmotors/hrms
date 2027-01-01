@@ -878,4 +878,73 @@ class SalaryTypeSheetTest extends TestCase
             ->assertJsonPath('status', 'approved')
             ->assertJsonPath('payout_url', route('salary-sheets.payout-excel', $openedSheet));
     }
+
+    public function test_back_navigation_from_sheet_show_preserves_salary_filters_and_moment(): void
+    {
+        $org = $this->makeCompany('BKF');
+        $deptB = \App\Models\Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Cutting Back',
+            'code' => 'CUTB',
+            'is_active' => true,
+        ]);
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $emp = $this->makeEmployee(array_merge($org, ['department' => $deptB]), 'BKF1');
+        $emp->update(['salary_type' => 'piece']);
+
+        $returnUrl = route('salary-sheets.index', [
+            'starts_on' => '2026-12-01',
+            'ends_on' => '2026-12-15',
+            'department_ids' => [$deptB->id],
+            'type' => 'piece',
+            'find' => 'BKF1',
+            'q' => 'December',
+        ], false);
+
+        // Passing return_to when opening an employee appends safe return_to & stores session fallback.
+        $openRes = $this->actingAsScoped($hr)
+            ->postJson(route('salary-sheets.open-employee'), [
+                'employee_id' => $emp->id,
+                'starts_on' => '2026-12-01',
+                'ends_on' => '2026-12-15',
+                'piece_amount' => 4500,
+                'return_to' => $returnUrl,
+            ])
+            ->assertOk();
+
+        $sheet = \App\Models\SalarySheet::query()->latest('id')->firstOrFail();
+        $expectedRedirect = route('salary-sheets.show', ['salarySheet' => $sheet->id, 'return_to' => $returnUrl]);
+        $openRes->assertJsonPath('redirect', $expectedRedirect);
+
+        // Show page renders exact filtered return_to on both Back links with data-prefer-href,
+        // and keeps that exact URL on subsequent reloads even without query param via session fallback.
+        $escapedHref = htmlspecialchars($returnUrl, ENT_QUOTES, 'UTF-8');
+        $this->actingAsScoped($hr)
+            ->get($expectedRedirect)
+            ->assertOk()
+            ->assertSee('href="'.$escapedHref.'"', false)
+            ->assertSee('data-prefer-href="1"', false);
+
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.show', $sheet))
+            ->assertOk()
+            ->assertSee('href="'.$escapedHref.'"', false);
+
+        // Loading the preserved index URL restores the exact dates, department, type filter, find input, and search input.
+        $this->actingAsScoped($hr)
+            ->get($returnUrl)
+            ->assertOk()
+            ->assertSee('value="2026-12-01"', false)
+            ->assertSee('value="2026-12-15"', false)
+            ->assertSee('sg-tf-btn is-active" data-type-filter="piece"', false)
+            ->assertSee('id="sgFind" type="search" value="BKF1"', false)
+            ->assertSee('value="December"', false)
+            ->assertSee('BKF1');
+
+        // Untrusted external return_to URLs are rejected cleanly.
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.show', ['salarySheet' => $sheet->id, 'return_to' => 'https://evil.example/phish']))
+            ->assertOk()
+            ->assertDontSee('evil.example');
+    }
 }
