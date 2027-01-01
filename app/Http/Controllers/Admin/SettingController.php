@@ -149,6 +149,10 @@ class SettingController extends Controller
             'block_inactive_days' => ['required', 'integer', 'min:1', 'max:365'],
             'out_inactive_minutes' => ['required', 'integer', 'min:0', 'max:240'],
             'holiday_sandwich_enabled' => ['sometimes', 'boolean'],
+            'holiday_day_start' => ['sometimes', 'required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'holiday_day_end' => ['sometimes', 'required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'holiday_night_start' => ['sometimes', 'required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'holiday_night_end' => ['sometimes', 'required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
             'hikvision_public_ips' => ['nullable', 'array', 'max:20'],
             'hikvision_public_ips.*' => ['nullable', 'string', 'max:64'],
         ]);
@@ -164,11 +168,32 @@ class SettingController extends Controller
 
         $minutesChanged = (int) $setting->out_inactive_minutes !== (int) $data['out_inactive_minutes'];
 
+        $toTime = static function (?string $raw, string $fallback): string {
+            $str = trim((string) $raw);
+            if (preg_match('/^(\d{2}:\d{2})/', $str, $m)) {
+                return $m[1].':00';
+            }
+
+            return $fallback;
+        };
+
         $setting->update([
             'block_inactive_enabled' => $request->boolean('block_inactive_enabled'),
             'block_inactive_days' => (int) $data['block_inactive_days'],
             'out_inactive_minutes' => (int) $data['out_inactive_minutes'],
             'hikvision_public_ips' => $publicIps,
+            'holiday_day_start' => array_key_exists('holiday_day_start', $data)
+                ? $toTime($data['holiday_day_start'], '08:00:00')
+                : ($setting->holiday_day_start ?: '08:00:00'),
+            'holiday_day_end' => array_key_exists('holiday_day_end', $data)
+                ? $toTime($data['holiday_day_end'], '19:00:00')
+                : ($setting->holiday_day_end ?: '19:00:00'),
+            'holiday_night_start' => array_key_exists('holiday_night_start', $data)
+                ? $toTime($data['holiday_night_start'], '20:00:00')
+                : ($setting->holiday_night_start ?: '20:00:00'),
+            'holiday_night_end' => array_key_exists('holiday_night_end', $data)
+                ? $toTime($data['holiday_night_end'], '07:00:00')
+                : ($setting->holiday_night_end ?: '07:00:00'),
         ]);
 
         if ($request->boolean('holiday_sandwich_present')) {

@@ -44,7 +44,7 @@
                 <div class="sg-import">
                     <label class="btn sm sg-import-btn" for="sgPieceFile">{{ __('Import Excel') }}</label>
                     <input id="sgPieceFile" type="file" accept=".xlsx,.xls,.csv" hidden data-plain-file>
-                    <a class="sg-import-sample" href="{{ route('salary-sheets.piece-template') }}">{{ __('Sample') }}</a>
+                    <a class="sg-import-sample" href="{{ route('salary-sheets.piece-template', ['department_ids' => $selectedValues ?? ['all']]) }}">{{ __('Sample') }}</a>
                 </div>
             @endif
             <input class="in" id="sgFind" type="search" value="{{ $initFind }}" placeholder="{{ __('Find a person by name or code') }}" autocomplete="off">

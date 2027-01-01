@@ -4,10 +4,14 @@ namespace App\Http\Controllers\Operations;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
+use App\Models\CompanySetting;
+use App\Models\Department;
 use App\Models\Employee;
 use App\Models\EmployeeHoliday;
 use App\Models\Holiday;
+use App\Models\Role;
 use App\Services\Operations\AttendanceCalculator;
+use App\Services\Operations\HolidayResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -22,7 +26,10 @@ class HolidayController extends Controller
 {
     use UsesWorkspace;
 
-    public function __construct(private readonly AttendanceCalculator $attendance) {}
+    public function __construct(
+        private readonly AttendanceCalculator $attendance,
+        private readonly HolidayResolver $holidays,
+    ) {}
 
     public function index(Request $request): View|RedirectResponse|Response
     {
@@ -48,25 +55,105 @@ class HolidayController extends Controller
         $this->authorizeAny('holidays.manage');
         $companyId = $this->companyId();
         $data = $request->validate([
-            'holiday_date' => ['required', 'date', Rule::unique('holidays', 'holiday_date')->where('company_id', $companyId)],
+            'holiday_date' => ['required', 'date'],
             'name' => ['required', 'string', 'max:120'],
             'kind' => ['required', Rule::in(['public', 'cutoff'])],
+            'duration_type' => ['nullable', Rule::in(['full_day', 'half_day'])],
+            'shift_kind' => ['nullable', Rule::in(['all', 'day', 'night'])],
+            'start_time' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'end_time' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'department_ids' => ['nullable', 'array'],
+            'role_ids' => ['nullable', 'array'],
+            'employee_ids' => ['nullable', 'array'],
         ]);
+
+        $durationType = $data['duration_type'] ?? 'full_day';
+        $shiftKind = $data['shift_kind'] ?? 'all';
+        $deptIds = $this->cleanScopeIds($data['department_ids'] ?? null);
+        $roleIds = $this->cleanScopeIds($data['role_ids'] ?? null);
+        $empIds = $this->cleanScopeIds($data['employee_ids'] ?? null);
+
+        if ($deptIds !== null) {
+            $validDepts = Department::query()->where('company_id', $companyId)->whereIn('id', $deptIds)->count();
+            if ($validDepts !== count($deptIds)) {
+                throw ValidationException::withMessages(['department_ids' => 'Choose valid departments in this company.']);
+            }
+        }
+        if ($roleIds !== null) {
+            $validRoles = Role::query()->whereIn('id', $roleIds)->count();
+            if ($validRoles !== count($roleIds)) {
+                throw ValidationException::withMessages(['role_ids' => 'Choose valid roles.']);
+            }
+        }
+        if ($empIds !== null) {
+            $validEmps = Employee::query()->where('company_id', $companyId)->whereIn('id', $empIds)->count();
+            if ($validEmps !== count($empIds)) {
+                throw ValidationException::withMessages(['employee_ids' => 'Choose valid employees in this company.']);
+            }
+        }
+
+        $setting = CompanySetting::query()->firstOrCreate(['company_id' => $companyId]);
+        $windows = $setting->holidayShiftWindows();
+        $defaultShift = $shiftKind === 'night' ? 'night' : 'day';
+        $startTime = $this->normalizeClock($data['start_time'] ?? null);
+        $endTime = $this->normalizeClock($data['end_time'] ?? null);
+
+        if ($durationType === 'half_day') {
+            $startTime ??= $windows[$defaultShift]['start'];
+            $endTime ??= $windows[$defaultShift]['half_end'];
+        } elseif ($shiftKind !== 'all') {
+            $startTime ??= $windows[$defaultShift]['start'];
+            $endTime ??= $windows[$defaultShift]['end'];
+        } else {
+            $startTime = null;
+            $endTime = null;
+        }
+
+        $existingOnDate = Holiday::query()
+            ->where('company_id', $companyId)
+            ->whereDate('holiday_date', $data['holiday_date'])
+            ->get();
+        $targetSig = $this->scopeSignature($durationType, $shiftKind, $deptIds, $roleIds, $empIds);
+        foreach ($existingOnDate as $existing) {
+            $existingSig = $this->scopeSignature(
+                (string) ($existing->duration_type ?: 'full_day'),
+                (string) ($existing->shift_kind ?: 'all'),
+                $existing->department_ids,
+                $existing->role_ids,
+                $existing->employee_ids,
+            );
+            if ($existingSig === $targetSig) {
+                throw ValidationException::withMessages([
+                    'holiday_date' => 'This date already has a holiday with the same department, role, employee, duration, and shift scope.',
+                ]);
+            }
+        }
 
         $holiday = Holiday::query()->create([
             'company_id' => $companyId,
             'holiday_date' => $data['holiday_date'],
             'name' => $data['name'],
             'kind' => $data['kind'],
+            'duration_type' => $durationType,
+            'shift_kind' => $shiftKind,
+            'start_time' => $startTime ? $startTime.':00' : null,
+            'end_time' => $endTime ? $endTime.':00' : null,
+            'department_ids' => $deptIds,
+            'role_ids' => $roleIds,
+            'employee_ids' => $empIds,
         ]);
 
         $date = Carbon::parse($holiday->holiday_date);
-        $this->refreshCompany($companyId, $date);
+        $this->refreshCompany($companyId, $date, $holiday);
 
         $year = $date->year;
+        $isScoped = $deptIds !== null || $roleIds !== null || $empIds !== null || $shiftKind !== 'all';
+        $scopeTarget = $isScoped ? 'matching staff' : 'everyone';
         $message = $holiday->kind === 'cutoff'
-            ? 'Holiday added. This day is cut from everyone’s salary.'
-            : 'Holiday added. This is a paid day for everyone.';
+            ? "Holiday added. Cut applied for {$scopeTarget}."
+            : ($holiday->isHalfDay()
+                ? "Half-day paid holiday added for {$scopeTarget}."
+                : "Holiday added. Paid day for {$scopeTarget}.");
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -88,8 +175,9 @@ class HolidayController extends Controller
         $year = $holiday->holiday_date?->year ?? now()->year;
         $date = Carbon::parse($holiday->holiday_date);
         $companyId = (int) $holiday->company_id;
+        $snapshot = clone $holiday;
         $holiday->delete();
-        $this->refreshCompany($companyId, $date);
+        $this->refreshCompany($companyId, $date, $snapshot);
 
         if ($request->expectsJson()) {
             return response()->json(['message' => 'Holiday removed. That day is a working day again.']);
@@ -205,6 +293,57 @@ class HolidayController extends Controller
     private function pageData(Request $request, int $year, int $month): array
     {
         $companyId = $this->companyId();
+        $setting = CompanySetting::query()->firstOrCreate(['company_id' => $companyId]);
+
+        $departments = Department::query()
+            ->visibleTo($request->user())
+            ->where('company_id', $companyId)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        $roles = Role::query()
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'slug']);
+
+        $employees = Employee::query()
+            ->visibleTo($request->user())
+            ->where('company_id', $companyId)
+            ->with('user.roles:id')
+            ->orderBy('employee_code')
+            ->get(['id', 'user_id', 'department_id', 'role_id', 'employee_code', 'first_name', 'last_name']);
+
+        $employeeOptions = $employees->map(function (Employee $emp): array {
+            $rIds = [];
+            if ($emp->role_id) {
+                $rIds[] = (int) $emp->role_id;
+            }
+            foreach ($emp->user?->roles ?? [] as $role) {
+                $rIds[] = (int) $role->id;
+            }
+
+            return [
+                'id' => (int) $emp->id,
+                'code' => (string) $emp->employee_code,
+                'name' => (string) $emp->full_name,
+                'department_id' => $emp->department_id ? (int) $emp->department_id : null,
+                'role_ids' => array_values(array_unique(array_filter($rIds))),
+            ];
+        })->values()->all();
+
+        $deptMap = Department::query()
+            ->where('company_id', $companyId)
+            ->pluck('name', 'id')
+            ->all();
+        $roleMap = Role::query()
+            ->pluck('name', 'id')
+            ->all();
+        $empMap = Employee::query()
+            ->where('company_id', $companyId)
+            ->get(['id', 'employee_code', 'first_name', 'last_name'])
+            ->mapWithKeys(fn (Employee $e) => [(int) $e->id => $e->employee_code.' · '.$e->full_name])
+            ->all();
 
         return [
             'year' => $year,
@@ -215,6 +354,7 @@ class HolidayController extends Controller
                 ->whereYear('holiday_date', $year)
                 ->whereMonth('holiday_date', $month)
                 ->orderBy('holiday_date')
+                ->orderBy('id')
                 ->get(),
             'employeeHolidays' => EmployeeHoliday::query()
                 ->whereHas('employee', function ($query) use ($request, $companyId) {
@@ -225,26 +365,91 @@ class HolidayController extends Controller
                 ->with('employee')
                 ->orderBy('holiday_date')
                 ->get(),
-            'employees' => Employee::query()
-                ->visibleTo($request->user())
-                ->where('company_id', $companyId)
-                ->orderBy('employee_code')
-                ->get(['id', 'employee_code', 'first_name', 'last_name']),
+            'employees' => $employees,
+            'departments' => $departments,
+            'roles' => $roles,
+            'employeeOptions' => $employeeOptions,
+            'deptMap' => $deptMap,
+            'roleMap' => $roleMap,
+            'empMap' => $empMap,
+            'shiftDefaults' => $setting->holidayShiftWindows(),
+            'holidayResolver' => $this->holidays,
             'canEdit' => $request->user()->hasPermission('holidays.manage'),
             'kindMeta' => Holiday::KINDS,
             'kindHelp' => Holiday::KIND_HELP,
         ];
     }
 
-    private function refreshCompany(int $companyId, Carbon $date): void
+    private function refreshCompany(int $companyId, Carbon $date, ?Holiday $holiday = null): void
     {
-        Employee::query()
+        $query = Employee::query()
             ->where('company_id', $companyId)
             ->where(function ($query) {
                 $query->whereDoesntHave('employmentStatus')
                     ->orWhereHas('employmentStatus', fn ($status) => $status->where('is_exit', false));
             })
-            ->orderBy('id')
-            ->each(fn (Employee $employee) => $this->attendance->recalculate($employee, $date));
+            ->with(['workHour', 'department.workHour', 'shiftSpans', 'user.roles']);
+
+        if ($holiday !== null) {
+            if (! empty($holiday->employee_ids)) {
+                $query->whereIn('id', array_map('intval', $holiday->employee_ids));
+            }
+            if (! empty($holiday->department_ids)) {
+                $query->whereIn('department_id', array_map('intval', $holiday->department_ids));
+            }
+        }
+
+        $query->orderBy('id')->each(function (Employee $employee) use ($date, $holiday): void {
+            if ($holiday !== null && ! $this->holidays->matchesEmployee($employee, $date, $holiday)) {
+                return;
+            }
+            $this->attendance->recalculate($employee, $date);
+        });
+    }
+
+    /**
+     * @param  mixed  $raw
+     * @return list<int>|null
+     */
+    private function cleanScopeIds(mixed $raw): ?array
+    {
+        if (! is_array($raw)) {
+            return null;
+        }
+        $filtered = array_values(array_filter($raw, fn ($v) => (string) $v !== '' && (string) $v !== 'all'));
+        $ids = array_values(array_unique(array_filter(array_map('intval', $filtered), fn (int $v) => $v > 0)));
+        sort($ids);
+
+        return $ids === [] ? null : $ids;
+    }
+
+    private function normalizeClock(?string $raw): ?string
+    {
+        $raw = $raw !== null ? trim($raw) : '';
+        if ($raw === '' || ! preg_match('/^(\d{2}:\d{2})/', $raw, $match)) {
+            return null;
+        }
+
+        return $match[1];
+    }
+
+    /**
+     * @param  list<int>|null  $deptIds
+     * @param  list<int>|null  $roleIds
+     * @param  list<int>|null  $empIds
+     */
+    private function scopeSignature(string $duration, string $shift, ?array $deptIds, ?array $roleIds, ?array $empIds): string
+    {
+        $norm = static function (?array $ids): array {
+            if (! is_array($ids)) {
+                return [];
+            }
+            $out = array_values(array_unique(array_map('intval', $ids)));
+            sort($out);
+
+            return $out;
+        };
+
+        return json_encode([$duration, $shift, $norm($deptIds), $norm($roleIds), $norm($empIds)]) ?: '';
     }
 }

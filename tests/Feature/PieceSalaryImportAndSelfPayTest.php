@@ -269,4 +269,92 @@ class PieceSalaryImportAndSelfPayTest extends TestCase
 
         $this->assertSame('rejected', $advance->fresh()->status);
     }
+
+    public function test_piece_sample_download_prefills_piece_employee_ids_names_and_departments(): void
+    {
+        $org = $this->makeCompany('SMP');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $otherDept = \App\Models\Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Cutting',
+            'code' => 'CUT',
+            'is_active' => true,
+        ]);
+
+        $p1 = $this->makeEmployee($org, 'SMP01');
+        $p1->update(['first_name' => 'Ramesh', 'last_name' => 'Patel', 'salary_type' => 'piece']);
+
+        $p2 = $this->makeEmployee($org, 'SMP02');
+        $p2->update(['first_name' => 'Suresh', 'last_name' => 'Yadav', 'salary_type' => 'piece', 'department_id' => $otherDept->id]);
+
+        $hrs = $this->makeEmployee($org, 'HRS01');
+        $hrs->update(['first_name' => 'Hours', 'last_name' => 'User', 'salary_type' => 'hours']);
+
+        $blocked = $this->makeEmployee($org, 'BLK01');
+        $blocked->update(['first_name' => 'Blocked', 'last_name' => 'User', 'salary_type' => 'piece', 'is_blocked' => true]);
+
+        // 1) Sample link renders selected department param
+        $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.index', ['department_ids' => [$org['department']->id]]))
+            ->assertOk()
+            ->assertSee('salary-sheets/piece-template?department_ids', false);
+
+        // 2) Single department sample includes only active piece workers in that department
+        $singleResp = $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.piece-template', ['department_ids' => [$org['department']->id]]))
+            ->assertOk();
+
+        $tmpSingle = tempnam(sys_get_temp_dir(), 'smp_one_').'.xlsx';
+        file_put_contents($tmpSingle, $singleResp->streamedContent());
+        try {
+            $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmpSingle);
+            $rows = $book->getActiveSheet()->toArray(null, true, true, false);
+            $this->assertSame(['Employee ID', 'Name', 'Department', 'Net Salary'], $rows[0]);
+            $codes = array_column(array_slice($rows, 1), 0);
+            $names = array_column(array_slice($rows, 1), 1);
+            $depts = array_column(array_slice($rows, 1), 2);
+            $this->assertSame(['SMP01'], $codes);
+            $this->assertSame(['Ramesh Patel'], $names);
+            $this->assertSame([$org['department']->name], $depts);
+        } finally {
+            @unlink($tmpSingle);
+        }
+
+        // 3) All Departments sample includes all active piece workers across departments, and supports partial-fill re-import
+        $allResp = $this->actingAsScoped($hr)
+            ->get(route('salary-sheets.piece-template', ['department_ids' => ['all']]))
+            ->assertOk();
+
+        $tmpAll = tempnam(sys_get_temp_dir(), 'smp_all_').'.xlsx';
+        file_put_contents($tmpAll, $allResp->streamedContent());
+        try {
+            $book = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmpAll);
+            $sheet = $book->getActiveSheet();
+            $rows = $sheet->toArray(null, true, true, false);
+            $codes = array_column(array_slice($rows, 1), 0);
+            $this->assertContains('SMP01', $codes);
+            $this->assertContains('SMP02', $codes);
+            $this->assertNotContains('HRS01', $codes);
+            $this->assertNotContains('BLK01', $codes);
+
+            // Fill salary ONLY for row 2 (leave row 3 blank) and re-import without false skipped warnings.
+            $sheet->setCellValue('D2', 6250);
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($book))->save($tmpAll);
+
+            $upload = new UploadedFile($tmpAll, 'piece-salary-sample.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+            $this->actingAsScoped($hr)
+                ->postJson(route('salary-sheets.piece-import'), [
+                    'department_ids' => ['all'],
+                    'starts_on' => '2026-12-01',
+                    'ends_on' => '2026-12-31',
+                    'file' => $upload,
+                ])
+                ->assertOk()
+                ->assertJsonCount(1, 'applied')
+                ->assertJsonPath('applied.0.amount', 6250)
+                ->assertJsonCount(0, 'skipped');
+        } finally {
+            @unlink($tmpAll);
+        }
+    }
 }

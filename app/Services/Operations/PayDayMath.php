@@ -24,6 +24,7 @@ class PayDayMath
         private readonly AttendanceSessions $sessions,
         private readonly HolidaySandwichEvaluator $sandwich,
         private readonly WorkCalendarResolver $calendar,
+        private readonly HolidayResolver $holidays,
     ) {}
 
     /**
@@ -43,7 +44,7 @@ class PayDayMath
         $employeeIds = $employees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         $companyIds = $employees->pluck('company_id')->unique()->filter()->map(fn ($id) => (int) $id)->values()->all();
 
-        EloquentCollection::make($employees->all())->loadMissing(['workHour', 'department.workHour', 'shiftSpans']);
+        EloquentCollection::make($employees->all())->loadMissing(['workHour', 'department.workHour', 'shiftSpans', 'user.roles']);
 
         $attendanceByEmployee = AttendanceDay::query()
             ->whereIn('employee_id', $employeeIds)
@@ -67,9 +68,9 @@ class PayDayMath
             ->whereIn('kind', ['public', 'cutoff'])
             ->whereDate('holiday_date', '>=', $start)
             ->whereDate('holiday_date', '<=', $end)
-            ->get(['company_id', 'holiday_date', 'kind'])
+            ->get()
             ->groupBy('company_id')
-            ->map(fn (Collection $rows) => $rows->keyBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString()));
+            ->map(fn (Collection $rows) => $rows->groupBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString()));
 
         $ownByEmployee = EmployeeHoliday::query()
             ->whereIn('employee_id', $employeeIds)
@@ -122,13 +123,27 @@ class PayDayMath
                 }
 
                 $attendedMinutes += (int) ($day->minutes_worked ?? 0);
-                $companyHoliday = $publicHolidays->get($key);
+                $companyHoliday = $this->holidays->match($employee, $entry['carbon'], $publicHolidays->get($key));
                 $ownHoliday = $ownHolidays->get($key);
-                if ($ownHoliday || ($companyHoliday && $companyHoliday->kind !== 'cutoff')) {
+                if ($ownHoliday || ($companyHoliday && $companyHoliday->kind !== 'cutoff' && ! $companyHoliday->isHalfDay())) {
                     continue;
                 }
-                if ($companyHoliday && $companyHoliday->kind === 'cutoff') {
+                if ($companyHoliday && $companyHoliday->kind === 'cutoff' && ! $companyHoliday->isHalfDay()) {
                     $absent += 1.0;
+
+                    continue;
+                }
+                if ($companyHoliday && $companyHoliday->isHalfDay()) {
+                    $hasIn = $day !== null && $day->punch_in !== null && $day->punch_in !== '';
+                    $hasOut = $day !== null && $day->punch_out !== null && $day->punch_out !== '';
+                    $workedDay = $hasIn && ($hasOut || $openOffice->has($key));
+                    if ($workedDay) {
+                        $present++;
+                    } elseif ($companyHoliday->kind === 'cutoff') {
+                        $absent += 1.0;
+                    } else {
+                        $absent += 0.5;
+                    }
 
                     continue;
                 }
@@ -221,7 +236,7 @@ class PayDayMath
         $employeeIds = $employees->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         $companyIds = $employees->pluck('company_id')->unique()->filter()->map(fn ($id) => (int) $id)->values()->all();
 
-        EloquentCollection::make($employees->all())->loadMissing(['workHour', 'department.workHour', 'shiftSpans']);
+        EloquentCollection::make($employees->all())->loadMissing(['workHour', 'department.workHour', 'shiftSpans', 'user.roles']);
 
         $attendanceByEmployee = AttendanceDay::query()
             ->whereIn('employee_id', $employeeIds)
@@ -254,7 +269,7 @@ class PayDayMath
             ->whereDate('holiday_date', '<=', $scanEnd)
             ->get()
             ->groupBy('company_id')
-            ->map(fn (Collection $rows) => $rows->keyBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString()));
+            ->map(fn (Collection $rows) => $rows->groupBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString()));
 
         $ownByEmployee = EmployeeHoliday::query()
             ->whereIn('employee_id', $employeeIds)
@@ -351,7 +366,7 @@ class PayDayMath
     {
         $start = Carbon::parse($from)->startOfDay();
         $end = Carbon::parse($to)->startOfDay();
-        $employee->loadMissing(['workHour', 'department.workHour']);
+        $employee->loadMissing(['workHour', 'department.workHour', 'shiftSpans', 'user.roles']);
 
         if ($preloaded !== null) {
             $empId = (int) $employee->id;
@@ -395,7 +410,7 @@ class PayDayMath
                 ->whereDate('holiday_date', '>=', $scanStart)
                 ->whereDate('holiday_date', '<=', $scanEnd)
                 ->get()
-                ->keyBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString());
+                ->groupBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString());
 
             $ownHolidays = EmployeeHoliday::query()
                 ->where('employee_id', $employee->id)
@@ -480,7 +495,7 @@ class PayDayMath
             // started on 01 Oct is counted from that day even if joining was stored later by mistake.
             $beforeJoin = $payableFrom !== null && $key < $payableFrom;
             $leave = $this->leaveOn($leaves, $cursor);
-            $companyHoliday = $publicHolidays->get($key);
+            $companyHoliday = $this->holidays->match($employee, $cursor, $publicHolidays->get($key));
             $ownHoliday = $ownHolidays->get($key);
             $rosterRow = $allRosters->get($key);
             $isOffDay = $this->sundayOff($employee, $cursor)
@@ -491,11 +506,15 @@ class PayDayMath
             if ($beforeJoin) {
                 $kind = 'before_join';
             } elseif ($ownHoliday || ($companyHoliday && $companyHoliday->kind !== 'cutoff')) {
-                $kind = $this->sandwich->isSandwiched($employee, $cursor, $sandwichContext)
-                    ? 'holiday_sandwich'
-                    : 'holiday';
+                if ($companyHoliday && $companyHoliday->isHalfDay() && ! $ownHoliday) {
+                    $kind = 'half_day_holiday';
+                } else {
+                    $kind = $this->sandwich->isSandwiched($employee, $cursor, $sandwichContext)
+                        ? 'holiday_sandwich'
+                        : 'holiday';
+                }
             } elseif ($companyHoliday && $companyHoliday->kind === 'cutoff') {
-                $kind = 'holiday_cutoff';
+                $kind = $companyHoliday->isHalfDay() ? 'half_day_holiday_cutoff' : 'holiday_cutoff';
             } elseif ($leave) {
                 $kind = $leave->leaveType?->is_paid ? 'paid_leave' : 'unpaid_leave';
             } elseif ($isOffDay && $this->sandwich->isSandwiched($employee, $cursor, $sandwichContext)) {
@@ -504,7 +523,7 @@ class PayDayMath
 
             $daySessions = $sessionsByDay->get($key, collect());
             $dayPasses = $gatePasses->get($key) ?? collect();
-            $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly, $daySessions, $dayPasses);
+            $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly, $daySessions, $dayPasses, $companyHoliday);
             if ($kind === 'before_join') {
                 $cell['grid']['holiday'] = 'Before pay start'.($payableFrom ? ' · '.$payableFrom : '');
             } elseif ($kind === 'holiday_sandwich') {
@@ -512,6 +531,10 @@ class PayDayMath
                 $cell['grid']['holiday'] = 'Holiday sandwich · '.$label.' · unpaid cutoff';
             } elseif ($kind === 'weekly_off_sandwich') {
                 $cell['grid']['holiday'] = 'Weekly off sandwich · unpaid cutoff';
+            } elseif ($companyHoliday && $kind === 'half_day_holiday_cutoff') {
+                $cell['grid']['holiday'] = 'Half-day cutoff · '.$companyHoliday->name.' ('.$companyHoliday->timeWindowLabel().')';
+            } elseif ($companyHoliday && $kind === 'half_day_holiday') {
+                $cell['grid']['holiday'] = 'Half-day holiday · '.$companyHoliday->name.' ('.$companyHoliday->timeWindowLabel().')';
             } elseif ($companyHoliday && $kind === 'holiday_cutoff') {
                 $cell['grid']['holiday'] = 'Company holiday · '.$companyHoliday->name.' · cutoff';
             } elseif ($companyHoliday) {
@@ -524,8 +547,10 @@ class PayDayMath
                 : '';
             $cell['grid']['gate'] = $this->gateNotes($employee, $cursor, $gatePasses->get($key) ?? collect(), $kind);
             $isPaidHolidayOrSundayOff = $kind === 'holiday' || ($kind === 'working' && $this->sundayOff($employee, $cursor));
-            if ($kind === 'working' || $kind === 'holiday') {
-                $slice = $this->overtimeOn($employee, $cursor, $attendance->get($key), $gatePasses->get($key) ?? collect(), $daySessions, $isPaidHolidayOrSundayOff);
+            if (in_array($kind, ['working', 'holiday', 'half_day_holiday'], true)) {
+                $slice = $kind === 'half_day_holiday' && $companyHoliday
+                    ? $this->halfDayHolidayOvertimeOn($employee, $cursor, $companyHoliday, $rosters->get($key)?->shift, $attendance->get($key), $dayPasses, $daySessions)
+                    : $this->overtimeOn($employee, $cursor, $attendance->get($key), $gatePasses->get($key) ?? collect(), $daySessions, $isPaidHolidayOrSundayOff);
                 if ($slice['minutes'] > 0) {
                     $window = $this->hours->windowFor($employee, $cursor, $rosters->get($key)?->shift);
                     $standardHours = max(1, (int) $window['standard_minutes']) / 60;
@@ -623,7 +648,7 @@ class PayDayMath
     /**
      * @return array{day_pay: float, net: float, cutoff: float, cuts: list<array{date: string, window: string, in: ?string, out: ?string, minutes: int, rupees: float, reason: string}>, grid: array<string, mixed>}
      */
-    public function day(Employee $employee, CarbonInterface $date, float $monthly, int $grace, ?AttendanceDay $attendance, string $kind, ?Shift $shift = null, bool $attendanceOnly = false, ?Collection $sessions = null, ?Collection $dayGatePasses = null): array
+    public function day(Employee $employee, CarbonInterface $date, float $monthly, int $grace, ?AttendanceDay $attendance, string $kind, ?Shift $shift = null, bool $attendanceOnly = false, ?Collection $sessions = null, ?Collection $dayGatePasses = null, ?Holiday $companyHoliday = null): array
     {
         $day = Carbon::parse($date)->startOfDay();
         $days = $day->daysInMonth;
@@ -693,6 +718,92 @@ class PayDayMath
                     'rupees' => 0.0,
                     'reason' => 'paid holiday',
                 ]],
+                'grid' => $grid,
+            ];
+        }
+
+        if (in_array($kind, ['half_day_holiday', 'half_day_holiday_cutoff'], true)) {
+            $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
+            if ($sessions->isNotEmpty()) {
+                $grid['session_items'] = $this->sessionItems($sessions);
+                $grid['sessions'] = $this->sessionLines($sessions);
+                if ($grid['attended'] <= 0) {
+                    $grid['attended'] = max(0, $this->sessions->grossMinutes($sessions) - (int) ($attendance?->minutes_personal ?? 0));
+                }
+            }
+
+            $shiftStart = Carbon::parse($day->toDateString().' '.$window['start'], 'Asia/Kolkata');
+            $shiftEnd = Carbon::parse($day->toDateString().' '.$window['end'], 'Asia/Kolkata');
+            if ($shiftEnd->lessThanOrEqualTo($shiftStart)) {
+                $shiftEnd->addDay();
+            }
+            $clocks = $this->hours->breakClocks($employee, $day);
+            $netShiftMinutes = max(1, $this->hours->minutesOutsideBreak($shiftStart, $shiftEnd, $clocks['start'], $clocks['end']));
+            $win = $companyHoliday ? $this->holidays->holidayWindow($companyHoliday, $day, $shiftStart) : null;
+            if ($win === null) {
+                $halfEnd = $shiftStart->copy()->addMinutes(intdiv((int) round($shiftStart->diffInMinutes($shiftEnd, true)), 2));
+                $win = ['start' => $shiftStart->copy(), 'end' => $halfEnd];
+            }
+            $split = $this->holidays->halfDaySplit($shiftStart, $shiftEnd, $win['start'], $win['end']);
+            $netWorkMinutes = 0;
+            foreach ($split['work_segments'] as $seg) {
+                $netWorkMinutes += $this->hours->minutesOutsideBreak($seg['start'], $seg['end'], $clocks['start'], $clocks['end']);
+            }
+            $netWorkMinutes = min($netShiftMinutes, max(0, $netWorkMinutes));
+            $netHolidayMinutes = max(0, $netShiftMinutes - $netWorkMinutes);
+
+            $effectiveSessions = $sessions;
+            if ($in !== null) {
+                $departure = $this->openOfficeDeparture($employee, $day, $dayGatePasses);
+                if ($departure !== null) {
+                    $effectiveSessions = $sessions->map(function (array $s) use ($shiftEnd): array {
+                        if ($s['out'] === null) {
+                            $s['out'] = $shiftEnd->copy();
+                        }
+
+                        return $s;
+                    });
+                }
+            }
+
+            $missedWork = $this->holidays->missedWorkMinutes($employee, $day, $split['work_segments'], $effectiveSessions, $grace);
+            $personal = max(0, (int) ($attendance?->minutes_personal ?? 0));
+            $missedWork = min($netWorkMinutes, $missedWork + $personal);
+            if ($missedWork > 0 && $this->leftWithNoCutoff($employee, $day, $dayGatePasses)) {
+                $missedWork = 0;
+            }
+
+            $rate = $dayPay / $netShiftMinutes;
+            $cuts = [];
+            $workCutoff = 0.0;
+            if ($missedWork > 0) {
+                $workShare = $dayPay * ($netWorkMinutes / $netShiftMinutes);
+                $workCutoff = min($workShare, round($missedWork * $rate, 2));
+                $cuts[] = $this->cut($day, $window['label'], $in, $out, $missedWork, $workCutoff, 'half-day holiday work cutoff');
+            }
+
+            $holidayCutoff = 0.0;
+            if ($kind === 'half_day_holiday_cutoff' && $netHolidayMinutes > 0) {
+                $holidayCutoff = round($dayPay * ($netHolidayMinutes / $netShiftMinutes), 2);
+                $cuts[] = $this->cut($day, $window['label'], $in, $out, $netHolidayMinutes, $holidayCutoff, 'half-day holiday cutoff');
+            }
+
+            $totalCutoff = min(round($dayPay, 2), round($workCutoff + $holidayCutoff, 2));
+            if ($cuts !== [] && ($workCutoff + $holidayCutoff) > $dayPay) {
+                $this->cap($cuts, $dayPay);
+            }
+
+            $hasClosedSession = $effectiveSessions->contains(fn (array $s) => $s['out'] !== null);
+            $grid['late'] = $missedWork;
+            $grid['status'] = ($hasClosedSession && $missedWork < $netWorkMinutes) ? 'P' : 'HD';
+            $grid['absence'] = $dayPay > 0 ? round($totalCutoff / $dayPay, 2) : 0.0;
+            $grid['pay'] = max(0.0, round($dayPay - $totalCutoff, 2));
+
+            return [
+                'day_pay' => $dayPay,
+                'net' => max(0.0, $dayPay - $totalCutoff),
+                'cutoff' => $totalCutoff,
+                'cuts' => $cuts,
                 'grid' => $grid,
             ];
         }
@@ -882,6 +993,49 @@ class PayDayMath
             'cutoff' => $cutoff,
             'cuts' => $cuts,
             'grid' => $grid,
+        ];
+    }
+
+    /**
+     * Extra time for a Half-Day Public Holiday: time worked inside the Paid Holiday window
+     * plus regular early/late overtime outside the full shift.
+     *
+     * @param  Collection<int, GatePass>  $passes
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>|null  $sessions
+     * @return array{minutes: int, end: string, out: string, sessions: list<array{index: int, minutes: int}>}
+     */
+    public function halfDayHolidayOvertimeOn(
+        Employee $employee,
+        CarbonInterface $date,
+        Holiday $holiday,
+        ?Shift $shift,
+        ?AttendanceDay $attendance,
+        Collection $passes,
+        ?Collection $sessions = null,
+    ): array {
+        $empty = ['minutes' => 0, 'end' => '', 'out' => '', 'sessions' => []];
+        $day = Carbon::parse($date)->timezone('Asia/Kolkata')->startOfDay();
+        $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
+        $window = $this->hours->windowFor($employee, $day, $shift);
+        $shiftStart = Carbon::parse($day->toDateString().' '.$window['start'], 'Asia/Kolkata');
+        $shiftEnd = Carbon::parse($day->toDateString().' '.$window['end'], 'Asia/Kolkata');
+        if ($shiftEnd->lessThanOrEqualTo($shiftStart)) {
+            $shiftEnd->addDay();
+        }
+
+        $rows = $this->holidays->halfDayOvertimeBySession($employee, $day, $holiday, $shiftStart, $shiftEnd, $sessions, $passes);
+        if ($rows === []) {
+            return $empty;
+        }
+
+        $closed = $sessions->filter(fn (array $session) => $session['out'] !== null);
+        $lastOut = $closed->last()['out'];
+
+        return [
+            'minutes' => (int) collect($rows)->sum('minutes'),
+            'end' => 'Half-day holiday · '.$holiday->timeWindowLabel(),
+            'out' => $lastOut->format('d M Y h:i A'),
+            'sessions' => $rows,
         ];
     }
 

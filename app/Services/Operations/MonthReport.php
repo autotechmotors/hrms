@@ -17,7 +17,10 @@ use Illuminate\Support\Collection;
 
 class MonthReport
 {
-    public function __construct(private readonly PayDayMath $pay) {}
+    public function __construct(
+        private readonly PayDayMath $pay,
+        private readonly HolidayResolver $holidays,
+    ) {}
 
     /**
      * @return array<string, mixed>
@@ -36,7 +39,7 @@ class MonthReport
                 $query->whereDoesntHave('employmentStatus')
                     ->orWhereHas('employmentStatus', fn ($status) => $status->where('is_exit', false));
             })
-            ->with(['department', 'workHour'])
+            ->with(['department', 'workHour', 'user.roles'])
             ->orderBy('employee_code')
             ->get();
 
@@ -54,23 +57,16 @@ class MonthReport
             ->groupBy('employee_id')
             ->map(fn (Collection $rows) => $rows->keyBy(fn (AttendanceDay $day) => $day->work_date->toDateString()));
 
-        $public = Holiday::query()
+        $holidaysByDate = Holiday::query()
             ->where('company_id', $companyId)
-            ->where('kind', 'public')
+            ->whereIn('kind', ['public', 'cutoff'])
             ->whereDate('holiday_date', '>=', $start)
             ->whereDate('holiday_date', '<=', $end)
-            ->pluck('holiday_date')
-            ->map(fn ($date) => Carbon::parse($date)->toDateString())
-            ->all();
-
-        $cutoffHolidays = Holiday::query()
-            ->where('company_id', $companyId)
-            ->where('kind', 'cutoff')
-            ->whereDate('holiday_date', '>=', $start)
-            ->whereDate('holiday_date', '<=', $end)
-            ->pluck('holiday_date')
-            ->map(fn ($date) => Carbon::parse($date)->toDateString())
-            ->all();
+            ->get()
+            ->groupBy(fn (Holiday $holiday) => $holiday->holiday_date->toDateString());
+        $publicDateCount = $holidaysByDate
+            ->filter(fn (Collection $rows) => $rows->contains(fn (Holiday $h) => $h->kind === 'public'))
+            ->count();
 
         $personal = EmployeeHoliday::query()
             ->whereIn('employee_id', $ids)
@@ -131,11 +127,14 @@ class MonthReport
                 $leave = $personLeaves->first(function (LeaveRequest $leave) use ($cursor) {
                     return $cursor->betweenIncluded($leave->starts_on->copy()->startOfDay(), $leave->ends_on->copy()->startOfDay());
                 });
+                $matchedHoliday = $this->holidays->match($employee, $cursor, $holidaysByDate->get($key));
                 $kind = 'working';
-                if (in_array($key, $public, true) || $personal->has($employee->id.'|'.$key)) {
+                if ($personal->has($employee->id.'|'.$key) || ($matchedHoliday && $matchedHoliday->kind !== 'cutoff' && ! $matchedHoliday->isHalfDay())) {
                     $kind = 'holiday';
-                } elseif (in_array($key, $cutoffHolidays, true)) {
-                    $kind = 'holiday_cutoff';
+                } elseif ($matchedHoliday && $matchedHoliday->kind !== 'cutoff' && $matchedHoliday->isHalfDay()) {
+                    $kind = 'half_day_holiday';
+                } elseif ($matchedHoliday && $matchedHoliday->kind === 'cutoff') {
+                    $kind = $matchedHoliday->isHalfDay() ? 'half_day_holiday_cutoff' : 'holiday_cutoff';
                 } elseif ($leave) {
                     $kind = $leave->leaveType?->is_paid ? 'paid_leave' : 'unpaid_leave';
                     $type = $leave->leaveType?->name ?? 'Leave';
@@ -150,6 +149,10 @@ class MonthReport
                     $personDays->get($key),
                     $kind,
                     $rosters->get($employee->id.'|'.$key)?->shift,
+                    false,
+                    null,
+                    null,
+                    $matchedHoliday,
                 );
                 if ($monthly <= 0) {
                     $cell['cutoff'] = 0.0;
@@ -157,6 +160,13 @@ class MonthReport
 
                 if ($kind === 'holiday') {
                     $row['holidays']++;
+                } elseif ($kind === 'half_day_holiday') {
+                    $row['holidays'] += 0.5;
+                    if (($cell['grid']['status'] ?? '') === 'P') {
+                        $row['present'] += 0.5;
+                    } elseif (($cell['grid']['absence'] ?? 0) > 0) {
+                        $row['absent'] += 0.5;
+                    }
                 } elseif ($kind === 'paid_leave') {
                     $row['paid_leave']++;
                 } elseif ($kind === 'unpaid_leave') {
@@ -213,7 +223,7 @@ class MonthReport
         return [
             'people' => $employees->count(),
             'calendar_days' => $daysInMonth,
-            'public_holidays' => count($public),
+            'public_holidays' => $publicDateCount,
             'present' => $totals['present'],
             'absent' => $totals['absent'],
             'holidays' => $totals['holidays'],

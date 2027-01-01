@@ -71,6 +71,39 @@
                         hint="When ON, if an employee is Absent on both the working day before and the working day after a holiday or weekly off block, the intervening holiday/off days are treated as unpaid cutoff."
                         :checked="(bool) ($attendanceRule->holiday_sandwich_enabled ?? true)"
                     />
+                    @php $holidayShiftWindows = $setting->holidayShiftWindows(); @endphp
+                    <div class="st-days" style="margin-top:16px">
+                        <label class="form-label">{{ __('Default holiday shift timings') }}</label>
+                        <div class="st-shift-grid">
+                            <div class="st-shift-box">
+                                <small>{{ __('Day shift (default 08:00 AM – 07:00 PM)') }}</small>
+                                <div class="st-shift-row">
+                                    <label>
+                                        <span>{{ __('Start time') }}</span>
+                                        <input class="form-control" type="time" name="holiday_day_start" value="{{ old('holiday_day_start', $holidayShiftWindows['day']['start']) }}" required>
+                                    </label>
+                                    <label>
+                                        <span>{{ __('End time') }}</span>
+                                        <input class="form-control" type="time" name="holiday_day_end" value="{{ old('holiday_day_end', $holidayShiftWindows['day']['end']) }}" required>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="st-shift-box">
+                                <small>{{ __('Night shift (default 08:00 PM – 07:00 AM)') }}</small>
+                                <div class="st-shift-row">
+                                    <label>
+                                        <span>{{ __('Start time') }}</span>
+                                        <input class="form-control" type="time" name="holiday_night_start" value="{{ old('holiday_night_start', $holidayShiftWindows['night']['start']) }}" required>
+                                    </label>
+                                    <label>
+                                        <span>{{ __('End time') }}</span>
+                                        <input class="form-control" type="time" name="holiday_night_end" value="{{ old('holiday_night_end', $holidayShiftWindows['night']['end']) }}" required>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        <p class="form-text">{{ __('Used to auto-fill Day Shift and Night Shift start & end times when creating a Full Day or Half Day holiday. Half Day automatically fills the Start Time from these defaults and keeps both editable.') }}</p>
+                    </div>
                     <div class="st-days">
                         <x-text-field
                             name="block_inactive_days"

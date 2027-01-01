@@ -24,11 +24,59 @@ class Holiday extends Model
         'optional' => 'Shown on the calendar. It does not pay or cut a day by itself.',
     ];
 
-    protected $fillable = ['company_id', 'holiday_date', 'name', 'kind'];
+    protected $fillable = [
+        'company_id',
+        'holiday_date',
+        'name',
+        'kind',
+        'duration_type',
+        'shift_kind',
+        'start_time',
+        'end_time',
+        'department_ids',
+        'role_ids',
+        'employee_ids',
+    ];
 
     protected function casts(): array
     {
-        return ['holiday_date' => 'date'];
+        return [
+            'holiday_date' => 'date',
+            'department_ids' => 'array',
+            'role_ids' => 'array',
+            'employee_ids' => 'array',
+        ];
+    }
+
+    public function isHalfDay(): bool
+    {
+        return ($this->duration_type ?: 'full_day') === 'half_day';
+    }
+
+    public function durationLabel(): string
+    {
+        return $this->isHalfDay() ? 'Half Day' : 'Full Day';
+    }
+
+    public function shiftLabel(): string
+    {
+        return match ($this->shift_kind ?: 'all') {
+            'day' => 'Day Shift',
+            'night' => 'Night Shift',
+            default => 'All Shifts',
+        };
+    }
+
+    public function timeWindowLabel(): string
+    {
+        if (! $this->start_time || ! $this->end_time) {
+            return '';
+        }
+
+        $s = \Carbon\Carbon::parse((string) $this->start_time)->format('h:i A');
+        $e = \Carbon\Carbon::parse((string) $this->end_time)->format('h:i A');
+
+        return $s.' – '.$e;
     }
 
     public function kindLabel(): string

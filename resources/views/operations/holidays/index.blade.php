@@ -27,7 +27,7 @@
 
     @if($canEdit)
         <div class="modal fade" id="holidayModal" tabindex="-1" aria-hidden="true" data-bs-focus="false">
-            <div class="modal-dialog">
+            <div class="modal-dialog modal-lg">
                 <form class="modal-content" method="post" action="{{ route('holidays.store') }}">
                     @csrf
                     <div class="modal-header">
@@ -35,13 +35,87 @@
                         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
-                        <x-text-field name="holiday_date" :label="__('Date')" type="date" :value="old('holiday_date')" required />
-                        <x-text-field name="name" :label="__('Holiday name')" :value="old('name')" required placeholder="{{ __('e.g. Republic Day') }}" />
-                        <x-select-field name="kind" :label="__('Kind')" required>
-                            <option value="public" @selected(old('kind', 'public') === 'public')>Public — paid day for everyone</option>
-                            <option value="cutoff" @selected(old('kind') === 'cutoff')>Cutoff — cut this day from everyone’s salary</option>
-                        </x-select-field>
-                        <p class="hc-paid-note" data-public="Paid day for everyone. No punch needed." data-cutoff="This day is cut from everyone’s salary. No punch needed.">Paid day for everyone. No punch needed.</p>
+                        <div class="hc-split-2">
+                            <x-text-field name="holiday_date" :label="__('Date')" type="date" :value="old('holiday_date')" required />
+                            <x-text-field name="name" :label="__('Holiday name')" :value="old('name')" required placeholder="{{ __('e.g. Republic Day') }}" />
+                        </div>
+
+                        <div class="hc-split-3">
+                            <x-select-field name="kind" :label="__('Kind')" required>
+                                <option value="public" @selected(old('kind', 'public') === 'public')>Public — paid day for everyone</option>
+                                <option value="cutoff" @selected(old('kind') === 'cutoff')>Cutoff — cut this day from everyone’s salary</option>
+                            </x-select-field>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="hcDuration">{{ __('Duration') }}</label>
+                                <select class="form-select" id="hcDuration" name="duration_type">
+                                    <option value="full_day">Full Day</option>
+                                    <option value="half_day">Half Day</option>
+                                </select>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label" for="hcShift">{{ __('Shift') }}</label>
+                                <select class="form-select" id="hcShift" name="shift_kind">
+                                    <option value="all">All Shifts (Day & Night)</option>
+                                    <option value="day">Day Shift</option>
+                                    <option value="night">Night Shift</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="hc-time-wrap" id="hcTimeWrap" hidden>
+                            <div class="hc-time-head">
+                                <b>{{ __('Holiday shift timing') }}</b>
+                                <span>{{ __('Auto-filled from Settings · Editable') }}</span>
+                            </div>
+                            <div class="hc-time-row">
+                                <div class="mb-2">
+                                    <label class="form-label" for="hcStartTime">{{ __('Start time') }}</label>
+                                    <input class="form-control" id="hcStartTime" type="time" name="start_time" value="">
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label" for="hcEndTime">{{ __('End time') }}</label>
+                                    <input class="form-control" id="hcEndTime" type="time" name="end_time" value="">
+                                </div>
+                            </div>
+                            <p class="hc-time-note" id="hcTimeNote"></p>
+                        </div>
+
+                        <div class="hc-scope-card">
+                            <div class="hc-scope-head">
+                                <b>{{ __('Target scope') }}</b>
+                                <span id="hcScopeSummary">Applies to everyone</span>
+                            </div>
+                            <div class="hc-scope-grid">
+                                <div>
+                                    <label class="form-label" for="hcDepartments">{{ __('Departments') }}</label>
+                                    <select class="form-select" id="hcDepartments" name="department_ids[]" multiple data-all-option="all">
+                                        <option value="all" selected>{{ __('All Departments') }}</option>
+                                        @foreach($departments as $dept)
+                                            <option value="{{ $dept->id }}">{{ $dept->name }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="form-label" for="hcRoles">{{ __('Roles') }}</label>
+                                    <select class="form-select" id="hcRoles" name="role_ids[]" multiple data-all-option="all">
+                                        <option value="all" selected>{{ __('All Roles') }}</option>
+                                        @foreach($roles as $role)
+                                            <option value="{{ $role->id }}">{{ $role->name }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="mt-2">
+                                <label class="form-label" for="hcEmployees">{{ __('Employees (filtered by Dept & Role)') }}</label>
+                                <select class="form-select" id="hcEmployees" name="employee_ids[]" multiple data-all-option="all">
+                                    <option value="all" selected>{{ __('All matching employees') }}</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <p class="hc-paid-note" data-public="Paid day for matching employees. Those who work on a paid holiday earn full day salary + Overtime." data-cutoff="Unpaid cutoff day for matching employees. No punch needed.">Paid day for matching employees. Those who work on a paid holiday earn full day salary + Overtime.</p>
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
@@ -92,12 +166,19 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="hc-view">
-                        <span class="b" id="holidayViewKind">Public</span>
+                    <div class="hc-view" id="holidayViewSingle">
+                        <div class="hc-view-badges">
+                            <span class="b" id="holidayViewKind">Public</span>
+                            <span class="b" id="holidayViewDuration">Full Day</span>
+                            <span class="b" id="holidayViewShift">All Shifts</span>
+                        </div>
                         <b id="holidayViewName">—</b>
                         <small id="holidayViewDate">—</small>
+                        <small class="hc-view-meta" id="holidayViewWindow" hidden></small>
+                        <small class="hc-view-meta" id="holidayViewScope"></small>
                         <p class="hc-paid-note" id="holidayViewHelp"></p>
                     </div>
+                    <div class="hc-view-list" id="holidayViewList" hidden></div>
                 </div>
                 <div class="modal-footer">
                     @if($canEdit)
@@ -105,6 +186,9 @@
                             @csrf @method('delete')
                             <button class="btn" type="submit" style="color:var(--er);border-color:#f0c9cf">{{ __('Remove') }}</button>
                         </form>
+                        <button type="button" class="btn" id="holidayViewAddAnother">
+                            <x-i name="plus" :size="14" />{{ __('Add another on this date') }}
+                        </button>
                     @endif
                     <button type="button" class="btn pr" data-bs-dismiss="modal">{{ __('Close') }}</button>
                 </div>
@@ -117,6 +201,16 @@
 <script>
 (function () {
     const isoPattern = /^\d{4}-\d{2}-\d{2}$/;
+    const allEmployees = @json($employeeOptions);
+    let shiftDefaults = @json($shiftDefaults);
+
+    function refreshShiftDefaultsFromDom() {
+        const bar = document.querySelector('[data-shift-defaults]');
+        if (!bar) return;
+        try {
+            shiftDefaults = JSON.parse(bar.getAttribute('data-shift-defaults') || '{}');
+        } catch (e) {}
+    }
 
     function triggerEl(event) {
         const el = event.relatedTarget;
@@ -153,25 +247,182 @@
         input.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
+    function setClockValue(input, val) {
+        if (!input) return;
+        if (window.HRMS && typeof window.HRMS.setTimeFieldValue === 'function') {
+            window.HRMS.setTimeFieldValue(input, val || '');
+            return;
+        }
+        input.value = val || '';
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
     const addModal = document.getElementById('holidayModal');
     if (addModal) {
-        const applyFromModal = function (event) {
-            const trigger = event ? triggerEl(event) : null;
-            const date = isoFrom(trigger) || addModal.dataset.selectedDate || '';
-            if (date) {
-                addModal.dataset.selectedDate = date;
+        const deptEl = document.getElementById('hcDepartments');
+        const roleEl = document.getElementById('hcRoles');
+        const empEl = document.getElementById('hcEmployees');
+        const durEl = document.getElementById('hcDuration');
+        const shiftEl = document.getElementById('hcShift');
+        const timeWrap = document.getElementById('hcTimeWrap');
+        const timeNote = document.getElementById('hcTimeNote');
+        const startInput = document.getElementById('hcStartTime');
+        const endInput = document.getElementById('hcEndTime');
+        const scopeSummary = document.getElementById('hcScopeSummary');
+
+        if (window.HRMS && typeof window.HRMS.initTimePickers === 'function') {
+            window.HRMS.initTimePickers(addModal);
+        }
+
+        function selectedValues(el) {
+            if (!el) return [];
+            return Array.from(el.selectedOptions || []).map((o) => o.value).filter(Boolean);
+        }
+
+        function setSelectValues(el, vals) {
+            if (!el) return;
+            const set = new Set((vals && vals.length) ? vals : ['all']);
+            Array.from(el.options).forEach((opt) => { opt.selected = set.has(opt.value); });
+            if (window.jQuery && jQuery(el).data('select2')) {
+                jQuery(el).trigger('change.select2');
             }
-            markSelected(addModal.dataset.selectedDate || '');
-            setHolidayDate(addModal.querySelector('[name="holiday_date"]'), addModal.dataset.selectedDate || '');
-            const kind = addModal.querySelector('[name="kind"]');
-            if (kind) {
-                kind.value = 'public';
-                if (window.jQuery && jQuery(kind).data('select2')) {
-                    jQuery(kind).val('public').trigger('change.select2');
+        }
+
+        function setupScopeSelect(el, onChange) {
+            if (!el || !window.jQuery || !jQuery.fn.select2) {
+                el?.addEventListener('change', onChange);
+                return;
+            }
+            const $el = jQuery(el);
+            if ($el.data('select2')) $el.select2('destroy');
+            $el.select2({
+                width: '100%',
+                dropdownParent: jQuery('#holidayModal'),
+                closeOnSelect: false
+            });
+            $el.on('select2:select', function (e) {
+                const picked = e.params?.data?.id;
+                let vals = selectedValues(el);
+                if (picked === 'all') {
+                    vals = ['all'];
+                } else {
+                    vals = vals.filter((v) => v !== 'all');
                 }
+                setSelectValues(el, vals);
+                onChange();
+            });
+            $el.on('select2:unselect', function () {
+                const vals = selectedValues(el).filter((v) => v !== 'all');
+                if (vals.length === 0) {
+                    setSelectValues(el, ['all']);
+                }
+                onChange();
+            });
+        }
+
+        function matchingEmployees() {
+            const depts = selectedValues(deptEl).filter((v) => v !== 'all').map(Number);
+            const roles = selectedValues(roleEl).filter((v) => v !== 'all').map(Number);
+            return allEmployees.filter((emp) => {
+                if (depts.length > 0 && !depts.includes(Number(emp.department_id))) {
+                    return false;
+                }
+                if (roles.length > 0) {
+                    const empRoles = Array.isArray(emp.role_ids) ? emp.role_ids.map(Number) : [];
+                    if (!roles.some((r) => empRoles.includes(r))) return false;
+                }
+                return true;
+            });
+        }
+
+        function rebuildEmployeeOptions() {
+            if (!empEl) return;
+            const prevSelected = new Set(selectedValues(empEl).filter((v) => v !== 'all'));
+            const matched = matchingEmployees();
+            empEl.innerHTML = '';
+
+            const allOpt = document.createElement('option');
+            allOpt.value = 'all';
+            allOpt.textContent = matched.length === allEmployees.length
+                ? 'All matching employees (' + matched.length + ')'
+                : 'All ' + matched.length + ' matching employees';
+            empEl.appendChild(allOpt);
+
+            const kept = [];
+            matched.forEach((emp) => {
+                const opt = document.createElement('option');
+                opt.value = String(emp.id);
+                opt.textContent = emp.code + ' · ' + emp.name;
+                if (prevSelected.has(String(emp.id))) {
+                    opt.selected = true;
+                    kept.push(String(emp.id));
+                }
+                empEl.appendChild(opt);
+            });
+            allOpt.selected = kept.length === 0;
+            if (window.jQuery && jQuery(empEl).data('select2')) {
+                jQuery(empEl).trigger('change.select2');
             }
-            paintKind();
-        };
+            updateScopeSummary(matched.length, kept.length);
+        }
+
+        function updateScopeSummary(matchedCount, specificCount) {
+            if (!scopeSummary) return;
+            if (specificCount > 0) {
+                scopeSummary.textContent = specificCount + (specificCount === 1 ? ' selected employee' : ' selected employees');
+            } else {
+                scopeSummary.textContent = 'Applies to ' + matchedCount + ' matching ' + (matchedCount === 1 ? 'employee' : 'employees');
+            }
+        }
+
+        function syncTimings(autoFillValues) {
+            refreshShiftDefaultsFromDom();
+            const dur = durEl ? durEl.value : 'full_day';
+            const shift = shiftEl ? shiftEl.value : 'all';
+            const showTiming = dur === 'half_day' || shift !== 'all';
+
+            if (timeWrap) {
+                timeWrap.hidden = !showTiming;
+            }
+            if (!startInput || !endInput) return;
+
+            startInput.disabled = !showTiming;
+            endInput.disabled = !showTiming;
+
+            if (!showTiming) {
+                if (autoFillValues) {
+                    setClockValue(startInput, '');
+                    setClockValue(endInput, '');
+                }
+                return;
+            }
+
+            const key = shift === 'night' ? 'night' : 'day';
+            const cfg = (shiftDefaults && shiftDefaults[key]) ? shiftDefaults[key] : { start: '08:00', end: '19:00', half_end: '13:30' };
+            if (autoFillValues) {
+                const targetStart = cfg.start || '08:00';
+                const targetEnd = dur === 'half_day' ? (cfg.half_end || '13:30') : (cfg.end || '19:00');
+                setClockValue(startInput, targetStart);
+                setClockValue(endInput, targetEnd);
+            }
+
+            if (timeNote) {
+                timeNote.textContent = dur === 'half_day'
+                    ? 'Paid holiday period (working during these hours counts as Overtime; the rest of the shift stays expected work).'
+                    : 'Applies to ' + (shift === 'night' ? 'Night Shift' : 'Day Shift') + ' employees using these editable shift timings.';
+            }
+        }
+
+        setupScopeSelect(deptEl, rebuildEmployeeOptions);
+        setupScopeSelect(roleEl, rebuildEmployeeOptions);
+        setupScopeSelect(empEl, function () {
+            const matched = matchingEmployees().length;
+            const specific = selectedValues(empEl).filter((v) => v !== 'all').length;
+            updateScopeSummary(matched, specific);
+        });
+
+        durEl?.addEventListener('change', () => syncTimings(true));
+        shiftEl?.addEventListener('change', () => syncTimings(true));
 
         const paintKind = function () {
             const kind = addModal.querySelector('[name="kind"]');
@@ -181,8 +432,37 @@
         };
         addModal.querySelector('[name="kind"]')?.addEventListener('change', paintKind);
 
+        const applyFromModal = function (event) {
+            const trigger = event ? triggerEl(event) : null;
+            const date = isoFrom(trigger) || addModal.dataset.selectedDate || '';
+            if (date) {
+                addModal.dataset.selectedDate = date;
+            }
+            markSelected(addModal.dataset.selectedDate || '');
+            setHolidayDate(addModal.querySelector('[name="holiday_date"]'), addModal.dataset.selectedDate || '');
+            if (event) {
+                const kind = addModal.querySelector('[name="kind"]');
+                if (kind) {
+                    kind.value = 'public';
+                    if (window.jQuery && jQuery(kind).data('select2')) {
+                        jQuery(kind).val('public').trigger('change.select2');
+                    }
+                }
+                if (durEl) durEl.value = 'full_day';
+                if (shiftEl) shiftEl.value = 'all';
+                setSelectValues(deptEl, ['all']);
+                setSelectValues(roleEl, ['all']);
+                rebuildEmployeeOptions();
+                syncTimings(true);
+            }
+            paintKind();
+        };
+
         addModal.addEventListener('show.bs.modal', applyFromModal);
         addModal.addEventListener('shown.bs.modal', function () {
+            if (window.HRMS && typeof window.HRMS.initTimePickers === 'function') {
+                window.HRMS.initTimePickers(addModal);
+            }
             applyFromModal();
         });
         addModal.addEventListener('hidden.bs.modal', function () {
@@ -193,21 +473,118 @@
     const viewModal = document.getElementById('holidayViewModal');
     if (!viewModal) return;
 
+    const viewSingle = document.getElementById('holidayViewSingle');
+    const viewList = document.getElementById('holidayViewList');
+    const addAnotherBtn = document.getElementById('holidayViewAddAnother');
+    const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+
+    function removeHolidayUrl(url, triggerModalHide) {
+        if (!url || url === '#') return;
+        window.askConfirm(@json(__('Remove this holiday? That day becomes a working day again.')), { label: @json(__('Remove')), danger: true }).then(function (ok) {
+            if (!ok) return;
+            window.jQuery.ajax({
+                url: url,
+                method: 'POST',
+                data: { _method: 'DELETE', _token: token },
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+            }).done(function (body) {
+                if (triggerModalHide) {
+                    window.bootstrap.Modal.getInstance(viewModal)?.hide();
+                }
+                window.toast(body.message || 'Removed');
+                reloadHolidays();
+            }).fail(function () {
+                window.toast('Could not remove this holiday', 'er');
+            });
+        });
+    }
+
     viewModal.addEventListener('show.bs.modal', function (event) {
         const trigger = triggerEl(event);
         if (!trigger) return;
-        markSelected(isoFrom(trigger));
-        document.getElementById('holidayViewTitle').textContent = trigger.getAttribute('data-name') || 'Holiday';
-        document.getElementById('holidayViewName').textContent = trigger.getAttribute('data-name') || '—';
+        const iso = isoFrom(trigger);
+        markSelected(iso);
+        viewModal.dataset.iso = iso;
+
+        let items = null;
+        const rawItems = trigger.getAttribute('data-items');
+        if (rawItems) {
+            try { items = JSON.parse(rawItems); } catch (e) {}
+        }
+
+        const form = document.getElementById('holidayDeleteForm');
+        if (Array.isArray(items) && items.length > 1) {
+            document.getElementById('holidayViewTitle').textContent = (trigger.getAttribute('data-date') || 'Holidays') + ' · ' + items.length + ' holidays';
+            if (viewSingle) viewSingle.hidden = true;
+            if (viewList) {
+                viewList.hidden = false;
+                viewList.innerHTML = '';
+                items.forEach(function (item) {
+                    const card = document.createElement('div');
+                    card.className = 'hc-view-card';
+                    const kindCls = item.kind === 'cutoff' ? 'er' : item.kind === 'public' ? 'ok' : 'wn';
+                    card.innerHTML =
+                        '<div class="hc-view-card-top">' +
+                            '<div class="hc-view-badges">' +
+                                '<span class="b ' + kindCls + '"></span>' +
+                                '<span class="b"></span>' +
+                                '<span class="b"></span>' +
+                            '</div>' +
+                            (item.delete ? '<button type="button" class="btn sm hc-view-item-del" style="color:var(--er);border-color:#f0c9cf"></button>' : '') +
+                        '</div>' +
+                        '<b class="hc-view-card-name"></b>' +
+                        '<small class="hc-view-meta hc-view-card-meta"></small>';
+                    const badges = card.querySelectorAll('.hc-view-badges .b');
+                    badges[0].textContent = item.kind_label || item.kind;
+                    badges[1].textContent = item.duration || 'Full Day';
+                    badges[2].textContent = item.shift || 'All Shifts';
+                    card.querySelector('.hc-view-card-name').textContent = item.name || '—';
+                    card.querySelector('.hc-view-card-meta').textContent = [item.window, item.scope].filter(Boolean).join(' · ');
+                    const delBtn = card.querySelector('.hc-view-item-del');
+                    if (delBtn && item.delete) {
+                        delBtn.textContent = @json(__('Remove'));
+                        delBtn.addEventListener('click', function () {
+                            removeHolidayUrl(item.delete, true);
+                        });
+                    }
+                    viewList.appendChild(card);
+                });
+            }
+            if (form) form.hidden = true;
+            return;
+        }
+
+        if (viewSingle) viewSingle.hidden = false;
+        if (viewList) viewList.hidden = true;
+
+        const name = trigger.getAttribute('data-name') || 'Holiday';
+        document.getElementById('holidayViewTitle').textContent = name;
+        document.getElementById('holidayViewName').textContent = name;
         document.getElementById('holidayViewDate').textContent = trigger.getAttribute('data-date') || '—';
+
         const kind = trigger.getAttribute('data-kind') || 'public';
         const kindEl = document.getElementById('holidayViewKind');
         kindEl.textContent = trigger.getAttribute('data-kind-label') || kind;
         kindEl.className = 'b ' + (kind === 'cutoff' ? 'er' : kind === 'public' ? 'ok' : 'wn');
+
+        const durBadge = document.getElementById('holidayViewDuration');
+        if (durBadge) durBadge.textContent = trigger.getAttribute('data-duration') || 'Full Day';
+        const shiftBadge = document.getElementById('holidayViewShift');
+        if (shiftBadge) shiftBadge.textContent = trigger.getAttribute('data-shift') || 'All Shifts';
+
+        const winEl = document.getElementById('holidayViewWindow');
+        const winText = trigger.getAttribute('data-window') || '';
+        if (winEl) {
+            winEl.hidden = !winText;
+            winEl.textContent = winText ? 'Time: ' + winText : '';
+        }
+        const scopeEl = document.getElementById('holidayViewScope');
+        if (scopeEl) {
+            scopeEl.textContent = trigger.getAttribute('data-scope') || '';
+        }
         const help = document.getElementById('holidayViewHelp');
         if (help) help.textContent = trigger.getAttribute('data-kind-help') || '';
 
-        const form = document.getElementById('holidayDeleteForm');
         if (form) {
             const action = trigger.getAttribute('data-delete');
             form.action = action || '#';
@@ -215,11 +592,20 @@
         }
     });
 
+    if (addAnotherBtn && addModal) {
+        addAnotherBtn.addEventListener('click', function () {
+            const iso = viewModal.dataset.iso || '';
+            if (window.bootstrap) {
+                window.bootstrap.Modal.getInstance(viewModal)?.hide();
+                if (iso) addModal.dataset.selectedDate = iso;
+                window.bootstrap.Modal.getOrCreateInstance(addModal).show();
+            }
+        });
+    }
+
     viewModal.addEventListener('hidden.bs.modal', function () {
         markSelected('');
     });
-
-    const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
     function viewedMonth() {
         const bar = document.querySelector('[data-hc-year]');
@@ -241,6 +627,7 @@
         }).done(function (html) {
             const body = document.getElementById('hcBody');
             if (body) body.innerHTML = html;
+            refreshShiftDefaultsFromDom();
             const next = new URL(window.location.href);
             next.searchParams.set('year', year);
             next.searchParams.set('month', month);

@@ -20,6 +20,7 @@ class AttendanceCalculator
         private readonly WorkHourResolver $hours,
         private readonly AttendanceSessions $sessions,
         private readonly HolidaySandwichEvaluator $sandwich,
+        private readonly HolidayResolver $holidays,
     ) {}
 
     public function recalculate(Employee $employee, Carbon $date, bool $propagateSandwich = true): AttendanceDay
@@ -33,7 +34,11 @@ class AttendanceCalculator
                 'work_date' => $date->toDateString(),
             ]);
         $roster = ShiftRoster::query()->where('employee_id', $employee->id)->whereDate('work_date', $date)->first();
-        $holiday = Holiday::query()->where('company_id', $employee->company_id)->whereDate('holiday_date', $date)->first();
+        $holidayCandidates = Holiday::query()
+            ->where('company_id', $employee->company_id)
+            ->whereDate('holiday_date', $date)
+            ->get();
+        $holiday = $this->holidays->match($employee, $date, $holidayCandidates);
         $employeeHoliday = EmployeeHoliday::query()->where('employee_id', $employee->id)->whereDate('holiday_date', $date)->exists();
         $leave = LeaveRequest::query()
             ->where('employee_id', $employee->id)
@@ -122,7 +127,9 @@ class AttendanceCalculator
         $status = 'absent';
         $remarks = $day->remarks === HolidaySandwichEvaluator::REMARK ? null : $day->remarks;
 
-        if (($holiday && $holiday->closesTheCompany()) || $employeeHoliday) {
+        if ($holiday && $holiday->closesTheCompany() && $holiday->isHalfDay()) {
+            $status = $in ? 'present' : 'half_day';
+        } elseif (($holiday && $holiday->closesTheCompany()) || $employeeHoliday) {
             $status = 'holiday';
         } elseif ($leave) {
             $status = 'on_leave';

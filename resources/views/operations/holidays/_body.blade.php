@@ -4,7 +4,7 @@
     $prev = $start->copy()->subMonth();
     $next = $start->copy()->addMonth();
     $todayMonth = now()->startOfMonth();
-    $byDate = $holidays->keyBy(fn ($holiday) => $holiday->holiday_date->toDateString());
+    $byDate = $holidays->groupBy(fn ($holiday) => $holiday->holiday_date->toDateString());
     $today = now()->toDateString();
     $weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     $leading = $start->dayOfWeekIso - 1;
@@ -14,7 +14,7 @@
     ];
 @endphp
 
-<div class="hc-month-bar" data-hc-year="{{ $year }}" data-hc-month="{{ $month }}">
+<div class="hc-month-bar" data-hc-year="{{ $year }}" data-hc-month="{{ $month }}" data-shift-defaults='@json($shiftDefaults)'>
     <a class="btn hc-month-nav" href="{{ route('holidays.index', ['year' => $prev->year, 'month' => $prev->month]) }}" aria-label="{{ __('Previous month') }}"><x-i name="back" :size="14" />{{ $prev->format('M') }}</a>
     <div class="hc-month-title">
         <b>{{ $start->format('F Y') }}</b>
@@ -66,11 +66,16 @@
                     @php
                         $cursor = $start->copy()->day($day);
                         $date = $cursor->toDateString();
-                        $holiday = $byDate->get($date);
+                        $dayHolidays = $byDate->get($date, collect());
                     @endphp
                     @include('operations.holidays.partials.day', [
                         'date' => $date,
-                        'holiday' => $holiday,
+                        'dayHolidays' => $dayHolidays,
+                        'holiday' => $dayHolidays->first(),
+                        'holidayResolver' => $holidayResolver,
+                        'deptMap' => $deptMap,
+                        'roleMap' => $roleMap,
+                        'empMap' => $empMap,
                         'isOutside' => false,
                         'today' => $today,
                         'canEdit' => $canEdit,
@@ -91,6 +96,10 @@
             <div class="cb">
                 <div class="hc-list">
                     @forelse($holidays as $holiday)
+                        @php
+                            $scopeText = $holidayResolver->scopeSummary($holiday, $deptMap, $roleMap, $empMap);
+                            $winText = $holiday->timeWindowLabel();
+                        @endphp
                         <button
                             type="button"
                             class="hc-list-item kind-{{ $holiday->kind }}"
@@ -100,6 +109,10 @@
                             data-kind="{{ $holiday->kind }}"
                             data-kind-label="{{ $holiday->kindLabel() }}"
                             data-kind-help="{{ $holiday->kindHelp() }}"
+                            data-duration="{{ $holiday->durationLabel() }}"
+                            data-shift="{{ $holiday->shiftLabel() }}"
+                            data-window="{{ $winText }}"
+                            data-scope="{{ $scopeText }}"
                             data-date="{{ $holiday->holiday_date->format('D, d M Y') }}"
                             data-iso="{{ $holiday->holiday_date->toDateString() }}"
                             @if($canEdit) data-delete="{{ route('holidays.destroy', $holiday) }}" @endif
@@ -110,7 +123,7 @@
                             </span>
                             <span class="hc-list-copy">
                                 <b>{{ $holiday->name }}</b>
-                                <small>{{ $holiday->holiday_date->format('l') }} · {{ $holiday->kind === 'cutoff' ? 'Cutoff for everyone' : ($holiday->kind === 'public' ? 'Paid for everyone' : $holiday->kindLabel()) }}</small>
+                                <small>{{ $holiday->holiday_date->format('D') }} · {{ $scopeText }}</small>
                             </span>
                         </button>
                     @empty

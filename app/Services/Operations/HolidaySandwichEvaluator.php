@@ -31,6 +31,7 @@ class HolidaySandwichEvaluator
     public function __construct(
         private readonly WorkCalendarResolver $calendar,
         private readonly WorkHourResolver $hours,
+        private readonly HolidayResolver $holidays,
     ) {}
 
     /**
@@ -74,7 +75,7 @@ class HolidaySandwichEvaluator
         }
 
         /** @var Holiday|null $companyHoliday */
-        $companyHoliday = $context['public_holidays']->get($key);
+        $companyHoliday = $this->holidays->match($employee, $day, $context['public_holidays']->get($key));
         if ($companyHoliday && $companyHoliday->kind === 'cutoff') {
             return false;
         }
@@ -99,8 +100,8 @@ class HolidaySandwichEvaluator
         $key = $day->toDateString();
 
         /** @var Holiday|null $companyHoliday */
-        $companyHoliday = $context['public_holidays']->get($key);
-        if ($companyHoliday && $companyHoliday->closesTheCompany()) {
+        $companyHoliday = $this->holidays->match($employee, $day, $context['public_holidays']->get($key));
+        if ($companyHoliday && $companyHoliday->closesTheCompany() && ! $companyHoliday->isHalfDay()) {
             return true;
         }
 
@@ -173,7 +174,7 @@ class HolidaySandwichEvaluator
                 ->whereDate('holiday_date', '>=', $from)
                 ->whereDate('holiday_date', '<=', $to)
                 ->get()
-                ->keyBy(fn (Holiday $h) => $h->holiday_date->toDateString()),
+                ->groupBy(fn (Holiday $h) => $h->holiday_date->toDateString()),
             'own_holidays' => EmployeeHoliday::query()
                 ->where('employee_id', $employee->id)
                 ->whereDate('holiday_date', '>=', $from)
@@ -222,7 +223,7 @@ class HolidaySandwichEvaluator
             }
 
             /** @var Holiday|null $pub */
-            $pub = $context['public_holidays']->get($key);
+            $pub = $this->holidays->match($employee, $cursor, $context['public_holidays']->get($key));
             if ($pub && $pub->kind === 'cutoff') {
                 // Cutoff holiday already counts as unpaid absence if needed, keep scanning or treat as off block boundary.
                 continue;

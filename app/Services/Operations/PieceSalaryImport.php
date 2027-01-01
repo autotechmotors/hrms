@@ -34,7 +34,7 @@ class PieceSalaryImport
         foreach (array_slice($rows, $start) as $row) {
             $code = trim((string) ($row[$codeAt] ?? ''));
             $raw = trim((string) ($row[$amountAt] ?? ''));
-            if ($code === '' && $raw === '') {
+            if ($raw === '') {
                 continue;
             }
             $amount = is_numeric(str_replace([',', '₹', ' '], '', $raw))

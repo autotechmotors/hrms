@@ -35,6 +35,12 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SalarySheetController extends Controller
@@ -170,6 +176,7 @@ class SalarySheetController extends Controller
             'previewSummary' => $previewSummary,
             'hasSelection' => $deptScope['ids'] !== [] || $deptNotAvailable,
             'deptNotAvailable' => $deptNotAvailable,
+            'selectedValues' => $deptScope['raw'],
             'showDepartmentTag' => count($deptScope['ids']) > 1,
             'canDraftEdit' => PayAccess::canEditSalaryDraft($user),
             'canDecide' => PayAccess::canDecideSalary($user),
@@ -1221,13 +1228,89 @@ class SalarySheetController extends Controller
     public function pieceTemplate(Request $request): StreamedResponse
     {
         $this->authorizeAny('salary.draft', 'salary.manage', 'salary.decide');
+        $user = $request->user();
+        $visibleDepartments = $this->salaryDropdownDepartments($user);
+        $hasExplicitInput = $request->has('department_ids') || $request->has('department_id') || $request->boolean('depts_empty');
+        $deptScope = $this->resolveDepartmentScope($request, $visibleDepartments, false);
+        abort_if($deptScope['not_available'] ?? false, 403);
 
-        return response()->streamDownload(function (): void {
-            $out = fopen('php://output', 'w');
-            fputcsv($out, ['Employee ID', 'Net Salary']);
-            fclose($out);
-        }, 'piece-salary-template.csv', [
-            'Content-Type' => 'text/csv',
+        $deptIds = $deptScope['ids'];
+        if (! $hasExplicitInput && $deptIds === []) {
+            $deptIds = PayAccess::canSeeAllSalaryDepartments($user)
+                ? $visibleDepartments->pluck('id')->map(fn ($id) => (int) $id)->values()->all()
+                : $this->salaryActiveEmployees($user)
+                    ->pluck('department_id')
+                    ->filter()
+                    ->unique()
+                    ->map(fn ($id) => (int) $id)
+                    ->values()
+                    ->all();
+        }
+
+        $people = $deptIds === []
+            ? collect()
+            : $this->salaryActiveEmployees($user)
+                ->where('employees.salary_type', Employee::SALARY_PIECE)
+                ->whereIn('employees.department_id', $deptIds)
+                ->with('department:id,name')
+                ->reorder('employees.department_id')
+                ->orderBy('employees.employee_code')
+                ->get([
+                    'employees.id',
+                    'employees.employee_code',
+                    'employees.first_name',
+                    'employees.middle_name',
+                    'employees.last_name',
+                    'employees.department_id',
+                    'employees.salary_type',
+                ]);
+
+        $book = new Spreadsheet;
+        $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
+        $sheet = $book->getActiveSheet();
+        $sheet->setTitle('Piece Salary Sample');
+
+        $headers = ['Employee ID', 'Name', 'Department', 'Net Salary'];
+        foreach ($headers as $idx => $heading) {
+            $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($idx + 1);
+            $sheet->setCellValue($col.'1', $heading);
+        }
+        $sheet->getStyle('A1:D1')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1E293B']],
+            'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getRowDimension(1)->setRowHeight(24);
+        $sheet->freezePane('A2');
+
+        $rowNum = 2;
+        foreach ($people as $person) {
+            $sheet->setCellValueExplicit('A'.$rowNum, (string) $person->employee_code, DataType::TYPE_STRING);
+            $sheet->setCellValue('B'.$rowNum, (string) $person->full_name);
+            $sheet->setCellValue('C'.$rowNum, (string) ($person->department?->name ?? '—'));
+            $sheet->setCellValue('D'.$rowNum, '');
+            $rowNum++;
+        }
+
+        $lastDataRow = max(2, $rowNum - 1);
+        $sheet->getStyle("A1:D{$lastDataRow}")->getBorders()->getAllBorders()->applyFromArray([
+            'borderStyle' => Border::BORDER_THIN,
+            'color' => ['rgb' => 'CBD5E1'],
+        ]);
+        $sheet->getStyle("D2:D{$lastDataRow}")->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->getStyle("D2:D{$lastDataRow}")->getFill()->applyFromArray([
+            'fillType' => Fill::FILL_SOLID,
+            'startColor' => ['rgb' => 'FEFCE8'],
+        ]);
+
+        foreach (['A' => 18, 'B' => 30, 'C' => 22, 'D' => 16] as $col => $width) {
+            $sheet->getColumnDimension($col)->setWidth($width);
+        }
+
+        return response()->streamDownload(function () use ($book): void {
+            (new Xlsx($book))->save('php://output');
+        }, 'piece-salary-sample.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
     }
 

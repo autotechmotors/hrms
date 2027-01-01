@@ -1059,6 +1059,17 @@
         syncBrowserUrl();
     });
 
+    $(document).on('click', '.sg-import-sample', function () {
+        var deptIds = $('#sgDept').val() || [];
+        var url = new URL(@json(route('salary-sheets.piece-template')), window.location.origin);
+        if (deptIds.length) {
+            deptIds.forEach(function (id) { url.searchParams.append('department_ids[]', id); });
+        } else {
+            url.searchParams.append('department_ids[]', 'all');
+        }
+        this.href = url.toString();
+    });
+
     $(document).on('change', '#sgPieceFile', function () {
         var file = this.files && this.files[0];
         var input = this;

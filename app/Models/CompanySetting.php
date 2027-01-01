@@ -19,6 +19,10 @@ class CompanySetting extends Model
         'default_department_id',
         'auto_assign_department_on_create',
         'auto_assign_department_on_code_update',
+        'holiday_day_start',
+        'holiday_day_end',
+        'holiday_night_start',
+        'holiday_night_end',
     ];
 
     protected static function booted(): void
@@ -43,6 +47,41 @@ class CompanySetting extends Model
             'default_department_id' => 'integer',
             'auto_assign_department_on_create' => 'boolean',
             'auto_assign_department_on_code_update' => 'boolean',
+        ];
+    }
+
+    /**
+     * Normalized Day & Night holiday default clock windows (`HH:MM`) plus computed midpoint end for half-day presets.
+     *
+     * @return array{day: array{start: string, end: string, half_end: string}, night: array{start: string, end: string, half_end: string}}
+     */
+    public function holidayShiftWindows(): array
+    {
+        $fmt = static function (mixed $raw, string $fallback): string {
+            $str = trim((string) $raw);
+            if (preg_match('/^(\d{2}:\d{2})/', $str, $m)) {
+                return $m[1];
+            }
+
+            return $fallback;
+        };
+
+        $dayStart = $fmt($this->holiday_day_start, '08:00');
+        $dayEnd = $fmt($this->holiday_day_end, '19:00');
+        $nightStart = $fmt($this->holiday_night_start, '20:00');
+        $nightEnd = $fmt($this->holiday_night_end, '07:00');
+
+        return [
+            'day' => [
+                'start' => $dayStart,
+                'end' => $dayEnd,
+                'half_end' => \App\Services\Operations\HolidayResolver::halfEnd($dayStart, $dayEnd),
+            ],
+            'night' => [
+                'start' => $nightStart,
+                'end' => $nightEnd,
+                'half_end' => \App\Services\Operations\HolidayResolver::halfEnd($nightStart, $nightEnd),
+            ],
         ];
     }
 

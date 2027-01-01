@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\AttendanceDay;
 use App\Models\AttendanceRule;
+use App\Models\CompanySetting;
+use App\Models\Department;
 use App\Models\DepartmentWorkHour;
 use App\Models\EmployeeHoliday;
 use App\Models\EmployeeSalary;
@@ -11,6 +13,7 @@ use App\Models\EmployeeWorkHour;
 use App\Models\GatePass;
 use App\Models\Holiday;
 use App\Models\LeaveRequest;
+use App\Models\Role;
 use App\Models\SalaryHead;
 use App\Models\SalaryStructure;
 use App\Models\SalaryStructureLine;
@@ -620,6 +623,182 @@ class PayDayTest extends TestCase
 
         $this->assertSame(0, $pay['overtime_minutes']);
         $this->assertSame(0, $pay['early_minutes']);
+    }
+
+    public function test_scoped_shift_and_half_day_holidays_pay_and_overtime_math(): void
+    {
+        $org = $this->makeCompany('SHL');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $deptOther = Department::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'Cutting',
+            'code' => 'CUT',
+            'is_active' => true,
+        ]);
+        $workerRole = Role::query()->where('slug', 'worker')->first()
+            ?? Role::query()->create(['name' => 'Worker', 'slug' => 'worker', 'is_active' => true]);
+        $managerRole = Role::query()->where('slug', 'department-manager')->first()
+            ?? Role::query()->create(['name' => 'Manager', 'slug' => 'department-manager', 'is_active' => true]);
+
+        $dayWorker = $this->makeEmployee($org, 'DW1');
+        $dayWorker->update(['role_id' => $workerRole->id]);
+        $otherDeptEmp = $this->makeEmployee($org, 'OD1');
+        $otherDeptEmp->update(['department_id' => $deptOther->id, 'role_id' => $workerRole->id]);
+        $nightWorker = $this->makeEmployee($org, 'NW1');
+        $nightWorker->update(['role_id' => $workerRole->id]);
+        $supervisor = $this->makeEmployee($org, 'SUP1');
+        $supervisor->update(['role_id' => $managerRole->id]);
+
+        $structure = $this->structure($org);
+        foreach ([$dayWorker, $otherDeptEmp, $nightWorker, $supervisor] as $emp) {
+            $this->paySalary($emp, $structure, 30000);
+        }
+
+        DepartmentWorkHour::query()->create([
+            'department_id' => $org['department']->id,
+            'hours_per_day' => 11,
+            'weekday_start' => '08:00:00',
+            'weekday_end' => '19:00:00',
+            'night_weekday_start' => '20:00:00',
+            'night_weekday_end' => '07:00:00',
+        ]);
+        DepartmentWorkHour::query()->create([
+            'department_id' => $deptOther->id,
+            'hours_per_day' => 11,
+            'weekday_start' => '08:00:00',
+            'weekday_end' => '19:00:00',
+        ]);
+        EmployeeWorkHour::query()->create([
+            'employee_id' => $nightWorker->id,
+            'uses_department' => true,
+            'shift_kind' => 'night',
+        ]);
+
+        // 1. Settings Day/Night defaults match 08:00-19:00 and 20:00-07:00, and Settings update persists cleanly.
+        $setting = CompanySetting::query()->firstOrCreate(['company_id' => $org['company']->id]);
+        $defaults = $setting->holidayShiftWindows();
+        $this->assertSame('08:00', $defaults['day']['start']);
+        $this->assertSame('19:00', $defaults['day']['end']);
+        $this->assertSame('13:30', $defaults['day']['half_end']);
+        $this->assertSame('20:00', $defaults['night']['start']);
+        $this->assertSame('07:00', $defaults['night']['end']);
+        $this->assertSame('01:30', $defaults['night']['half_end']);
+
+        $this->actingAsScoped($hr)->put(route('settings.update'), [
+            'block_inactive_days' => 5,
+            'out_inactive_minutes' => 5,
+            'holiday_day_start' => '08:00',
+            'holiday_day_end' => '19:00',
+            'holiday_night_start' => '20:00',
+            'holiday_night_end' => '07:00',
+        ])->assertRedirect();
+
+        $this->actingAsScoped($hr)->get(route('holidays.index', ['year' => 2026, 'month' => 11]))
+            ->assertOk()
+            ->assertSee('All Shifts (Day & Night)', false)
+            ->assertSee('Half Day', false)
+            ->assertSee('08:00', false)
+            ->assertSee('20:00', false);
+
+        // 2. Scoped Full-Day Paid Holiday via controller for primary dept + worker role + Day Shift only.
+        $this->actingAsScoped($hr)->postJson(route('holidays.store'), [
+            'holiday_date' => '2026-11-10',
+            'name' => 'Day Dept Shift Holiday',
+            'kind' => 'public',
+            'duration_type' => 'full_day',
+            'shift_kind' => 'day',
+            'department_ids' => [$org['department']->id],
+            'role_ids' => [$workerRole->id],
+            'employee_ids' => ['all'],
+        ])->assertOk();
+
+        // Exact same scope on same date is rejected, while Night shift on same date succeeds.
+        $this->actingAsScoped($hr)->postJson(route('holidays.store'), [
+            'holiday_date' => '2026-11-10',
+            'name' => 'Duplicate Scope',
+            'kind' => 'public',
+            'duration_type' => 'full_day',
+            'shift_kind' => 'day',
+            'department_ids' => [$org['department']->id],
+            'role_ids' => [$workerRole->id],
+        ])->assertStatus(422);
+
+        $this->actingAsScoped($hr)->postJson(route('holidays.store'), [
+            'holiday_date' => '2026-11-10',
+            'name' => 'Night Half Holiday',
+            'kind' => 'public',
+            'duration_type' => 'half_day',
+            'shift_kind' => 'night',
+            'department_ids' => ['all'],
+            'role_ids' => [$workerRole->id],
+        ])->assertOk();
+
+        $math = app(PayDayMath::class);
+
+        // Day worker came in on Full-Day Paid Holiday (08:00-19:00 = 11h): earns full 1000 salary + full 11h OT!
+        AttendanceDay::query()->where('employee_id', $dayWorker->id)->whereDate('work_date', '2026-11-10')->delete();
+        AttendanceDay::query()->create([
+            'employee_id' => $dayWorker->id,
+            'work_date' => '2026-11-10',
+            'punch_in' => '08:00:00',
+            'punch_out' => '19:00:00',
+            'status' => 'holiday',
+            'source' => 'manual',
+        ]);
+        $dayWorkerRes = $math->range($dayWorker, Carbon::parse('2026-11-10'), Carbon::parse('2026-11-10'));
+        $this->assertSame('H', $dayWorkerRes['days']['2026-11-10']['status']);
+        $this->assertEqualsWithDelta(1000.0, $dayWorkerRes['earned'], 0.02);
+        $this->assertSame(660, $dayWorkerRes['overtime_minutes']);
+        $this->assertEqualsWithDelta(1000.0, $dayWorkerRes['overtime_pay'], 0.02);
+
+        // Other department worker (excluded) & Supervisor (role excluded) without punch get absent cutoff.
+        $otherRes = $math->range($otherDeptEmp, Carbon::parse('2026-11-10'), Carbon::parse('2026-11-10'));
+        $supRes = $math->range($supervisor, Carbon::parse('2026-11-10'), Carbon::parse('2026-11-10'));
+        $this->assertSame('A', $otherRes['days']['2026-11-10']['status']);
+        $this->assertSame('A', $supRes['days']['2026-11-10']['status']);
+
+        // Night worker matched the Night Half-Day Holiday (20:00-01:30 = half of 20:00-07:00), absent all day -> keeps 50% (500)!
+        $nightRes = $math->range($nightWorker, Carbon::parse('2026-11-10'), Carbon::parse('2026-11-10'));
+        $this->assertEqualsWithDelta(500.0, $nightRes['earned'], 0.5);
+        $this->assertEqualsWithDelta(500.0, $nightRes['cutoff'], 0.5);
+
+        // 3. Individual-employee scoped Half-Day Public Holiday on 2026-11-12 (08:00-13:30)
+        $this->actingAsScoped($hr)->postJson(route('holidays.store'), [
+            'holiday_date' => '2026-11-12',
+            'name' => 'Half Day Festival',
+            'kind' => 'public',
+            'duration_type' => 'half_day',
+            'shift_kind' => 'day',
+            'start_time' => '08:00',
+            'end_time' => '13:30',
+            'employee_ids' => [$dayWorker->id],
+        ])->assertOk();
+
+        // Day worker works full day (08:00-19:00) -> 1000 base salary (0 cut) + 5.5h (330m) OT from holiday window!
+        AttendanceDay::query()->where('employee_id', $dayWorker->id)->whereDate('work_date', '2026-11-12')->delete();
+        AttendanceDay::query()->create([
+            'employee_id' => $dayWorker->id,
+            'work_date' => '2026-11-12',
+            'punch_in' => '08:00:00',
+            'punch_out' => '19:00:00',
+            'status' => 'present',
+            'source' => 'manual',
+        ]);
+        $halfWorkedFull = $math->range($dayWorker, Carbon::parse('2026-11-12'), Carbon::parse('2026-11-12'));
+        $this->assertEqualsWithDelta(1000.0, $halfWorkedFull['earned'], 0.02);
+        $this->assertSame(0.0, $halfWorkedFull['cutoff']);
+        $this->assertSame(330, $halfWorkedFull['overtime_minutes']);
+        $this->assertEqualsWithDelta(500.0, $halfWorkedFull['overtime_pay'], 0.05);
+
+        // Works ONLY expected afternoon half (13:30-19:00) -> 1000 salary, 0 cut, 0 OT!
+        AttendanceDay::query()
+            ->where('employee_id', $dayWorker->id)
+            ->whereDate('work_date', '2026-11-12')
+            ->update(['punch_in' => '13:30:00', 'punch_out' => '19:00:00']);
+        $halfWorkedWorkOnly = $math->range($dayWorker, Carbon::parse('2026-11-12'), Carbon::parse('2026-11-12'));
+        $this->assertEqualsWithDelta(1000.0, $halfWorkedWorkOnly['earned'], 0.02);
+        $this->assertSame(0.0, $halfWorkedWorkOnly['cutoff']);
+        $this->assertSame(0, $halfWorkedWorkOnly['overtime_minutes']);
     }
 
     private function paySalary($employee, SalaryStructure $structure, float $amount): void
