@@ -247,18 +247,11 @@
         input.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
-    function setClockValue(input, val) {
-        if (!input) return;
-        if (window.HRMS && typeof window.HRMS.setTimeFieldValue === 'function') {
-            window.HRMS.setTimeFieldValue(input, val || '');
-            return;
-        }
-        input.value = val || '';
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-
     const addModal = document.getElementById('holidayModal');
     if (addModal) {
+        addModal.querySelectorAll('select').forEach((sel) => sel.setAttribute('data-native', '1'));
+
+        const kindEl = addModal.querySelector('[name="kind"]');
         const deptEl = document.getElementById('hcDepartments');
         const roleEl = document.getElementById('hcRoles');
         const empEl = document.getElementById('hcEmployees');
@@ -272,6 +265,58 @@
 
         if (window.HRMS && typeof window.HRMS.initTimePickers === 'function') {
             window.HRMS.initTimePickers(addModal);
+        }
+
+        function setClockStateAndValue(input, val, disabled) {
+            if (!input) return;
+            if (!input.dataset.picked && window.HRMS && typeof window.HRMS.initTimePickers === 'function') {
+                window.HRMS.initTimePickers(timeWrap || addModal);
+            }
+            if (window.HRMS && typeof window.HRMS.setTimeFieldState === 'function') {
+                window.HRMS.setTimeFieldState(input, { disabled: Boolean(disabled), required: false });
+            } else {
+                input.disabled = Boolean(disabled);
+            }
+            if (val !== undefined) {
+                if (window.HRMS && typeof window.HRMS.setTimeFieldValue === 'function') {
+                    window.HRMS.setTimeFieldValue(input, val || '');
+                } else {
+                    input.value = val || '';
+                }
+                if (input.value !== (val || '') && !input._flatpickr) {
+                    input.value = val || '';
+                }
+                const alt = input._flatpickr && input._flatpickr.altInput;
+                if (alt) {
+                    alt.disabled = Boolean(disabled);
+                }
+            }
+        }
+
+        function setupSingleSelect(el, onChange) {
+            if (!el) return;
+            if (window.jQuery && jQuery.fn.select2) {
+                const $el = jQuery(el);
+                if ($el.data('select2')) $el.select2('destroy');
+                $el.select2({
+                    width: '100%',
+                    dropdownParent: jQuery('#holidayModal'),
+                    minimumResultsForSearch: Infinity
+                });
+                $el.off('change.hc select2:select.hc').on('change.hc select2:select.hc', function () {
+                    onChange();
+                });
+            } else {
+                el.addEventListener('change', onChange);
+            }
+        }
+
+        function setSingleValue(el, val) {
+            if (!el) return;
+            el.value = val;
+            if (window.jQuery && jQuery(el).data('select2')) {
+                jQuery(el).val(val).trigger('change.select2');
+            }
         }
 
         function selectedValues(el) {
@@ -386,25 +431,19 @@
             }
             if (!startInput || !endInput) return;
 
-            startInput.disabled = !showTiming;
-            endInput.disabled = !showTiming;
-
             if (!showTiming) {
-                if (autoFillValues) {
-                    setClockValue(startInput, '');
-                    setClockValue(endInput, '');
-                }
+                setClockStateAndValue(startInput, autoFillValues ? '' : undefined, true);
+                setClockStateAndValue(endInput, autoFillValues ? '' : undefined, true);
                 return;
             }
 
             const key = shift === 'night' ? 'night' : 'day';
             const cfg = (shiftDefaults && shiftDefaults[key]) ? shiftDefaults[key] : { start: '08:00', end: '19:00', half_end: '13:30' };
-            if (autoFillValues) {
-                const targetStart = cfg.start || '08:00';
-                const targetEnd = dur === 'half_day' ? (cfg.half_end || '13:30') : (cfg.end || '19:00');
-                setClockValue(startInput, targetStart);
-                setClockValue(endInput, targetEnd);
-            }
+            const targetStart = autoFillValues ? (cfg.start || '08:00') : undefined;
+            const targetEnd = autoFillValues ? (dur === 'half_day' ? (cfg.half_end || '13:30') : (cfg.end || '19:00')) : undefined;
+
+            setClockStateAndValue(startInput, targetStart, false);
+            setClockStateAndValue(endInput, targetEnd, false);
 
             if (timeNote) {
                 timeNote.textContent = dur === 'half_day'
@@ -413,6 +452,15 @@
             }
         }
 
+        const paintKind = function () {
+            const note = addModal.querySelector('.hc-paid-note');
+            if (!kindEl || !note) return;
+            note.textContent = kindEl.value === 'cutoff' ? note.getAttribute('data-cutoff') : note.getAttribute('data-public');
+        };
+
+        setupSingleSelect(kindEl, paintKind);
+        setupSingleSelect(durEl, () => syncTimings(true));
+        setupSingleSelect(shiftEl, () => syncTimings(true));
         setupScopeSelect(deptEl, rebuildEmployeeOptions);
         setupScopeSelect(roleEl, rebuildEmployeeOptions);
         setupScopeSelect(empEl, function () {
@@ -420,17 +468,6 @@
             const specific = selectedValues(empEl).filter((v) => v !== 'all').length;
             updateScopeSummary(matched, specific);
         });
-
-        durEl?.addEventListener('change', () => syncTimings(true));
-        shiftEl?.addEventListener('change', () => syncTimings(true));
-
-        const paintKind = function () {
-            const kind = addModal.querySelector('[name="kind"]');
-            const note = addModal.querySelector('.hc-paid-note');
-            if (!kind || !note) return;
-            note.textContent = kind.value === 'cutoff' ? note.getAttribute('data-cutoff') : note.getAttribute('data-public');
-        };
-        addModal.querySelector('[name="kind"]')?.addEventListener('change', paintKind);
 
         const applyFromModal = function (event) {
             const trigger = event ? triggerEl(event) : null;
@@ -441,19 +478,15 @@
             markSelected(addModal.dataset.selectedDate || '');
             setHolidayDate(addModal.querySelector('[name="holiday_date"]'), addModal.dataset.selectedDate || '');
             if (event) {
-                const kind = addModal.querySelector('[name="kind"]');
-                if (kind) {
-                    kind.value = 'public';
-                    if (window.jQuery && jQuery(kind).data('select2')) {
-                        jQuery(kind).val('public').trigger('change.select2');
-                    }
-                }
-                if (durEl) durEl.value = 'full_day';
-                if (shiftEl) shiftEl.value = 'all';
+                setSingleValue(kindEl, 'public');
+                setSingleValue(durEl, 'full_day');
+                setSingleValue(shiftEl, 'all');
                 setSelectValues(deptEl, ['all']);
                 setSelectValues(roleEl, ['all']);
                 rebuildEmployeeOptions();
                 syncTimings(true);
+            } else {
+                syncTimings(false);
             }
             paintKind();
         };
@@ -637,6 +670,9 @@
     }
 
     function postForm(form, method) {
+        if (document.activeElement && form.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
+            document.activeElement.blur();
+        }
         const button = form.querySelector('button[type="submit"]');
         if (button) button.disabled = true;
         window.jQuery.ajax({
