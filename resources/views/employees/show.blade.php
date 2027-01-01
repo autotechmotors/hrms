@@ -40,13 +40,22 @@
         $hoursPayDetail = $hoursPayDetail ?? null;
         $assignedSummary = $assignedSummary ?? ['direct' => 0, 'total' => 0];
         $currentSalaryAmt = $hoursPayDetail['current']?->gross_monthly ?? null;
+        $currentRentAmt = $hoursPayDetail['rentDetail']['current']?->monthly_amount ?? null;
+        $nextRentObj = $hoursPayDetail['rentDetail']['upcoming'] ?? null;
+        $hoursPayCountLabel = match (true) {
+            ! $employee->isPieceSalary() && $currentSalaryAmt && $currentRentAmt > 0 => '₹'.number_format((float) $currentSalaryAmt, 0).' + ₹'.number_format((float) $currentRentAmt, 0).'R',
+            ! $employee->isPieceSalary() && $currentSalaryAmt => '₹'.number_format((float) $currentSalaryAmt, 0),
+            $currentRentAmt > 0 => 'Rent ₹'.number_format((float) $currentRentAmt, 0),
+            $nextRentObj !== null => 'Next ₹'.number_format((float) $nextRentObj->monthly_amount, 0).'R',
+            default => null,
+        };
 
         // Advance history intentionally sits above Attendance in both the right menu and stage flow.
         $sections = array_filter([
             'identity' => ['label' => __('Identity & login'), 'hint' => __('Name, ID and password'), 'icon' => 'face', 'count' => null],
             'contact' => ['label' => __('Contact & address'), 'hint' => __('Phone, email and home'), 'icon' => 'phone', 'count' => null],
             'placement' => ['label' => __('Placement & terms'), 'hint' => __('Dept, role, joining and team'), 'icon' => 'building', 'count' => $assignedSummary['total'] > 0 ? (string) $assignedSummary['total'] : null],
-            'hours_pay' => ! empty($hoursPayDetail) ? ['label' => __('Hours, shift & salary'), 'hint' => $employee->isPieceSalary() ? __('Clocks, shift & pay type') : __('Working hours, shift & salary history'), 'icon' => 'wallet', 'count' => ! $employee->isPieceSalary() && $currentSalaryAmt ? '₹'.number_format((float) $currentSalaryAmt, 0) : null] : null,
+            'hours_pay' => ! empty($hoursPayDetail) ? ['label' => __('Hours, shift & salary'), 'hint' => $employee->isPieceSalary() ? __('Clocks, shift, pay type & rent') : __('Working hours, shift, salary & rent'), 'icon' => 'wallet', 'count' => $hoursPayCountLabel] : null,
             'advances' => ! empty($advanceHistory) ? ['label' => __('Advance history'), 'hint' => __('Advances and recoveries'), 'icon' => 'wallet', 'count' => (string) $advanceHistory['taken']] : null,
             'attendance' => $attendanceRows !== null ? ['label' => __('Attendance'), 'hint' => __('Summary and view log'), 'icon' => 'clock', 'count' => $attStats['total'].'d'] : null,
             'documents' => $hasDocumentSection ? ['label' => __('Documents'), 'hint' => __('Files and ID proofs'), 'icon' => 'file', 'count' => (string) $employee->documents->count()] : null,
@@ -248,12 +257,12 @@
                             <div class="ef-hp-title">
                                 <span class="ef-ico"><x-i name="wallet" :size="18" /></span>
                                 <div>
-                                    <h2>{{ __('Working hours, shift & salary') }}</h2>
-                                    <p>{{ ($hoursPayDetail['canEditSalary'] ?? false) ? __('Edit clocks, day/night shift schedule, and salary history below.') : (($hoursPayDetail['canEditHours'] ?? false) ? __('Edit working hours and day/night shift schedule. Salary & history stay view-only.') : __('Full working hours, day/night shift schedule, and salary history.')) }}</p>
+                                    <h2>{{ __('Working hours, salary & rent') }}</h2>
+                                    <p>{{ ($hoursPayDetail['canEditSalary'] ?? false) ? __('Edit clocks, day/night shift schedule, salary, and monthly rent below.') : (($hoursPayDetail['canEditHours'] ?? false) ? __('Edit working hours and day/night shift schedule. Salary, rent & history stay view-only.') : __('Full working hours, day/night shift schedule, salary, and monthly rent history.')) }}</p>
                                 </div>
                             </div>
                             <div class="ef-subtabs" role="tablist" aria-label="{{ __('Working hours & salary') }}">
-                                @foreach([['all', __('All'), 'list'], ['hours', __('Working hours'), 'clock'], ['shift', __('Day and night'), 'cal'], ['salary', __('Salary & history'), 'wallet']] as $sub)
+                                @foreach([['all', __('All'), 'list'], ['hours', __('Working hours'), 'clock'], ['shift', __('Day and night'), 'cal'], ['salary', __('Salary & history'), 'wallet'], ['rent', __('Monthly rent'), 'building']] as $sub)
                                     <button type="button" role="tab" class="ef-sub{{ $loop->first ? ' is-on' : '' }}" data-hp-tab="{{ $sub[0] }}" aria-selected="{{ $loop->first ? 'true' : 'false' }}">
                                         <x-i :name="$sub[2]" :size="14" />{{ $sub[1] }}
                                     </button>
@@ -706,7 +715,7 @@
                     <x-text-field name="beneficiary_name" :label="__('Beneficiary')" :value="$activeBank?->beneficiary_name ?: $employee->full_name" required />
                     <x-text-field name="bank_name" :label="__('Bank')" :value="$activeBank?->bank_name" :placeholder="__('Filled from IFSC when blank')" />
                     <x-text-field name="account_number" :label="__('Account number')" :value="$activeBank?->account_number" required />
-                    <x-text-field name="ifsc" :label="__('IFSC')" :value="$activeBank?->ifsc" required data-ifsc-kotak-optional :placeholder="__('Optional for Kotak')" />
+                    <x-text-field name="ifsc" :label="__('IFSC')" :value="$activeBank?->ifsc" :placeholder="__('Optional')" />
                     <x-text-field name="effective_from" :label="__('Effective from')" type="date" :value="optional($activeBank?->effective_from)->toDateString() ?: now()->toDateString()" required />
                 </div>
                 <div class="modal-footer">
@@ -848,7 +857,7 @@
         function fromHash() {
             const hash = window.location.hash.replace('#', '').toLowerCase();
             if (hash === 'exit') return 'history';
-            if (hash === 'hoursandpaysection' || hash === 'hours' || hash === 'salary') return 'hours_pay';
+            if (hash === 'hoursandpaysection' || hash === 'hours' || hash === 'salary' || hash === 'rent') return 'hours_pay';
             return panes[hash] ? hash : null;
         }
 

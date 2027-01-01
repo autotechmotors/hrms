@@ -4,7 +4,7 @@ Company bank accounts, transfer batches, and batch export stay. Employee payout 
 
 ## Company account
 
-Required: label, account holder, bank name, account number (6–30 characters), IFSC. Optional: branch, GST number. GST may be empty. A filled GST must match the Indian GSTIN shape and is stored uppercase without spaces. IFSC is stored uppercase. The full account number is encrypted. The screen shows only the last four digits.
+Required: label, account holder, bank name, account number (6–30 characters). Optional: IFSC, branch, GST number. IFSC and GST may be empty. A filled GST must match the Indian GSTIN shape and is stored uppercase without spaces. IFSC is stored uppercase. The full account number is encrypted. The screen shows only the last four digits.
 
 Add company account is a top-bar button. It opens a Bootstrap modal. Validation errors reopen that modal. Saving uses a normal HTTP POST. Do not wrap account create or Excel download in ajax. Deleting an unused company account runs via AJAX (`DELETE bank/accounts/{account}`) with confirmation; accounts linked to existing payment files cannot be deleted until those payment files are deleted first.
 

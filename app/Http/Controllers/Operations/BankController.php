@@ -137,7 +137,7 @@ class BankController extends Controller
             'bank_name' => ['required', 'string', 'max:120'],
             'branch_name' => ['nullable', 'string', 'max:120'],
             'account_number' => ['required', 'string', 'min:6', 'max:30'],
-            'ifsc' => ['required', 'string', 'max:20'],
+            'ifsc' => ['nullable', 'string', 'max:20'],
             'gst_number' => ['nullable', 'string', 'regex:/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/'],
             'is_primary' => ['nullable', 'boolean'],
         ]);
@@ -156,7 +156,7 @@ class BankController extends Controller
             'branch_name' => $data['branch_name'] ?? null,
             'account_number' => $data['account_number'],
             'account_last4' => substr(preg_replace('/\D/', '', $data['account_number']) ?: $data['account_number'], -4),
-            'ifsc' => $data['ifsc'],
+            'ifsc' => (string) ($data['ifsc'] ?? ''),
             'gst_number' => $data['gst_number'] ?? null,
             'is_primary' => $makePrimary,
         ]);

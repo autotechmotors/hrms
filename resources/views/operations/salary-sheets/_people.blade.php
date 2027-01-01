@@ -44,6 +44,7 @@
                 <th>{{ __('ID') }}</th>
                 <th>{{ __('Employee') }}</th>
                 <th>{{ __('Base Salary') }}</th>
+                <th>{{ __('Rent (+)') }}</th>
                 <th>{{ __('Advance') }}</th>
                 <th>{{ __('Deduction') }}</th>
                 <th>{{ __('Total Overtime Pay') }}</th>
@@ -57,11 +58,18 @@
                     $pv = $person->getAttribute('preview_pay') ?? [];
                     $approvedOverlap = $pv['approved_overlap'] ?? null;
                     $isLockedApproved = is_array($approvedOverlap);
-                    $hoursReadyPerson = ! $isLockedApproved && $person->isHoursSalary() && (float) ($person->currentSalary?->gross_monthly ?? 0) > 0;
+                    $rentInfo = $pv['rent'] ?? ['current_rate' => 0.0, 'current_month_pending' => 0.0, 'arrears_pending' => 0.0, 'total_pending' => 0.0, 'pending_count' => 0, 'items' => []];
+                    $rentPending = round((float) ($rentInfo['total_pending'] ?? 0.0), 2);
+                    $rentCurrPending = round((float) ($rentInfo['current_month_pending'] ?? 0.0), 2);
+                    $rentArrearsPending = round((float) ($rentInfo['arrears_pending'] ?? 0.0), 2);
+                    $rentRate = round((float) ($rentInfo['current_rate'] ?? ($person->currentRent?->monthly_amount ?? 0.0)), 2);
+                    $rentItems = (array) ($rentInfo['items'] ?? []);
+
+                    $monthly = (float) ($pv['monthly_salary'] ?? ($person->currentSalary?->gross_monthly ?? 0));
+                    $hoursReadyPerson = ! $isLockedApproved && $person->isHoursSalary() && ($monthly > 0 || $rentPending > 0);
                     $piece = $person->isPieceSalary();
                     $canPick = ! $isLockedApproved && ($hoursReadyPerson || $piece);
                     $att = $pv['attendance'] ?? ($person->getAttribute('attendance_summary') ?? []);
-                    $monthly = (float) ($pv['monthly_salary'] ?? ($person->currentSalary?->gross_monthly ?? 0));
                     $baseSalary = (float) ($pv['base_salary'] ?? 0.0);
                     $cutoff = (float) ($pv['cutoff'] ?? 0.0);
                     $otMinutes = (int) ($pv['overtime_minutes'] ?? 0);
@@ -77,6 +85,7 @@
 
                     $oldAmount = old('piece_amounts.'.$person->id);
                     $oldDeduct = old('advance_deductions.'.$person->id);
+                    $oldRent = old('rent_amounts.'.$person->id);
                     $oldIds = collect(old('employee_ids', []))->map(fn ($id) => (int) $id);
                     $hasOld = old('employee_ids') !== null;
                     $pieceAmount = is_numeric($oldAmount) ? (float) $oldAmount : 0.0;
@@ -85,7 +94,11 @@
                     $activeDeduction = is_numeric($oldDeduct)
                         ? round(min(max(0.0, (float) $oldDeduct), $totalPending), 2)
                         : $defaultDeduction;
-                    $rowNet = \App\Support\PayrollMath::computeNetPay($rowBase, $otPay, $activeDeduction);
+                    $defaultRent = round((float) ($pv['default_rent'] ?? $rentPending), 2);
+                    $activeRent = is_numeric($oldRent)
+                        ? round(min(max(0.0, (float) $oldRent), $rentPending), 2)
+                        : $defaultRent;
+                    $rowNet = \App\Support\PayrollMath::computeNetPay($rowBase, $otPay, $activeDeduction, 0.0, $activeRent);
                     $netFormatted = \App\Support\PayrollMath::formatSignedRupees($rowNet);
                     $remainingAfterCut = round(max(0.0, $totalPending - $activeDeduction), 2);
 
@@ -96,7 +109,7 @@
                         $isLockedApproved => 'Already approved for '.$approvedOverlap['label'],
                         $piece => 'Piece based',
                         ! $person->isHoursSalary() => 'Set salary type on profile',
-                        $monthly <= 0 => 'Hours based · monthly amount not set',
+                        $monthly <= 0 && $rentPending <= 0 => 'Hours based · monthly amount not set',
                         default => '₹'.number_format($monthly, 2).' / month',
                     };
                 @endphp
@@ -110,6 +123,7 @@
                     data-ot-pay="{{ number_format($otPay, 2, '.', '') }}"
                     data-total-pending="{{ number_format($totalPending, 2, '.', '') }}"
                     data-carryover-pending="{{ number_format($carryoverPending, 2, '.', '') }}"
+                    data-rent-pending="{{ number_format($rentPending, 2, '.', '') }}"
                     data-label="{{ $person->employee_code }} · {{ $person->full_name }}"
                     @unless($canPick) title="{{ $payNote }}" @endunless
                 >
@@ -189,6 +203,71 @@
                             @else
                                 <small class="sg-pay-note">{{ $payNote }}</small>
                             @endif
+                        @endif
+                    </td>
+                    <td class="sg-rent-cell">
+                        @if($rentPending > 0)
+                            <div class="sg-rent-box">
+                                <div class="sg-rent-wrap">
+                                    <span class="sg-rent-plus">+ ₹</span>
+                                    <input
+                                        class="in sg-mini-in sg-rent-in"
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        max="{{ number_format($rentPending, 2, '.', '') }}"
+                                        name="rent_amounts[{{ $person->id }}]"
+                                        value="{{ number_format($activeRent, 2, '.', '') }}"
+                                        autocomplete="off"
+                                        @disabled($isLockedApproved)
+                                    >
+                                    <button type="button" class="sg-i sg-adv-info-btn" aria-label="{{ __('Rent details for :name', ['name' => $person->full_name]) }}">i
+                                        <span class="sg-tipbox" hidden>
+                                            <b>{{ $person->full_name }} · {{ __('Month-wise rent') }}</b>
+                                            <span class="sg-tiprow">
+                                                <span>{{ __('Active rate') }}</span>
+                                                <em>₹{{ number_format($rentRate, 2) }} / {{ __('mo') }}</em>
+                                            </span>
+                                            <span class="sg-tiprow">
+                                                <span>{{ __('Total unpaid months') }} ({{ count($rentItems) }})</span>
+                                                <em class="sg-pos">+ ₹{{ number_format($rentPending, 2) }}</em>
+                                            </span>
+                                            @foreach($rentItems as $rItem)
+                                                <div class="sg-tip-adv-item">
+                                                    <div class="sg-tip-adv-top">
+                                                        <b>{{ $rItem['label'] }}</b>
+                                                        <span class="sg-tip-tag {{ $rItem['scope'] === 'arrears' ? 'is-prev' : 'is-range' }}">
+                                                            {{ $rItem['scope'] === 'arrears' ? __('Pending arrears') : __('Current month') }}
+                                                        </span>
+                                                    </div>
+                                                    <div class="sg-tip-adv-nums">
+                                                        <span>{{ __('Rate') }}: <b>₹{{ number_format((float) $rItem['rate'], 2) }}</b></span>
+                                                        @if((float) $rItem['posted'] > 0)
+                                                            <span>{{ __('Paid') }}: <b>₹{{ number_format((float) $rItem['posted'], 2) }}</b></span>
+                                                        @endif
+                                                        <span class="sg-pos">{{ __('Due') }}: <b>+₹{{ number_format((float) $rItem['remaining'], 2) }}</b></span>
+                                                    </div>
+                                                </div>
+                                            @endforeach
+                                        </span>
+                                    </button>
+                                </div>
+                                <div class="sg-deduct-presets">
+                                    <button type="button" class="sg-rent-preset-btn" data-rent-preset="{{ number_format($rentPending, 2, '.', '') }}" @disabled($isLockedApproved)>{{ __('Full') }}</button>
+                                    @if($rentArrearsPending > 0 && $rentCurrPending > 0)
+                                        <button type="button" class="sg-rent-preset-btn" data-rent-preset="{{ number_format($rentCurrPending, 2, '.', '') }}" @disabled($isLockedApproved)>{{ __('Curr') }} ₹{{ number_format($rentCurrPending, 0) }}</button>
+                                    @endif
+                                    <button type="button" class="sg-rent-preset-btn" data-rent-preset="0.00" @disabled($isLockedApproved)>0</button>
+                                </div>
+                                <small class="sg-pay-note">
+                                    {{ count($rentItems) }} {{ \Illuminate\Support\Str::plural('mo', count($rentItems)) }}@if($rentArrearsPending > 0) ({{ __('Arrears') }}: ₹{{ number_format($rentArrearsPending, 0) }})@endif
+                                </small>
+                            </div>
+                        @elseif($rentRate > 0)
+                            <span class="sg-muted-zero">₹0.00</span>
+                            <small class="sg-pay-note">{{ __('Month already paid') }}</small>
+                        @else
+                            <span class="sg-muted-zero">₹0.00</span>
                         @endif
                     </td>
                     <td class="sg-adv-cell">

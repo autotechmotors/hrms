@@ -14,8 +14,8 @@
         <b>{{ (int) $summary['cycles'] }} / {{ (int) $summary['count'] }}</b>
     </div>
     <div class="sg-mmod-kpi">
-        <span>{{ __('Earned + OT') }}</span>
-        <b>₹{{ number_format((float) $summary['earned'] + (float) $summary['ot_pay'], 2) }}</b>
+        <span>{{ __('Earned + OT + Rent') }}</span>
+        <b>₹{{ number_format((float) $summary['earned'] + (float) $summary['ot_pay'] + (float) ($summary['rent'] ?? 0), 2) }}</b>
     </div>
     <div class="sg-mmod-kpi">
         <span>{{ __('Advance Cut / Net') }}</span>
@@ -49,7 +49,8 @@
                     $emp = $line->employee;
                     $sheet = $line->sheet;
                     $otPay = round((float) ($line->breakdown['overtime_pay'] ?? 0), 2);
-                    $payable = round((float) $line->earned + $otPay, 2);
+                    $rentPay = round((float) $line->rent, 2);
+                    $payable = round((float) $line->earned + $otPay + $rentPay, 2);
                     $fmtNet = \App\Support\PayrollMath::formatSignedRupees((float) $line->net);
                     $periodText = ($sheet?->starts_on?->format('d M') ?? '—').' – '.($sheet?->ends_on?->format('d M') ?? '—');
                 @endphp

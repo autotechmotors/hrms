@@ -750,23 +750,21 @@ class EmployeeImporter
                 $rowErrors[] = 'effective_from must be YYYY-MM-DD';
             }
 
-            // Kotak accounts may leave IFSC blank. A blank cell keeps the KKBK IFSC already saved for the same account.
-            $ifscOptional = BankName::ifscOptional($bankName);
-            if ($ifscOptional && in_array($ifsc, ['-', '--', 'NA', 'N/A', 'NIL', 'NONE', '0'], true)) {
+            // IFSC is optional across all banks. Placeholder values normalize to empty, and blank re-imports keep an already saved IFSC.
+            if (in_array($ifsc, ['-', '--', 'NA', 'N/A', 'NIL', 'NONE', '0'], true)) {
                 $ifsc = '';
             }
             $savedBank = $existing?->activeBankAccount;
-            if ($ifscOptional && $ifsc === '' && $savedBank
+            if ($ifsc === '' && $savedBank
                 && (string) $savedBank->account_number === $accountNumber
-                && str_starts_with(strtoupper((string) $savedBank->ifsc), 'KKBK')) {
+                && filled($savedBank->ifsc)) {
                 $ifsc = strtoupper((string) $savedBank->ifsc);
             }
 
-            // Bank is optional. Save when bank + account_number + ifsc are present and valid; Kotak needs no ifsc.
-            // Partial bank columns no longer block the employee row.
+            // Bank is optional. Save whenever account_number and (bank or ifsc) are present and valid.
             $anyBankInput = $bankHolder !== '' || $bankName !== '' || $accountNumber !== '' || $ifsc !== '' || $branch !== '';
             $bankPayload = [];
-            if ($anyBankInput && $bankName !== '' && $accountNumber !== '' && ($ifsc !== '' || $ifscOptional)) {
+            if ($anyBankInput && $accountNumber !== '' && ($bankName !== '' || $ifsc !== '')) {
                 if ($bankHolder === '') {
                     $bankHolder = trim(implode(' ', array_filter([$firstName, $middleName, $lastName])));
                 }
@@ -1100,7 +1098,7 @@ class EmployeeImporter
             ['Dept / Type / Status / Role', 'Use full names (exported in Excel by default) in department_code, employee_type_code, employment_status_code, and role. Short codes / slugs also remain valid on import.'],
             ['Dates format', 'Use YYYY-MM-DD (e.g. 2026-11-01) for joining_date, date_of_birth, starts_on, and effective_from.'],
             ['salary_type', 'Allowed values: hours or piece (optional, defaults to hours). Salary amount applies to hours only.'],
-            ['bank / ifsc', 'Fill bank, account_number, and ifsc. Kotak accounts may leave ifsc blank. A blank bank name is filled from the ifsc.'],
+            ['bank / ifsc', 'Fill bank and account_number (ifsc is optional). A blank bank name is filled from the ifsc when provided.'],
             ['blood_group', 'Allowed values: '.implode(', ', self::BLOOD_GROUPS)],
             ['Departments', $depts->isNotEmpty() ? $depts->map(fn ($d) => $d->name)->implode(', ') : 'Use full department names configured in Organization → Departments'],
             ['Categories (Type)', $types->isNotEmpty() ? $types->map(fn ($t) => $t->name)->implode(', ') : 'Optional — defaults to first active employee type'],

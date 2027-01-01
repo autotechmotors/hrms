@@ -167,6 +167,7 @@ class SalarySheetController extends Controller
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
             'piece_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'advance_deduction' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'rent_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
         ]);
 
         [$start, $end] = $this->resolveRange($data['starts_on'], $data['ends_on']);
@@ -179,16 +180,19 @@ class SalarySheetController extends Controller
         $advanceOverride = array_key_exists('advance_deduction', $data) && $data['advance_deduction'] !== null && $data['advance_deduction'] !== ''
             ? round((float) $data['advance_deduction'], 2)
             : null;
+        $rentOverride = array_key_exists('rent_amount', $data) && $data['rent_amount'] !== null && $data['rent_amount'] !== ''
+            ? round((float) $data['rent_amount'], 2)
+            : null;
 
         return view(
             'operations.salary-sheets._preview-employee',
-            $this->builder->previewLine($employee, $start, $end, $pieceInput, $advanceOverride),
+            $this->builder->previewLine($employee, $start, $end, $pieceInput, $advanceOverride, $rentOverride),
         );
     }
 
     /**
      * Find or create a single-employee SalarySheet for the chosen dates (with optional live
-     * piece_amount and advance_deduction from `.sg-people-wrap`) and open `/salary-sheets/{sheet}`.
+     * piece_amount, advance_deduction, and rent_amount from `.sg-people-wrap`) and open `/salary-sheets/{sheet}`.
      */
     public function openEmployee(Request $request): JsonResponse|RedirectResponse
     {
@@ -201,6 +205,7 @@ class SalarySheetController extends Controller
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
             'piece_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'advance_deduction' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'rent_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
         ]);
 
         [$start, $end] = $this->resolveRange($data['starts_on'], $data['ends_on']);
@@ -233,6 +238,8 @@ class SalarySheetController extends Controller
             : null;
         $hasAdvanceInput = array_key_exists('advance_deduction', $data) && $data['advance_deduction'] !== null && $data['advance_deduction'] !== '';
         $advanceOverride = $hasAdvanceInput ? round((float) $data['advance_deduction'], 2) : null;
+        $hasRentInput = array_key_exists('rent_amount', $data) && $data['rent_amount'] !== null && $data['rent_amount'] !== '';
+        $rentOverride = $hasRentInput ? round((float) $data['rent_amount'], 2) : null;
 
         // 1. Reuse an existing pending single-employee sheet for these exact dates and sync row drafts.
         $pendingSheet = SalarySheet::query()
@@ -246,7 +253,7 @@ class SalarySheetController extends Controller
             ->first();
 
         if ($pendingSheet) {
-            $this->builder->syncPendingSingleLine($pendingSheet, $employee, $pieceInput, $advanceOverride, $request->user()->id);
+            $this->builder->syncPendingSingleLine($pendingSheet, $employee, $pieceInput, $advanceOverride, $request->user()->id, $rentOverride);
             $sheet = $pendingSheet;
         } else {
             // 2. If any approved sheet already overlaps this employee & dates, open it directly (never duplicate).
@@ -256,6 +263,7 @@ class SalarySheetController extends Controller
             } else {
                 $piecePay = $pieceInput !== null ? [(int) $employee->id => $pieceInput] : [];
                 $advanceOverrides = $advanceOverride !== null ? [(int) $employee->id => $advanceOverride] : [];
+                $rentAmounts = $rentOverride !== null ? [(int) $employee->id => $rentOverride] : [];
                 $sheet = $this->builder->make(
                     $companyId,
                     $employee->department_id ? (int) $employee->department_id : null,
@@ -266,6 +274,7 @@ class SalarySheetController extends Controller
                     $employee->full_name.' · '.$employee->employee_code,
                     $piecePay,
                     $advanceOverrides,
+                    $rentAmounts,
                 );
                 $this->notify($sheet, 'requested', $request->user()->id);
             }
@@ -294,6 +303,7 @@ class SalarySheetController extends Controller
         $allowed = $validated['allowed'];
         $piecePay = $validated['piecePay'];
         $advanceOverrides = $validated['advanceOverrides'];
+        $rentAmounts = $validated['rentAmounts'];
 
         $overlaps = $this->overlappingSheets($companyId, $allowed, $start, $end);
         if ($overlaps->isNotEmpty() && ! $request->boolean('overlap_ok')) {
@@ -315,6 +325,7 @@ class SalarySheetController extends Controller
             $deptScope['label'],
             $piecePay,
             $advanceOverrides,
+            $rentAmounts,
         );
 
         $this->notify($sheet, 'requested', $request->user()->id);
@@ -354,13 +365,14 @@ class SalarySheetController extends Controller
         $allowed = $validated['allowed'];
         $piecePay = $validated['piecePay'];
         $advanceOverrides = $validated['advanceOverrides'];
+        $rentAmounts = $validated['rentAmounts'];
         $reviewOk = $request->boolean('review_ok');
 
         $reviewError = null;
         $overlapError = null;
         $sheet = null;
 
-        DB::transaction(function () use ($companyId, $deptScope, $allowed, $start, $end, $user, $piecePay, $advanceOverrides, $reviewOk, &$reviewError, &$overlapError, &$sheet): void {
+        DB::transaction(function () use ($companyId, $deptScope, $allowed, $start, $end, $user, $piecePay, $advanceOverrides, $rentAmounts, $reviewOk, &$reviewError, &$overlapError, &$sheet): void {
             // Lock open advances for selected employees to prevent concurrent duplicate deductions.
             Advance::query()
                 ->whereIn('employee_id', $allowed)
@@ -375,7 +387,7 @@ class SalarySheetController extends Controller
                 return;
             }
 
-            // Release any pending draft sheets covering these employees (full or partial drafts) so planned advance reservations never double-deduct.
+            // Release any pending draft sheets covering these employees (full or partial drafts) so planned advance/rent reservations never double-post.
             $pendingDrafts = SalarySheet::query()
                 ->where('company_id', $companyId)
                 ->where('status', 'pending')
@@ -386,11 +398,13 @@ class SalarySheetController extends Controller
                 ->lockForUpdate()
                 ->get();
 
+            $rentService = app(\App\Services\Operations\EmployeeRentService::class);
             foreach ($pendingDrafts as $draft) {
                 $draftEmployeeIds = $draft->lines->pluck('employee_id')->map(fn ($id) => (int) $id)->all();
                 $allDraftEmployeesIncluded = array_diff($draftEmployeeIds, $allowed) === [];
                 if ($allDraftEmployeesIncluded) {
                     $this->recoveries->cancelSheet($draft, $user->id);
+                    $rentService->cancelSheet($draft);
                     $draft->lines()->delete();
                     $draft->delete();
 
@@ -400,6 +414,12 @@ class SalarySheetController extends Controller
                 $intersect = array_values(array_intersect($draftEmployeeIds, $allowed));
                 if ($intersect !== []) {
                     \App\Models\AdvanceRecovery::query()
+                        ->where('salary_sheet_id', $draft->id)
+                        ->whereIn('employee_id', $intersect)
+                        ->where('status', 'planned')
+                        ->lockForUpdate()
+                        ->update(['status' => 'cancelled', 'amount' => 0]);
+                    \App\Models\SalarySheetRent::query()
                         ->where('salary_sheet_id', $draft->id)
                         ->whereIn('employee_id', $intersect)
                         ->where('status', 'planned')
@@ -419,6 +439,7 @@ class SalarySheetController extends Controller
                 $deptScope['label'],
                 $piecePay,
                 $advanceOverrides,
+                $rentAmounts,
             );
 
             if (! $reviewOk) {
@@ -428,6 +449,7 @@ class SalarySheetController extends Controller
                     $names = $negative->map(fn (SalarySheetLine $line) => $line->employee?->full_name ?: 'Employee')->implode(', ');
                     $reviewError = 'Advance deduction exceeds payable salary for '.$names.'. Confirm anyway to carry the balance cleanly.';
                     $this->recoveries->cancelSheet($created, $user->id);
+                    $rentService->cancelSheet($created);
                     $created->lines()->delete();
                     $created->delete();
 
@@ -606,7 +628,8 @@ class SalarySheetController extends Controller
      *     companyId: int,
      *     allowed: list<int>,
      *     piecePay: array<int, array{amount: float}>,
-     *     advanceOverrides: array<int, float>
+     *     advanceOverrides: array<int, float>,
+     *     rentAmounts: array<int, float>
      * }
      */
     private function validateBulkSelection(Request $request, bool $enforceTodayMax): array
@@ -622,6 +645,8 @@ class SalarySheetController extends Controller
             'piece_amounts.*' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'advance_deductions' => ['nullable', 'array'],
             'advance_deductions.*' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'rent_amounts' => ['nullable', 'array'],
+            'rent_amounts.*' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'overlap_ok' => ['nullable', 'boolean'],
             'review_ok' => ['nullable', 'boolean'],
         ]);
@@ -650,9 +675,9 @@ class SalarySheetController extends Controller
         $people = $this->activeEmployees()
             ->whereIn('department_id', $deptScope['ids'])
             ->whereIn('id', $data['employee_ids'])
-            ->with('currentSalary')
+            ->with(['currentSalary', 'employmentStatus', 'latestExit'])
             ->reorder('employees.employee_code')
-            ->get(['employees.id', 'employees.department_id', 'employees.employee_code', 'employees.first_name', 'employees.middle_name', 'employees.last_name', 'employees.salary_type']);
+            ->get(['employees.id', 'employees.department_id', 'employees.employee_code', 'employees.first_name', 'employees.middle_name', 'employees.last_name', 'employees.salary_type', 'employees.employment_status_id']);
 
         if ($people->isEmpty()) {
             throw ValidationException::withMessages([
@@ -668,13 +693,27 @@ class SalarySheetController extends Controller
             ]);
         }
 
+        $rentPartitions = app(\App\Services\Operations\EmployeeRentService::class)->partitionForEmployees($people, $end);
+        $rentInputs = $data['rent_amounts'] ?? [];
+        $rentAmounts = [];
+        foreach ($people as $person) {
+            $id = (int) $person->id;
+            $pendingRent = round((float) ($rentPartitions[$id]['total_pending'] ?? 0.0), 2);
+            if (array_key_exists($id, $rentInputs) && $rentInputs[$id] !== null && $rentInputs[$id] !== '') {
+                $rentAmounts[$id] = round(min(max(0.0, (float) $rentInputs[$id]), $pendingRent), 2);
+            } else {
+                $rentAmounts[$id] = $pendingRent;
+            }
+        }
+
         $hoursPeople = $people->filter(fn ($person) => $person->isHoursSalary())->values();
         $piecePeople = $people->filter(fn ($person) => $person->isPieceSalary())->values();
 
         $errors = [];
         $fieldErrors = [];
         foreach ($hoursPeople as $person) {
-            if ((float) ($person->currentSalary?->gross_monthly ?? 0) <= 0) {
+            $id = (int) $person->id;
+            if ((float) ($person->currentSalary?->gross_monthly ?? 0) <= 0 && ($rentAmounts[$id] ?? 0.0) <= 0) {
                 $errors[] = $person->full_name.' ('.$person->employee_code.') needs a monthly salary amount on Hours & pay before confirming.';
             }
         }
@@ -684,8 +723,10 @@ class SalarySheetController extends Controller
         $missingPiece = [];
         foreach ($piecePeople as $person) {
             $id = (int) $person->id;
-            $amount = isset($pieceAmounts[$id]) && $pieceAmounts[$id] !== '' ? round((float) $pieceAmounts[$id], 2) : 0.0;
-            if ($amount <= 0) {
+            $rawPiece = $pieceAmounts[$id] ?? null;
+            $hasExplicitZeroWithRent = $rawPiece !== null && $rawPiece !== '' && round((float) $rawPiece, 2) == 0.0 && ($rentAmounts[$id] ?? 0.0) > 0;
+            $amount = $rawPiece !== null && $rawPiece !== '' ? round((float) $rawPiece, 2) : 0.0;
+            if ($amount <= 0 && ! $hasExplicitZeroWithRent) {
                 $missingPiece[] = $person->full_name.' ('.$person->employee_code.')';
                 $fieldErrors['piece_amounts.'.$id] = 'Please add salary first.';
                 continue;
@@ -741,6 +782,7 @@ class SalarySheetController extends Controller
             'allowed' => $allowed,
             'piecePay' => $piecePay,
             'advanceOverrides' => $advanceOverrides,
+            'rentAmounts' => $rentAmounts,
         ];
     }
 
@@ -812,6 +854,7 @@ class SalarySheetController extends Controller
                 return;
             }
             $this->recoveries->reverseSheet($locked, $request->user()->id);
+            app(\App\Services\Operations\EmployeeRentService::class)->reverseSheet($locked);
             $locked->lines()->delete();
             $locked->delete();
         });
@@ -1074,6 +1117,67 @@ class SalarySheetController extends Controller
         ]);
     }
 
+    public function adjustRent(Request $request, SalarySheet $salarySheet, SalarySheetLine $line): JsonResponse
+    {
+        $this->authorizeAny('salary.manage');
+        $this->guard($request, $salarySheet);
+        abort_unless((int) $line->salary_sheet_id === (int) $salarySheet->id, 404);
+        if (! $salarySheet->isPending()) {
+            return response()->json(['message' => 'This salary request is already decided.'], 422);
+        }
+
+        $data = $request->validate([
+            'amount' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
+        ]);
+
+        try {
+            $updatedLine = app(\App\Services\Operations\EmployeeRentService::class)->changeLineRent(
+                $salarySheet,
+                $line,
+                (float) $data['amount'],
+            );
+        } catch (ValidationException $exception) {
+            return response()->json([
+                'message' => collect($exception->errors())->flatten()->first(),
+                'errors' => $exception->errors(),
+            ], 422);
+        }
+
+        $line = $updatedLine->fresh(['employee.department', 'employee.employeeType']);
+        $sheet = $salarySheet->fresh(['lines']);
+        $dates = [];
+        $cursor = $sheet->starts_on->copy();
+        while ($cursor->lte($sheet->ends_on)) {
+            $dates[] = $cursor->toDateString();
+            $cursor->addDay();
+        }
+        $user = $request->user();
+        $advanceHistories = $this->recoveries->historiesForEmployees(collect([(int) $line->employee_id]));
+        $html = view('operations.salary-sheets._line', [
+            'sheet' => $sheet,
+            'line' => $line,
+            'dates' => $dates,
+            'advanceHistory' => $advanceHistories[(int) $line->employee_id] ?? [],
+            'canViewAdvanceRecords' => $user->hasAnyPermission(['advances.view', 'advances.manage', 'advances.decide', 'salary.manage']),
+            'canAdjustNet' => $user->hasPermission('salary.manage'),
+            'canEditAdvance' => $user->hasPermission('salary.manage') || $user->hasPermission('advances.manage'),
+            'canEditPunch' => $user->hasPermission('attendance.edit'),
+        ])->render();
+
+        return response()->json([
+            'message' => 'Monthly rent updated for '.$line->employee?->full_name.'.',
+            'line_id' => $line->id,
+            'html' => $html,
+            'totals' => [
+                'earned' => round((float) $sheet->lines->sum('earned'), 2),
+                'rent' => round((float) $sheet->lines->sum('rent'), 2),
+                'advance' => round((float) $sheet->lines->sum('advance'), 2),
+                'deductions' => round((float) $sheet->lines->sum('deductions'), 2),
+                'net' => round((float) $sheet->lines->sum('net'), 2),
+            ],
+        ]);
+    }
+
     /**
      * Change one Check-In or Check-Out of a pending sheet. The day is saved as a manual correction,
      * no punch is removed, and the person's line is counted again from the new times.
@@ -1197,6 +1301,7 @@ class SalarySheetController extends Controller
                 $this->builder->settleAdvances($locked, $request->user()->id);
             } else {
                 $this->recoveries->cancelSheet($locked, $request->user()->id);
+                app(\App\Services\Operations\EmployeeRentService::class)->cancelSheet($locked);
             }
         });
 

@@ -99,20 +99,16 @@ class BankName
         return str_starts_with($compact, 'KOTAK') || in_array($compact, ['KKBK', 'KKBKBANK'], true);
     }
 
-    /** IFSC is optional only for a Kotak bank name. */
-    public static function ifscOptional(?string $name): bool
+    /** IFSC is optional across all bank accounts. */
+    public static function ifscOptional(?string $name = null): bool
     {
-        return self::isKotak($name);
+        return true;
     }
 
     /** Whether a saved payout account is complete enough to pay into. */
     public static function accountReady(mixed $bank): bool
     {
-        if (! $bank || blank($bank->account_number)) {
-            return false;
-        }
-
-        return filled($bank->ifsc) || self::ifscOptional($bank->bank_name);
+        return $bank !== null && filled($bank->account_number);
     }
 
     /** A filled IFSC decides the bank. Without one, only a Kotak bank name counts as Kotak. */

@@ -1,3 +1,14 @@
+@php
+    $rentDetail = $rentDetail ?? ['current' => null, 'upcoming' => null, 'history' => collect(), 'partition' => ['total_pending' => 0, 'pending_count' => 0, 'arrears_pending' => 0, 'current_month_pending' => 0, 'items' => [], 'all_months' => []], 'total_paid' => 0];
+    $currentRent = $rentDetail['current'] ?? null;
+    $nextRent = $rentDetail['upcoming'] ?? null;
+    $rentHistory = $rentDetail['history'] ?? collect();
+    $rentPartition = $rentDetail['partition'] ?? [];
+    $rentPending = round((float) ($rentPartition['total_pending'] ?? 0), 2);
+    $rentPendingCount = (int) ($rentPartition['pending_count'] ?? 0);
+    $rentMonthsLedger = $rentPartition['all_months'] ?? [];
+    $defaultRentMonth = now('Asia/Kolkata')->format('Y-m');
+@endphp
 <div class="hp-summary">
     <div>
         <small>Hours a day</small>
@@ -19,11 +30,31 @@
             <span>{{ $current ? '₹'.number_format((float) $current->gross_monthly, 2).' · from '.$current->effective_from->format('d M Y') : 'No amount yet' }}</span>
         @endif
     </div>
+    <div>
+        <small>{{ __('Monthly rent') }}</small>
+        <b>{{ $currentRent ? '₹'.number_format((float) $currentRent->monthly_amount, 2) : __('Not set') }}</b>
+        <span>
+            @if($rentPending > 0)
+                <strong class="hp-rent-pending">{{ __('Pending') }}: ₹{{ number_format($rentPending, 2) }} ({{ $rentPendingCount }} {{ \Illuminate\Support\Str::plural('mo', $rentPendingCount) }})</strong>
+                @if($nextRent)
+                    · {{ __('Next') }}: ₹{{ number_format((float) $nextRent->monthly_amount, 0) }} ({{ $nextRent->monthLabel() }})
+                @endif
+            @elseif($currentRent && $nextRent)
+                {{ __('From :month · Next: ₹:next (:nmonth)', ['month' => $currentRent->monthLabel(), 'next' => number_format((float) $nextRent->monthly_amount, 2), 'nmonth' => $nextRent->monthLabel()]) }}
+            @elseif($currentRent)
+                {{ __('Per month · from :month', ['month' => $currentRent->monthLabel()]) }}
+            @elseif($nextRent)
+                {{ __('Upcoming: ₹:amt from :month', ['amt' => number_format((float) $nextRent->monthly_amount, 2), 'month' => $nextRent->monthLabel()]) }}
+            @else
+                {{ __('Works for Hours & Piece') }}
+            @endif
+        </span>
+    </div>
 </div>
 <p class="hp-sentence">Clocks belong to this person. The month below picks which dates are day and which are night. Attendance still records the real in and out.</p>
 
 <div class="hp-grid">
-    <section class="card ef-sec">
+    <section class="card ef-sec" data-hp-card="hours">
         <header>
             <div>
                 <h3>{{ __('Working hours') }}</h3>
@@ -209,7 +240,7 @@
     @include('employees._shift_month', ['employee' => $employee])
 
     @if($employee->isPieceSalary())
-        <section class="card ef-sec">
+        <section class="card ef-sec" data-hp-card="salary">
             <header>
                 <div>
                     <h3>{{ __('Salary & history') }}</h3>
@@ -221,7 +252,7 @@
             </div>
         </section>
     @else
-        <section class="card ef-sec">
+        <section class="card ef-sec" data-hp-card="salary">
             <header>
                 <div>
                     <h3>{{ __('Salary & history') }}</h3>
@@ -302,4 +333,150 @@
             </div>
         </section>
     @endif
+
+    <section class="card ef-sec" data-hp-card="rent">
+        <header>
+            <div>
+                <h3>{{ __('Monthly rent & history') }}</h3>
+                <p>{{ __('Month-wise rent applies to both Hours & Piece employees regardless of daily IN/OUT attendance. Any unpaid months carry forward as pending arrears.') }}</p>
+            </div>
+        </header>
+        <div class="cb">
+            @if($canEditSalary ?? $canEdit ?? false)
+                <form method="post" action="{{ route('hours-pay.employees.rent', $employee) }}">
+                    @csrf
+                    <div class="hp-pay hp-rent-form">
+                        <div>
+                            <label class="form-label" for="rent_monthly_amount">{{ __('Monthly rent (₹)') }}</label>
+                            <input class="form-control" id="rent_monthly_amount" type="number" name="monthly_amount" min="0" step="0.01" inputmode="decimal" value="{{ $currentRent ? $currentRent->monthly_amount : '' }}" placeholder="500.00" required>
+                        </div>
+                        <div>
+                            <label class="form-label" for="rent_effective_month">{{ __('Effective month') }}</label>
+                            <input class="form-control" id="rent_effective_month" type="month" name="effective_month" value="{{ $defaultRentMonth }}" required>
+                        </div>
+                        <div>
+                            <label class="form-label" for="rent_note">{{ __('Note (optional)') }}</label>
+                            <input class="form-control" id="rent_note" type="text" name="note" maxlength="255" placeholder="{{ __('Room / accommodation rent') }}">
+                        </div>
+                        <button class="btn pr" type="submit">{{ __('Save rent') }}</button>
+                    </div>
+                </form>
+            @else
+                <div class="hp-ro-notice">
+                    <div>
+                        <b>{{ $currentRent ? '₹'.number_format((float) $currentRent->monthly_amount, 2).' / '.__('month') : ($nextRent ? __('Upcoming: ₹:amt / month', ['amt' => number_format((float) $nextRent->monthly_amount, 2)]) : __('Not set')) }}</b>
+                        <small>
+                            {{ $currentRent ? __('Effective from :month', ['month' => $currentRent->monthLabel()]) : ($nextRent ? __('Starts from :month', ['month' => $nextRent->monthLabel()]) : __('No monthly rent set yet.')) }}
+                            @if($rentPending > 0) · {{ __('Pending: ₹:amt (:count mos)', ['amt' => number_format($rentPending, 2), 'count' => $rentPendingCount]) }} @endif
+                            @if($currentRent && $nextRent) · {{ __('Next: ₹:amt from :month', ['amt' => number_format((float) $nextRent->monthly_amount, 2), 'month' => $nextRent->monthLabel()]) }} @endif
+                        </small>
+                    </div>
+                    <span class="b">{{ __('View only') }}</span>
+                </div>
+            @endif
+
+            <div class="hp-rent-records">
+                <div class="hp-history">
+                    <h4 class="ef-group mb-2">{{ __('Rent rate history') }} ({{ $rentHistory->count() }})</h4>
+                    @if($rentHistory->isNotEmpty())
+                        <div class="tw hp-history-scroll">
+                            <table class="ed-adv-table hp-hist-table">
+                                <thead>
+                                    <tr>
+                                        <th>#</th>
+                                        <th>{{ __('Effective month') }}</th>
+                                        <th>{{ __('Monthly rent') }}</th>
+                                        <th>{{ __('Note') }}</th>
+                                        <th>{{ __('Status') }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @php $todayYm = now('Asia/Kolkata')->format('Y-m'); @endphp
+                                    @foreach($rentHistory as $row)
+                                        @php
+                                            $isCurrentRent = $currentRent && $currentRent->is($row);
+                                            $isUpcomingRent = (string) $row->effective_month > $todayYm;
+                                        @endphp
+                                        <tr>
+                                            <td>{{ $loop->iteration }}</td>
+                                            <td><b>{{ $row->monthLabel() }}</b> <small class="ed-muted">({{ $row->effective_month }})</small></td>
+                                            <td><b>₹{{ number_format((float) $row->monthly_amount, 2) }}</b></td>
+                                            <td>{{ $row->note ?: '—' }}</td>
+                                            <td>
+                                                @if($isCurrentRent)
+                                                    <span class="b ok">{{ __('Current') }}</span>
+                                                @elseif($isUpcomingRent)
+                                                    <span class="b wn">{{ __('Upcoming') }}</span>
+                                                @else
+                                                    <span class="b">{{ __('Previous') }}</span>
+                                                @endif
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    @else
+                        <p class="ed-empty mb-0">{{ __('No rent rate history recorded yet.') }}</p>
+                    @endif
+                </div>
+
+                <div class="hp-history mt-3">
+                    <div class="hp-rent-ledger-head">
+                        <h4 class="ef-group mb-1">{{ __('Month-wise rent ledger') }} ({{ count($rentMonthsLedger) }})</h4>
+                        <div class="hp-rent-kpis">
+                            <span class="sg-adv-kpi"><small>{{ __('Paid total') }}</small><b class="sg-pos">₹{{ number_format((float) ($rentDetail['total_paid'] ?? 0), 2) }}</b></span>
+                            <span class="sg-adv-kpi"><small>{{ __('Pending arrears') }}</small><b class="{{ $rentPending > 0 ? 'sg-neg' : '' }}">₹{{ number_format($rentPending, 2) }}</b></span>
+                        </div>
+                    </div>
+                    @if($rentMonthsLedger !== [])
+                        <div class="tw hp-history-scroll">
+                            <table class="ed-adv-table hp-hist-table">
+                                <thead>
+                                    <tr>
+                                        <th>{{ __('Month') }}</th>
+                                        <th>{{ __('Rate') }}</th>
+                                        <th>{{ __('Paid') }}</th>
+                                        <th>{{ __('Pending') }}</th>
+                                        <th>{{ __('Status') }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach($rentMonthsLedger as $mRow)
+                                        @php
+                                            $mBadge = match ($mRow['status']) {
+                                                'paid' => 'ok',
+                                                'partial', 'reserved' => 'wn',
+                                                default => 'er',
+                                            };
+                                            $mLabel = match ($mRow['status']) {
+                                                'paid' => __('Paid'),
+                                                'reserved' => __('Planned'),
+                                                'partial' => __('Partial'),
+                                                default => __('Pending'),
+                                            };
+                                        @endphp
+                                        <tr>
+                                            <td><b>{{ $mRow['label'] }}</b> <small class="ed-muted">({{ $mRow['month'] }})</small></td>
+                                            <td>₹{{ number_format((float) $mRow['rate'], 2) }}</td>
+                                            <td class="sg-pos">
+                                                ₹{{ number_format((float) $mRow['posted'], 2) }}
+                                                @foreach($mRow['history'] ?? [] as $h)
+                                                    <small class="d-block ed-muted">{{ $h['sheet_title'] }} ({{ $h['period'] }})</small>
+                                                @endforeach
+                                            </td>
+                                            <td class="{{ (float) $mRow['remaining'] > 0 ? 'sg-neg' : '' }}"><b>₹{{ number_format((float) $mRow['remaining'], 2) }}</b></td>
+                                            <td><span class="b {{ $mBadge }}">{{ $mLabel }}</span></td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    @else
+                        <p class="ed-empty mb-0">{{ __('No month-wise rent entries yet.') }}</p>
+                    @endif
+                </div>
+            </div>
+        </div>
+    </section>
 </div>

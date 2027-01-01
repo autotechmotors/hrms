@@ -171,10 +171,12 @@
             if (!id) return;
             var check = row.find('.sg-pick');
             var deduct = row.find('.sg-deduct-in');
+            var rent = row.find('.sg-rent-in');
             drafts[id] = {
                 checked: check.length ? check.prop('checked') : null,
                 amount: row.find('.sg-piece-amount').val(),
-                deduction: deduct.length ? deduct.val() : null
+                deduction: deduct.length ? deduct.val() : null,
+                rent: rent.length ? rent.val() : null
             };
         });
         return drafts;
@@ -200,6 +202,19 @@
                     var val = parseFloat(saved.deduction);
                     if (!isNaN(val)) {
                         deductEl.val(Math.min(Math.max(0, val), maxPending).toFixed(2));
+                    }
+                }
+            }
+            if (saved.rent !== null && saved.rent !== undefined && saved.rent !== '') {
+                var rentEl = row.find('.sg-rent-in');
+                if (rentEl.length) {
+                    var rentVal = parseFloat(saved.rent);
+                    var maxRent = parseFloat(rentEl.attr('max') || rentEl.attr('data-rent-max') || '');
+                    if (!isNaN(rentVal) && rentVal >= 0) {
+                        if (!isNaN(maxRent) && maxRent >= 0) {
+                            rentVal = Math.min(rentVal, maxRent);
+                        }
+                        rentEl.val(rentVal.toFixed(2));
                     }
                 }
             }
@@ -395,6 +410,10 @@
             ? (parseFloat(row.find('.sg-piece-amount').val()) || 0)
             : (parseFloat(row.attr('data-base-salary') || '0') || 0);
         var otPay = parseFloat(row.attr('data-ot-pay') || '0') || 0;
+        var rentEl = row.find('.sg-rent-in');
+        var rentPay = rentEl.length
+            ? Math.max(0, parseFloat(rentEl.val()) || 0)
+            : Math.max(0, parseFloat(row.attr('data-rent-pay') || row.attr('data-default-rent') || '0') || 0);
         var totalPending = parseFloat(row.attr('data-total-pending') || '0') || 0;
         var deductEl = row.find('.sg-deduct-in');
         var deduction = 0;
@@ -408,14 +427,14 @@
             row.find('.js-row-adv-left').text(formatRupees(left));
         }
 
-        var net = Math.round((baseSalary + otPay - deduction) * 100) / 100;
+        var net = Math.round((baseSalary + otPay + rentPay - deduction) * 100) / 100;
         var formatted = formatSignedRupees(net);
         row.find('.js-row-net')
             .text(formatted.text)
             .toggleClass('is-neg', formatted.negative)
             .toggleClass('is-pos', !formatted.negative);
 
-        return { kind: kind, baseSalary: baseSalary, net: net, ready: row.attr('data-ready') === '1' };
+        return { kind: kind, baseSalary: baseSalary, rentPay: rentPay, net: net, ready: row.attr('data-ready') === '1' };
     }
 
     function paintPieceTotal() {
@@ -508,6 +527,7 @@
             employee_ids: [],
             piece_amounts: {},
             advance_deductions: {},
+            rent_amounts: {},
             q: $('#sgQ').val() || ''
         };
         if (reviewOk) {
@@ -525,6 +545,10 @@
             var deductEl = row.find('.sg-deduct-in');
             if (deductEl.length && deductEl.val() !== '') {
                 data.advance_deductions[id] = deductEl.val();
+            }
+            var rentEl = row.find('.sg-rent-in');
+            if (rentEl.length && rentEl.val() !== '') {
+                data.rent_amounts[id] = rentEl.val();
             }
         });
         return data;
@@ -599,8 +623,11 @@
         checked.filter('[data-kind="piece"]').each(function () {
             var row = $(this).closest('.sg-pick-row');
             var amountEl = row.find('.sg-piece-amount');
-            var amountVal = parseFloat(amountEl.val());
-            if (isNaN(amountVal) || amountVal <= 0) {
+            var rawAmount = $.trim(amountEl.val() || '');
+            var amountVal = parseFloat(rawAmount);
+            var rentVal = parseFloat(row.find('.sg-rent-in').val() || '0') || 0;
+            var invalid = rawAmount === '' || isNaN(amountVal) || amountVal < 0 || (amountVal === 0 && rentVal <= 0);
+            if (invalid) {
                 row.addClass('is-missing-pay');
                 amountEl.addClass('is-invalid');
                 missing.push(row.attr('data-label') || 'Employee');
@@ -655,8 +682,11 @@
         checked.filter('[data-kind="piece"]').each(function () {
             var row = $(this).closest('.sg-pick-row');
             var amountEl = row.find('.sg-piece-amount');
-            var amountVal = parseFloat(amountEl.val());
-            if (isNaN(amountVal) || amountVal <= 0) {
+            var rawAmount = $.trim(amountEl.val() || '');
+            var amountVal = parseFloat(rawAmount);
+            var rentVal = parseFloat(row.find('.sg-rent-in').val() || '0') || 0;
+            var invalid = rawAmount === '' || isNaN(amountVal) || amountVal < 0 || (amountVal === 0 && rentVal <= 0);
+            if (invalid) {
                 row.addClass('is-missing-pay');
                 amountEl.addClass('is-invalid');
                 missing.push(row.attr('data-label') || 'Employee');
@@ -710,6 +740,39 @@
         row.find('.sg-deduct-in').val(preset.toFixed(2)).trigger('input');
     });
 
+    $(document).on('input', '.sg-rent-in', function () {
+        var el = $(this);
+        var val = parseFloat(this.value);
+        var maxRent = parseFloat(el.attr('max') || el.attr('data-rent-max') || '');
+        if (!isNaN(val) && val < 0) {
+            this.value = '0';
+        } else if (!isNaN(val) && !isNaN(maxRent) && maxRent >= 0 && val > maxRent) {
+            this.value = maxRent.toFixed(2);
+        }
+        paintPieceTotal();
+    });
+
+    $(document).on('blur', '.sg-rent-in', function () {
+        var el = $(this);
+        var val = parseFloat(this.value);
+        if (isNaN(val) || val < 0) val = 0;
+        var maxRent = parseFloat(el.attr('max') || el.attr('data-rent-max') || '');
+        if (!isNaN(maxRent) && maxRent >= 0) {
+            val = Math.min(val, maxRent);
+        }
+        this.value = val.toFixed(2);
+        paintPieceTotal();
+    });
+
+    $(document).on('click', '.sg-rent-preset-btn', function () {
+        var row = $(this).closest('.sg-pick-row');
+        var raw = $(this).attr('data-rent-preset');
+        if (raw === undefined) raw = $(this).attr('data-rent');
+        if (raw === undefined) raw = $(this).attr('data-preset');
+        var preset = parseFloat(raw || '0') || 0;
+        row.find('.sg-rent-in').val(preset.toFixed(2)).trigger('input');
+    });
+
     $(document).on('click', '#sgTypeFilter .sg-tf-btn', function () {
         activeTypeFilter = $(this).attr('data-type-filter') || 'all';
         applyPeopleFilter();
@@ -724,6 +787,7 @@
         var ends = $('#sgEndsOn').val();
         var pieceAmount = row.find('.sg-piece-amount').val();
         var advDeduct = row.find('.sg-deduct-in').val();
+        var rentAmount = row.find('.sg-rent-in').val();
         if (!url || !empId || !starts || !ends || btn.prop('disabled')) return;
 
         var labelEl = btn.find('span');
@@ -742,7 +806,8 @@
                 starts_on: starts,
                 ends_on: ends,
                 piece_amount: pieceAmount !== '' && pieceAmount !== undefined ? pieceAmount : null,
-                advance_deduction: advDeduct !== '' && advDeduct !== undefined ? advDeduct : null
+                advance_deduction: advDeduct !== '' && advDeduct !== undefined ? advDeduct : null,
+                rent_amount: rentAmount !== '' && rentAmount !== undefined ? rentAmount : null
             }
         }).done(function (res) {
             if (res && res.redirect) {

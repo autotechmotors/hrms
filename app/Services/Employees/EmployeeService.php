@@ -16,6 +16,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\AccessScope;
 use App\Services\NumberSequenceService;
+use App\Services\Operations\EmployeeRentService;
 use App\Services\Workspace;
 use App\Support\BankName;
 use Illuminate\Http\UploadedFile;
@@ -73,9 +74,14 @@ class EmployeeService
 
             $fallbackName = trim(implode(' ', array_filter([$data['first_name'] ?? '', $data['middle_name'] ?? '', $data['last_name'] ?? ''])));
             $bank = $this->pullBank($data, $fallbackName);
+            $rent = $this->pullRent($data);
             $employee = Employee::query()->create($data);
             $this->syncCustomFields($employee, $data['field_values'] ?? []);
             $this->syncBank($employee, $bank, $actor);
+            if ($rent !== null && $actor->hasPermission('salary.manage')) {
+                $month = $rent['effective_month'] ?: now('Asia/Kolkata')->format('Y-m');
+                app(EmployeeRentService::class)->saveRevision($employee, $rent['monthly_amount'], $month, $rent['note'], $actor->id);
+            }
 
             if ($photo) {
                 $this->storePhoto($employee, $photo);
@@ -155,6 +161,7 @@ class EmployeeService
                 $data['last_name'] ?? $employee->last_name,
             ])));
             $bank = $this->pullBank($data, $fallbackName);
+            $this->pullRent($data);
             unset($data['field_values'], $data['movement_reason'], $data['movement_effective_date']);
             $employee->update($data);
             $this->syncCustomFields($employee, $fieldValues);
@@ -500,9 +507,7 @@ class EmployeeService
         $bank['beneficiary_name'] = trim((string) ($bank['beneficiary_name'] ?? '')) ?: trim((string) $fallbackBeneficiary);
         $ifsc = strtoupper(preg_replace('/\s+/', '', (string) ($bank['ifsc'] ?? '')) ?? '');
 
-        if (blank($bank['account_number'] ?? null)
-            || ($ifsc === '' && ! BankName::ifscOptional($bank['bank_name'] ?? null))
-            || blank($bank['beneficiary_name'])) {
+        if (blank($bank['account_number'] ?? null) || blank($bank['beneficiary_name'])) {
             return null;
         }
 
@@ -765,5 +770,29 @@ class EmployeeService
     private function syncStaffFromRole(Employee $employee, User $actor, ?string $explicitPassword = null): void
     {
         $this->logins->ensure($employee, false, $actor, null, $explicitPassword);
+    }
+
+    /**
+     * Extract initial monthly rent fields from employee payload without leaking into Employee::fill().
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{monthly_amount: float, effective_month: ?string, note: ?string}|null
+     */
+    private function pullRent(array &$data): ?array
+    {
+        $rawAmount = $data['monthly_rent'] ?? null;
+        $rawMonth = $data['rent_effective_month'] ?? null;
+        $rawNote = $data['rent_note'] ?? null;
+        unset($data['monthly_rent'], $data['rent_effective_month'], $data['rent_note']);
+
+        if ($rawAmount === null || $rawAmount === '') {
+            return null;
+        }
+
+        return [
+            'monthly_amount' => round(max(0.0, (float) $rawAmount), 2),
+            'effective_month' => EmployeeRentService::normalizeMonth($rawMonth),
+            'note' => filled($rawNote) ? trim((string) $rawNote) : null,
+        ];
     }
 }

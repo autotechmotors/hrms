@@ -49,7 +49,7 @@
             <div class="card kp">
                 <small>{{ __('Primary') }}</small>
                 <b id="bkStatPrimaryBank">{{ $primary ? $primary->bank_name : '—' }}</b>
-                <span id="bkStatPrimaryIfsc">{{ $primary ? $primary->ifsc : __('No primary yet') }}</span>
+                <span id="bkStatPrimaryIfsc">{{ $primary ? ($primary->ifsc ?: __('IFSC optional')) : __('No primary yet') }}</span>
             </div>
             <div class="card kp">
                 <small>{{ __('Ready files') }}</small>
@@ -195,7 +195,7 @@
                                     <div><dt>{{ __('Bank') }}</dt><dd>{{ $account->bank_name }}</dd></div>
                                     <div><dt>{{ __('Branch') }}</dt><dd>{{ $account->branch_name ?: '—' }}</dd></div>
                                     <div><dt>{{ __('Account') }}</dt><dd class="bk-num">{{ $account->masked_account }}</dd></div>
-                                    <div><dt>{{ __('IFSC') }}</dt><dd class="bk-num">{{ $account->ifsc }}</dd></div>
+                                    <div><dt>{{ __('IFSC') }}</dt><dd class="bk-num">{{ $account->ifsc ?: '—' }}</dd></div>
                                     <div><dt>{{ __('GST') }}</dt><dd>{{ $account->gst_number ?: '—' }}</dd></div>
                                 </dl>
                             </article>
@@ -321,7 +321,7 @@
                             <x-text-field name="bank_name" :label="__('Bank')" required />
                             <x-text-field name="branch_name" :label="__('Branch')" />
                             <x-text-field name="account_number" :label="__('Account number')" required autocomplete="off" />
-                            <x-text-field name="ifsc" :label="__('IFSC')" required />
+                            <x-text-field name="ifsc" :label="__('IFSC')" :placeholder="__('Optional')" />
                             <x-text-field name="gst_number" :label="__('GST number')" maxlength="15" />
                         </div>
                         <p class="mu bk-hint">{{ __('GST number is optional. A filled GST must match the Indian GSTIN shape.') }}</p>
@@ -465,7 +465,7 @@
                         if (res?.primary) {
                             $('#bkStatPrimaryMask').text(res.primary.label + ' · ' + res.primary.masked_account);
                             $('#bkStatPrimaryBank').text(res.primary.bank_name);
-                            $('#bkStatPrimaryIfsc').text(res.primary.ifsc);
+                            $('#bkStatPrimaryIfsc').text(res.primary.ifsc || '—');
                             const $nextCard = $('#bkAccountsGrid .bk-account[data-account-id="' + res.primary.id + '"]');
                             $('#bkAccountsGrid .bk-account').removeClass('is-primary').find('.bk-primary-badge').remove();
                             $nextCard.addClass('is-primary');

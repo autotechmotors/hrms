@@ -10,6 +10,7 @@
 
     const hoursForm = () => root.querySelector('form[action$="/hours"]');
     const salaryForm = () => root.querySelector('form[action$="/salary"]');
+    const rentForm = () => root.querySelector('form[action$="/rent"]');
     const shiftForm = () => document.getElementById('empShiftForm');
 
     function serialize(form) {
@@ -44,6 +45,7 @@
         const marks = [
             [hoursForm(), changed('hours', hoursForm())],
             [salaryForm(), changed('salary', salaryForm())],
+            [rentForm(), changed('rent', rentForm())],
             [shiftForm(), Object.keys(shifts).length > 0],
         ];
         let any = false;
@@ -168,17 +170,21 @@
 
         const hours = hoursForm();
         const salary = salaryForm();
+        const rent = rentForm();
         const salaryType = document.getElementById('salary_type')?.value;
         const sendHours = changed('hours', hours);
         const sendSalary = changed('salary', salary) && salaryType !== 'piece';
+        const sendRent = changed('rent', rent);
         if (sendHours && !hours.checkValidity()) return fail(hours);
         if (sendSalary && !salary.checkValidity()) return fail(salary);
+        if (sendRent && !rent.checkValidity()) return fail(rent);
         const open = Object.values(shifts).find((month) => !month.valid);
         if (open) return fail(shiftForm(), @json(__('Fill every date in Day and night before saving.')));
 
         if (sendHours) add('pay_changes[hours]', serialize(hours));
         Object.values(shifts).forEach((month) => add('pay_changes[shift][]', month.query));
         if (sendSalary) add('pay_changes[salary]', serialize(salary));
+        if (sendRent) add('pay_changes[rent]', serialize(rent));
         return true;
     };
 
@@ -206,10 +212,12 @@
             root.querySelectorAll('form').forEach((form) => { form.noValidate = true; });
             if (hoursForm()) baseline.hours = serialize(hoursForm());
             if (salaryForm()) baseline.salary = serialize(salaryForm());
+            if (rentForm()) baseline.rent = serialize(rentForm());
             let old = {};
             try { old = JSON.parse(pane.dataset.payOld || '{}') || {}; } catch (e) { old = {}; }
             if (old.hours && hoursForm()) restorePlain(hoursForm(), old.hours);
             if (old.salary && salaryForm()) restorePlain(salaryForm(), old.salary);
+            if (old.rent && rentForm()) restorePlain(rentForm(), old.rent);
             (Array.isArray(old.shift) ? old.shift : []).forEach((query) => {
                 shifts[monthKey(query)] = { query, valid: true };
             });

@@ -205,7 +205,7 @@ class EmployeeController extends Controller
             'department.workHour', 'workHour', 'employeeType', 'role',
             'employmentStatus', 'manager.role', 'documents', 'events', 'exits.employmentStatus',
             'bankAccounts', 'activeBankAccount', 'latestExit.employmentStatus', 'customValues.field',
-            'salaries.structure',
+            'salaries.structure', 'rents.creator', 'currentRent',
         ]);
 
         $attendanceRows = null;
@@ -444,6 +444,7 @@ class EmployeeController extends Controller
             'pay_changes' => ['sometimes', 'array'],
             'pay_changes.hours' => ['sometimes', 'string', 'max:4000'],
             'pay_changes.salary' => ['sometimes', 'string', 'max:1000'],
+            'pay_changes.rent' => ['sometimes', 'string', 'max:1000'],
             'pay_changes.shift' => ['sometimes', 'array', 'max:24'],
             'pay_changes.shift.*' => ['string', 'max:8000'],
         ])['pay_changes'] ?? [];
@@ -531,6 +532,12 @@ class EmployeeController extends Controller
                 $response = $hours->storeEmployeeSalary($sub($changes['salary']), $employee->fresh());
                 if ($response->getStatusCode() >= 400) {
                     throw ValidationException::withMessages(['pay' => $response->getData(true)['message'] ?? 'Could not save salary.']);
+                }
+            }
+            if (isset($changes['rent'])) {
+                $response = $hours->storeEmployeeRent($sub($changes['rent']), $employee->fresh());
+                if ($response->getStatusCode() >= 400) {
+                    throw ValidationException::withMessages(['pay' => $response->getData(true)['message'] ?? 'Could not save rent.']);
                 }
             }
         } catch (ValidationException $exception) {
@@ -1684,6 +1691,7 @@ class EmployeeController extends Controller
             'employmentStatus',
             'workHour',
             'shiftSpans',
+            'currentRent',
             'manager:id,first_name,middle_name,last_name,employee_code,is_blocked',
             'role:id,name,has_parent,has_child,is_active',
             'user:id',

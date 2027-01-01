@@ -5,15 +5,22 @@ namespace App\Http\Controllers\Operations;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
 use App\Models\Advance;
+use App\Models\AdvancePayoutSheet;
 use App\Models\AdvanceRecovery;
 use App\Models\AdvanceRecoveryEvent;
+use App\Models\Department;
 use App\Models\Employee;
 use App\Models\SalarySheetLine;
 use App\Models\User;
 use App\Notifications\AdvanceNotice;
 use App\Services\AccessScope;
+use App\Services\Operations\AdvancePayoutService;
 use App\Services\Operations\AdvanceRecoveryService;
+use App\Services\Operations\KotakBankExporter;
 use App\Support\PayAccess;
+use Carbon\Carbon;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -25,7 +32,10 @@ class AdvanceController extends Controller
 {
     use UsesWorkspace;
 
-    public function __construct(private readonly AdvanceRecoveryService $recoveries) {}
+    public function __construct(
+        private readonly AdvanceRecoveryService $recoveries,
+        private readonly AdvancePayoutService $payouts,
+    ) {}
 
     public function index(Request $request): View
     {
@@ -34,6 +44,20 @@ class AdvanceController extends Controller
         $user = $request->user();
         $canManage = $user->hasPermission('advances.manage') || $user->hasPermission('salary.manage');
         $isWorkerView = PayAccess::staffLogin($user) && ! $canManage && ! $user->hasPermission('advances.decide');
+
+        $canCreate = PayAccess::canApplyAdvance($user);
+        $canDecide = ! $isWorkerView && $user->hasPermission('advances.decide');
+        $canPayout = ! $isWorkerView && ($canDecide || $user->hasPermission('payments.release'));
+
+        if ($request->boolean('payouts')) {
+            abort_unless($canPayout, 403);
+
+            return view('operations.advances._payouts', [
+                'payoutSheets' => $this->payoutSheets($user),
+                'canPayout' => $canPayout,
+                'canDeletePayout' => $user->isSuperAdmin() || $canPayout,
+            ]);
+        }
 
         if ($isWorkerView) {
             $ownId = PayAccess::ownEmployeeId($user);
@@ -54,6 +78,7 @@ class AdvanceController extends Controller
                 'recoveries' => fn ($q) => $q->where('status', 'posted')->with('sheet:id,title,starts_on,ends_on')->orderBy('id'),
             ]);
         $this->applySearch($query, $request);
+        $this->applyListFilters($query, $request);
 
         $stats = [
             'pending' => (clone $query)->where('status', 'pending')->count(),
@@ -66,25 +91,34 @@ class AdvanceController extends Controller
             $query->where('status', $request->input('status'));
         }
 
-        $canCreate = PayAccess::canApplyAdvance($user);
         $companyWide = $canManage || $user->isSuperAdmin() || $user->hasRole('hr-admin');
         $page = $query->latest()->paginate(\App\Support\PageSize::resolve($request, 20))->withQueryString();
         $pieceNets = $this->pieceNets($page->getCollection()->pluck('employee_id')->all());
+        $filters = [
+            'q' => trim((string) $request->input('q', '')),
+            'status' => (string) $request->input('status', ''),
+            'department_id' => (string) $request->input('department_id', ''),
+            'from' => (string) $request->input('from', ''),
+            'to' => (string) $request->input('to', ''),
+        ];
 
         return view($partial ? 'operations.advances._list' : 'operations.advances.index', [
             'advances' => $page,
             'pieceNets' => $pieceNets,
-            'employees' => $partial || ! $canCreate ? collect() : $this->assignableEmployees($companyWide)->with('currentSalary')->get(),
+            'employees' => $partial || ! $canCreate ? collect() : $this->assignableEmployees($companyWide)->with(['currentSalary', 'department'])->get(),
+            'departments' => $partial || $isWorkerView
+                ? collect()
+                : Department::query()->visibleTo($user)->where('company_id', $this->companyId())->where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'payoutSheets' => $partial || ! $canPayout ? collect() : $this->payoutSheets($user),
             'canEdit' => $canManage,
             'canCreate' => $canCreate,
             'isWorkerView' => $isWorkerView,
-            'canDecide' => ! $isWorkerView && $user->hasPermission('advances.decide'),
+            'canDecide' => $canDecide,
+            'canPayout' => $canPayout,
+            'canDeletePayout' => $user->isSuperAdmin() || $canPayout,
             'isSuperAdmin' => $user->isSuperAdmin(),
             'stats' => $stats,
-            'filters' => [
-                'q' => trim((string) $request->input('q', '')),
-                'status' => (string) $request->input('status', ''),
-            ],
+            'filters' => $filters,
         ]);
     }
 
@@ -286,6 +320,145 @@ class AdvanceController extends Controller
         return $this->decide($request, $advance, 'active', null);
     }
 
+    public function bulkApprove(Request $request): JsonResponse
+    {
+        abort_unless($request->user()->hasPermission('advances.decide'), 403);
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:100'],
+            'ids.*' => ['integer'],
+        ]);
+
+        $approved = 0;
+        $skipped = 0;
+        $approvedIds = [];
+        foreach ($data['ids'] as $id) {
+            $advance = Advance::query()->find($id);
+            if (! $advance) {
+                $skipped++;
+
+                continue;
+            }
+            try {
+                $this->guard($advance);
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException) {
+                $skipped++;
+
+                continue;
+            }
+            if (! $advance->isPending()) {
+                $skipped++;
+
+                continue;
+            }
+            $this->markDecided($advance, $request->user(), 'active', null);
+            $approved++;
+            $approvedIds[] = (int) $advance->id;
+        }
+
+        if ($approved === 0) {
+            return response()->json([
+                'message' => __('No pending advance could be approved.'),
+                'approved' => 0,
+                'skipped' => $skipped,
+            ], 422);
+        }
+
+        return response()->json([
+            'message' => $approved === 1
+                ? __('1 advance approved.')
+                : __(':count advances approved.', ['count' => $approved]),
+            'approved' => $approved,
+            'skipped' => $skipped,
+            'approved_ids' => $approvedIds,
+        ]);
+    }
+
+    public function payoutPreview(Request $request): JsonResponse
+    {
+        $this->authorizePayout($request);
+        $range = $this->payoutRange($request);
+
+        return response()->json($this->payouts->preview(
+            $this->companyId(),
+            $request->user(),
+            $range['from'],
+            $range['to'],
+            $range['department_id'],
+            $range['advance_ids'],
+        ));
+    }
+
+    public function payoutStore(Request $request): JsonResponse
+    {
+        $this->authorizePayout($request);
+        $range = $this->payoutRange($request);
+        $sheet = $this->payouts->generate(
+            $this->companyId(),
+            $request->user(),
+            $range['from'],
+            $range['to'],
+            $range['department_id'],
+            $range['advance_ids'],
+        );
+
+        $readyCount = (int) $sheet->kotak_count + (int) $sheet->other_count;
+
+        return response()->json([
+            'message' => __('Advance payout sheet generated.'),
+            'id' => $sheet->id,
+            'kotak_url' => $sheet->kotak_count > 0 ? route('advances.payouts.excel', [$sheet, 'format' => 'kotak']) : null,
+            'other_url' => $sheet->other_count > 0 ? route('advances.payouts.excel', [$sheet, 'format' => 'other']) : null,
+            'payout_url' => $readyCount > 0 ? route('advances.payouts.excel', [$sheet, 'format' => 'payout']) : null,
+        ]);
+    }
+
+    public function payoutExcel(Request $request, AdvancePayoutSheet $sheet): StreamedResponse
+    {
+        $this->authorizePayout($request);
+        abort_unless((int) $sheet->company_id === $this->companyId(), 404);
+        $format = strtolower(trim((string) $request->query('format', KotakBankExporter::FORMAT_KOTAK)));
+        abort_unless(in_array($format, [KotakBankExporter::FORMAT_KOTAK, KotakBankExporter::FORMAT_OTHER, KotakBankExporter::FORMAT_PAYOUT], true), 404);
+
+        $period = strtoupper($sheet->from_on->format('d M Y').' - '.$sheet->to_on->format('d M Y'));
+        $exporter = app(KotakBankExporter::class);
+
+        if ($format === KotakBankExporter::FORMAT_PAYOUT) {
+            $rows = $this->payouts->payoutExcelRows($sheet);
+            abort_if($rows === [], 422, 'This sheet has no ready bank rows.');
+            $book = $exporter->advancePayoutWorkbook($rows, $period, $sheet->generated_at);
+            $filename = $exporter->advanceFilename($format, $sheet->generated_at);
+
+            return response()->streamDownload(function () use ($book): void {
+                (new Xlsx($book))->save('php://output');
+            }, $filename, [
+                'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            ]);
+        }
+
+        $account = $sheet->account ?: $this->payouts->debitAccount($this->companyId());
+        $rows = $this->payouts->excelRows($sheet, $format);
+        abort_if($rows === [], 422, 'This sheet has no '.$format.' rows.');
+        $book = $exporter->advanceWorkbook($account, $format, $rows, $period, $sheet->generated_at);
+        $filename = $exporter->advanceFilename($format, $sheet->generated_at);
+
+        return response()->streamDownload(function () use ($book): void {
+            (new Xlsx($book))->save('php://output');
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    public function payoutDestroy(Request $request, AdvancePayoutSheet $sheet): JsonResponse
+    {
+        $this->authorizePayout($request);
+        abort_unless((int) $sheet->company_id === $this->companyId(), 404);
+        $this->payouts->deleteSheet($sheet);
+
+        return response()->json([
+            'message' => __('Advance payout sheet removed. Approved advances are available to batch again.'),
+        ]);
+    }
+
     public function reject(Request $request, Advance $advance): RedirectResponse|JsonResponse
     {
         abort_unless($request->user()->hasPermission('advances.decide'), 403);
@@ -312,22 +485,14 @@ class AdvanceController extends Controller
             return back()->withErrors(['status' => $message]);
         }
 
-        $advance->update([
-            'status' => $status,
-            'decided_by' => $request->user()->id,
-            'decided_at' => now(),
-            'decision_note' => $reason,
-        ]);
-        $advance->load(['employee', 'author', 'decider']);
-        $this->recoveries->recordAdvanceEvent($advance, $status === 'active' ? 'approved' : 'rejected', $request->user()->id, $reason);
-        if ($status === 'active') {
-            $this->recoveries->replanEmployee((int) $advance->employee_id, $request->user()->id);
-        }
-        $this->notify($advance, $status === 'active' ? 'approved' : 'rejected', $request->user()->id);
+        $this->markDecided($advance, $request->user(), $status, $reason);
 
         $message = $status === 'active' ? 'Advance approved.' : 'Advance rejected.';
         if ($request->expectsJson()) {
-            return response()->json(['message' => $message]);
+            return response()->json([
+                'message' => $message,
+                'approved_id' => $status === 'active' ? (int) $advance->id : null,
+            ]);
         }
 
         return back()->with('success', $message);
@@ -400,6 +565,112 @@ class AdvanceController extends Controller
             });
 
         return $nets;
+    }
+
+    private function markDecided(Advance $advance, User $user, string $status, ?string $reason): void
+    {
+        $advance->update([
+            'status' => $status,
+            'decided_by' => $user->id,
+            'decided_at' => now(),
+            'decision_note' => $reason,
+        ]);
+        $advance->load(['employee', 'author', 'decider']);
+        $this->recoveries->recordAdvanceEvent($advance, $status === 'active' ? 'approved' : 'rejected', $user->id, $reason);
+        if ($status === 'active') {
+            $this->recoveries->replanEmployee((int) $advance->employee_id, $user->id);
+        }
+        $this->notify($advance, $status === 'active' ? 'approved' : 'rejected', $user->id);
+    }
+
+    private function applyListFilters(Builder $query, Request $request): void
+    {
+        $departmentId = (int) $request->input('department_id', 0);
+        if ($departmentId > 0) {
+            $query->whereHas('employee', fn (Builder $employee) => $employee->where('department_id', $departmentId));
+        }
+
+        $from = trim((string) $request->input('from', ''));
+        $to = trim((string) $request->input('to', ''));
+        if ($from !== '' || $to !== '') {
+            $fromDate = $from !== '' ? Carbon::parse($from, 'Asia/Kolkata')->toDateString() : '1970-01-01';
+            $toDate = $to !== '' ? Carbon::parse($to, 'Asia/Kolkata')->toDateString() : now('Asia/Kolkata')->toDateString();
+            if ($fromDate > $toDate) {
+                [$fromDate, $toDate] = [$toDate, $fromDate];
+            }
+            $fromAt = Carbon::parse($fromDate, 'Asia/Kolkata')->startOfDay();
+            $toAt = Carbon::parse($toDate, 'Asia/Kolkata')->endOfDay();
+            $query->where(function (Builder $inner) use ($fromDate, $toDate, $fromAt, $toAt): void {
+                $inner->whereBetween('starts_on', [$fromDate, $toDate])
+                    ->orWhereBetween('created_at', [$fromAt, $toAt])
+                    ->orWhereBetween('decided_at', [$fromAt, $toAt]);
+            });
+        }
+    }
+
+    /**
+     * @return array{from: string, to: string, department_id: int|null, advance_ids: list<int>|null}
+     */
+    private function payoutRange(Request $request): array
+    {
+        $data = $request->validate([
+            'from' => ['required', 'date'],
+            'to' => ['required', 'date', 'after_or_equal:from'],
+            'department_id' => ['nullable', 'integer'],
+            'advance_ids' => ['nullable', 'array'],
+            'advance_ids.*' => ['integer'],
+        ]);
+
+        $ids = collect($data['advance_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        return [
+            'from' => Carbon::parse($data['from'], 'Asia/Kolkata')->toDateString(),
+            'to' => Carbon::parse($data['to'], 'Asia/Kolkata')->toDateString(),
+            'department_id' => $this->payouts->departmentId($this->companyId(), $request->user(), $data['department_id'] ?? null),
+            'advance_ids' => $ids !== [] ? $ids : null,
+        ];
+    }
+
+    private function authorizePayout(Request $request): void
+    {
+        $user = $request->user();
+        abort_unless($user->hasPermission('advances.decide') || $user->hasPermission('payments.release'), 403);
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, AdvancePayoutSheet>
+     */
+    private function payoutSheets(User $user)
+    {
+        $visible = Employee::query()
+            ->visibleTo($user)
+            ->where('company_id', $this->companyId())
+            ->pluck('id');
+
+        return AdvancePayoutSheet::query()
+            ->where('company_id', $this->companyId())
+            ->whereHas('lines', fn (Builder $query) => $query->whereIn('employee_id', $visible->all() ?: [0]))
+            ->with([
+                'generator.employee',
+                'department',
+                'lines.employee.department',
+                'lines.employee.activeBankAccount',
+                'lines.advance.decider.employee',
+                'lines.advance.author.employee',
+            ])
+            ->latest('generated_at')
+            ->limit(100)
+            ->get()
+            ->each(function (AdvancePayoutSheet $sheet) use ($visible): void {
+                $sheet->setRelation('lines', $sheet->lines->whereIn('employee_id', $visible->all())->values());
+            })
+            ->filter(fn (AdvancePayoutSheet $sheet) => $sheet->lines->isNotEmpty())
+            ->values();
     }
 
     protected function applySearch(Builder $query, Request $request): void

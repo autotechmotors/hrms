@@ -502,11 +502,19 @@ class EmployeeImportAndBankTest extends TestCase
         $this->assertSame('1234567890', $account->account_number);
         $this->assertSame('', (string) $account->ifsc);
         $this->assertSame('Kadodra', $account->branch_name);
-        $this->assertNull(Employee::query()->where('employee_code', 'KTK3')->firstOrFail()->activeBankAccount);
+
+        // Non-Kotak banks (e.g. SBI) also save without IFSC and stay payable (routed to Other export).
+        $asha = Employee::query()->where('employee_code', 'KTK3')->firstOrFail();
+        $ashaBank = $asha->activeBankAccount;
+        $this->assertNotNull($ashaBank);
+        $this->assertSame('SBI', $ashaBank->bank_name);
+        $this->assertSame('', (string) $ashaBank->ifsc);
 
         $exporter = app(\App\Services\Operations\KotakBankExporter::class);
         $this->assertTrue($exporter->lineReady($account));
         $this->assertTrue($exporter->isKotakAccount($account));
+        $this->assertTrue($exporter->lineReady($ashaBank));
+        $this->assertFalse($exporter->isKotakAccount($ashaBank));
 
         // Re-importing the same account with a blank IFSC keeps the IFSC already saved.
         $import([['KTK2', 'Mina', 'Shah', '2026-04-01', 'DEP', 'PERM', 'CONF', '', 'Kotak Bank', '2234567890', '', '']]);
@@ -539,13 +547,48 @@ class EmployeeImportAndBankTest extends TestCase
         ])->assertSessionHasNoErrors()->assertRedirect(route('employees.index'));
         $this->assertSame('5234567891', $ravi->activeBankAccount()->first()->account_number);
 
+        // Non-Kotak (HDFC) bank saves cleanly without IFSC across bank-accounts endpoint, employee update, and profile.
         $this->actingAsScoped($hr)->post(route('employees.bank-accounts.store', $ravi), [
             'beneficiary_name' => 'Ravi Shah',
             'bank_name' => 'HDFC Bank',
-            'account_number' => '5234567891',
+            'account_number' => '6234567891',
             'ifsc' => '',
             'effective_from' => '2026-12-01',
-        ])->assertSessionHasErrors('ifsc');
+        ])->assertSessionHasNoErrors();
+        $this->assertSame('HDFC Bank', $ravi->activeBankAccount()->first()->bank_name);
+        $this->assertSame('', (string) $ravi->activeBankAccount()->first()->ifsc);
+
+        $this->actingAsScoped($hr)->put(route('employees.update', $ravi), [
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'first_name' => 'Ravi',
+            'last_name' => 'Shah',
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+            'bank_name' => 'State Bank of India',
+            'account_number' => '7234567892',
+            'ifsc' => '',
+        ])->assertSessionHasNoErrors()->assertRedirect(route('employees.index'));
+        $this->assertSame('State Bank of India', $ravi->activeBankAccount()->first()->bank_name);
+
+        // Company payout account also saves without IFSC.
+        $accounts = $this->makeUser('accounts', $org['company']);
+        $this->actingAsScoped($accounts)->post(route('bank.accounts.store'), [
+            'label' => 'HDFC Salary',
+            'account_holder' => 'Autotech Motors',
+            'bank_name' => 'HDFC Bank',
+            'account_number' => '887766554433',
+            'ifsc' => '',
+            'is_primary' => 1,
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertDatabaseHas('company_bank_accounts', [
+            'company_id' => $org['company']->id,
+            'label' => 'HDFC Salary',
+            'bank_name' => 'HDFC Bank',
+            'account_last4' => '4433',
+            'ifsc' => '',
+        ]);
     }
 
     public function test_import_allows_more_than_500_rows(): void

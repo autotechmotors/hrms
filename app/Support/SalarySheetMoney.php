@@ -66,7 +66,7 @@ class SalarySheetMoney
     {
         $hours = fn (int $minutes): string => self::hours($minutes);
         if ($isPiece) {
-            return [
+            $rows = [
                 ['Pay type', 'Piece based', null],
                 ['Total Attended', $hours((int) $line->attended_minutes), null],
                 ['Overtime', $hours((int) $line->ot_minutes), self::up($line->breakdown['overtime_pay'] ?? 0)],
@@ -77,14 +77,19 @@ class SalarySheetMoney
                 ['Unpaid leave', number_format((float) $line->unpaid_leave_days, 1), null],
                 ['Absence', number_format((float) $line->absence_days, 1), null],
                 ['Piece salary / Earned', null, self::up($line->earned)],
-                ['Advance', null, self::up($line->advance)],
-                ['Deductions', null, self::up($line->deductions)],
-                ['Counted net', null, self::up($line->breakdown['computed_net'] ?? $line->net)],
-                ['Net pay', null, self::up($line->net)],
             ];
+            if ((float) $line->rent > 0) {
+                $rows[] = ['Monthly rent', null, self::up($line->rent)];
+            }
+            $rows[] = ['Advance', null, self::up($line->advance)];
+            $rows[] = ['Deductions', null, self::up($line->deductions)];
+            $rows[] = ['Counted net', null, self::up($line->breakdown['computed_net'] ?? $line->net)];
+            $rows[] = ['Net pay', null, self::up($line->net)];
+
+            return $rows;
         }
 
-        return [
+        $rows = [
             ['Total Attended', $hours((int) $line->attended_minutes), null],
             ['Paid hours', $hours((int) $line->paid_minutes), null],
             ['Overtime', $hours((int) $line->ot_minutes), self::up($line->breakdown['overtime_pay'] ?? 0)],
@@ -99,11 +104,16 @@ class SalarySheetMoney
             ['Per Day pay', null, self::up($line->hourly_rate)],
             ['Total Salary cutoff', null, self::up($line->breakdown['cutoff'] ?? 0)],
             ['Earned', null, self::up($line->earned)],
-            ['Advance', null, self::up($line->advance)],
-            ['Deductions', null, self::up($line->deductions)],
-            ['Counted net', null, self::up($line->breakdown['computed_net'] ?? $line->net)],
-            ['Net pay', null, self::up($line->net)],
         ];
+        if ((float) $line->rent > 0) {
+            $rows[] = ['Monthly rent', null, self::up($line->rent)];
+        }
+        $rows[] = ['Advance', null, self::up($line->advance)];
+        $rows[] = ['Deductions', null, self::up($line->deductions)];
+        $rows[] = ['Counted net', null, self::up($line->breakdown['computed_net'] ?? $line->net)];
+        $rows[] = ['Net pay', null, self::up($line->net)];
+
+        return $rows;
     }
 
     /**

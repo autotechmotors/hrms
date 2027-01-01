@@ -248,18 +248,19 @@ class PayrollMath
 
     /**
      * Core net salary equation used consistently across preview rows, View modal, and totals:
-     *   Net Pay = Base/Earned Salary + Overtime Pay - Advance Deduction - Other Deductions
+     *   Net Pay = Base/Earned Salary + Overtime Pay + Rent - Advance Deduction - Other Deductions
      *
      * Negative values are intentionally preserved (not clamped at zero) when advance deduction
-     * exceeds earned + overtime pay.
+     * exceeds earned + overtime + rent pay.
      */
     public static function computeNetPay(
         float $baseSalary,
         float $overtimePay,
         float $advanceDeduction,
         float $otherDeductions = 0.0,
+        float $rentPay = 0.0,
     ): float {
-        return round($baseSalary + $overtimePay - $advanceDeduction - $otherDeductions, 2);
+        return round($baseSalary + $overtimePay + $rentPay - $advanceDeduction - $otherDeductions, 2);
     }
 
     /**

@@ -1,12 +1,14 @@
     @php
         $person = $line->employee;
         $isPiece = ($line->breakdown['salary_type'] ?? null) === 'piece' || (bool) $person?->isPieceSalary();
-        $computedNet = (float) ($line->breakdown['computed_net']
-            ?? ((float) $line->earned - (float) $line->deductions - (float) $line->advance + (float) ($line->breakdown['overtime_pay'] ?? 0)));
-        $netAdjust = $line->breakdown['net_adjustment'] ?? null;
         $rs = fn ($value) => \App\Support\SalarySheetMoney::rupees($value);
         $money = fn ($value) => '₹'.number_format((float) $value, 2);
         $otPay = (float) ($line->breakdown['overtime_pay'] ?? 0);
+        $rentPay = round((float) $line->rent, 2);
+        $rentRows = (array) ($line->breakdown['rents'] ?? []);
+        $computedNet = (float) ($line->breakdown['computed_net']
+            ?? ((float) $line->earned + $rentPay - (float) $line->deductions - (float) $line->advance + $otPay));
+        $netAdjust = $line->breakdown['net_adjustment'] ?? null;
         $attCounts = \App\Support\PayrollMath::lineAttendanceCounts($line);
         $otLabel = $attCounts['ot_label'];
         $isSelfOnly = $selfOnly ?? false;
@@ -81,6 +83,9 @@
             <span><small>{{ __('Unpaid leave') }}</small><b>{{ number_format((float) $line->unpaid_leave_days, 1) }}</b></span>
             <span><small>{{ __('Absence') }}</small><b>{{ number_format((float) $line->absence_days, 1) }}</b></span>
             <span><small>{{ __('Earned') }}</small><b>{{ $rs($line->earned) }}</b></span>
+            @if($rentPay > 0)
+                <span><small>{{ __('Monthly Rent') }}</small><b class="sg-pos">+{{ $money($rentPay) }}</b></span>
+            @endif
             <span><small>{{ __('Advance') }}</small><b class="{{ (float) $line->advance > 0 ? 'sg-neg' : '' }}">{{ (float) $line->advance > 0 ? '−' : '' }}{{ $rs($line->advance) }}</b></span>
             <span><small>{{ __('Deductions') }}</small><b>{{ $rs($line->deductions) }}</b></span>
             <span><small>{{ __('Counted net') }}</small><b class="js-computed {{ $computedNet < 0 ? 'sg-neg' : 'sg-pos' }}">{{ $rs($computedNet) }}</b></span>
@@ -100,6 +105,27 @@
                     <li>{{ $item['name'] }} <b>₹{{ number_format((float) $item['amount'], 2) }}</b></li>
                 @endforeach
             </ul>
+        @endif
+
+        @if($rentRows !== [] || $rentPay > 0)
+            <div class="sg-adv is-premium">
+                <div class="sg-adv-head">
+                    <b>{{ __('Month-wise rent included') }} (+{{ $money($rentPay) }})</b>
+                    <span>{{ __('Each calendar month is settled once on approval; unpaid absent months accumulate automatically.') }}</span>
+                </div>
+                @foreach($rentRows as $rItem)
+                    <article class="sg-adv-card">
+                        <div>
+                            <b>{{ $rItem['month_label'] ?? $rItem['rent_month'] }}</b>
+                            <small>{{ __('Configured rent') }}: {{ $money($rItem['monthly_rate'] ?? $rItem['amount']) }} / {{ __('month') }}@if(($rItem['scope'] ?? '') === 'arrears') · {{ __('Pending arrears') }}@endif</small>
+                        </div>
+                        <div class="sg-adv-amt">
+                            <span>{{ __('Added') }}</span>
+                            <b class="sg-pos">+{{ $money($rItem['amount'] ?? 0) }}</b>
+                        </div>
+                    </article>
+                @endforeach
+            </div>
         @endif
 
         @if(($line->breakdown['advances'] ?? []) !== [])

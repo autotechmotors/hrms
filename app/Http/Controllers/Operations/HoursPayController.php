@@ -9,6 +9,7 @@ use App\Models\DepartmentWorkHour;
 use App\Models\Employee;
 use App\Models\EmployeeSalary;
 use App\Models\EmployeeWorkHour;
+use App\Services\Operations\EmployeeRentService;
 use App\Services\Operations\WorkHourResolver;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -241,6 +242,44 @@ class HoursPayController extends Controller
     }
 
     /**
+     * Save a monthly rent revision (effective from a chosen calendar month YYYY-MM) for Hours or Piece employees.
+     */
+    public function storeEmployeeRent(Request $request, Employee $employee): JsonResponse|RedirectResponse
+    {
+        $this->authorizeAny('salary.manage');
+        $employee = $this->visibleEmployee($request, $employee);
+
+        $data = $request->validate([
+            'monthly_amount' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
+            'effective_month' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ], [
+            'monthly_amount.required' => 'Enter the monthly rent amount.',
+            'monthly_amount.min' => 'Rent amount cannot be negative.',
+            'effective_month.required' => 'Choose the month this rent starts.',
+            'effective_month.regex' => 'Choose a valid effective month (YYYY-MM).',
+        ]);
+
+        $revision = app(EmployeeRentService::class)->saveRevision(
+            $employee,
+            (float) $data['monthly_amount'],
+            $data['effective_month'],
+            $data['note'] ?? null,
+            $request->user()->id,
+        );
+
+        $message = 'Monthly rent ₹'.number_format((float) $revision->monthly_amount, 2).' saved from '.$revision->monthLabel().'.';
+        if (! $request->expectsJson() && ! $request->ajax()) {
+            return redirect()->route('hours-pay.show', $employee)->with('success', $message);
+        }
+
+        return response()->json([
+            'message' => $message,
+            'html' => view('operations.hours-pay._detail', $this->detailFor($request, $employee->fresh()))->render(),
+        ]);
+    }
+
+    /**
      * @param  array{q: string, department_id: string, pay: string}  $filters
      */
     private function people(Request $request, array $filters)
@@ -332,6 +371,7 @@ class HoursPayController extends Controller
             ->orderByDesc('id')
             ->get();
         $current = $history->first(fn (EmployeeSalary $row) => $row->effective_from->lte(today()));
+        $rentDetail = app(EmployeeRentService::class)->historySummary($employee);
         $departmentName = $employee->department?->name ?? 'their department';
         $canEditSalary = $request->user()->hasPermission('salary.manage');
         $canEditHours = $this->canEditHours($request->user(), $employee);
@@ -351,6 +391,7 @@ class HoursPayController extends Controller
             'sentence' => $sentence,
             'current' => $current,
             'history' => $history,
+            'rentDetail' => $rentDetail,
             'canEdit' => $canEditSalary,
             'canEditSalary' => $canEditSalary,
             'canEditHours' => $canEditHours,

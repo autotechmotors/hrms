@@ -1076,29 +1076,18 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 })(window.jQuery);
 
-// Kotak payout accounts may leave IFSC blank. Mirrors BankName::isKotak.
+// IFSC is optional across all payout accounts.
 (function ($) {
     if (!$) return;
-    function isKotak(name) {
-        const compact = String(name || '').replace(/[^A-Za-z]+/g, '').toUpperCase();
-        return compact.indexOf('KOTAK') === 0 || compact === 'KKBK' || compact === 'KKBKBANK';
-    }
     function sync(input) {
-        const form = input.form;
-        const bank = form ? form.querySelector('[name="bank_name"]') : null;
-        if (!bank) return;
-        const required = !isKotak(bank.value);
-        input.required = required;
+        input.required = false;
         const star = $(input).closest('div').find('label .text-danger');
-        star.toggle(required);
+        star.hide();
     }
     $(function () {
-        $('[data-ifsc-kotak-optional]').each(function () { sync(this); });
-    });
-    $(document).on('input change', 'form [name="bank_name"]', function () {
-        $(this.form).find('[data-ifsc-kotak-optional]').each(function () { sync(this); });
+        $('[data-ifsc-kotak-optional], input[name="ifsc"]').each(function () { sync(this); });
     });
     $(document).on('shown.bs.modal', function (event) {
-        $(event.target).find('[data-ifsc-kotak-optional]').each(function () { sync(this); });
+        $(event.target).find('[data-ifsc-kotak-optional], input[name="ifsc"]').each(function () { sync(this); });
     });
 })(window.jQuery);

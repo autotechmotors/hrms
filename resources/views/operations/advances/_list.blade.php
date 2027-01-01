@@ -40,6 +40,9 @@
             @endphp
             <article class="ad-card">
                 <div class="ad-card-top">
+                    @if($canDecide && $advance->status === 'pending')
+                        <label class="ad-check"><input type="checkbox" class="ad-pick-row" value="{{ $advance->id }}" data-amount="{{ number_format((float) $advance->amount, 2, '.', '') }}"></label>
+                    @endif
                     @if($advance->employee)
                         <x-employee-avatar :employee="$advance->employee" :size="40" />
                         <div class="ad-copy">
@@ -120,6 +123,9 @@
         <table>
             <thead>
                 <tr>
+                    @if($canDecide)
+                        <th class="ad-check-col"><input type="checkbox" id="adPickAll" aria-label="{{ __('Select pending advances') }}"></th>
+                    @endif
                     <th>{{ __('Employee') }}</th>
                     <th>{{ __('Title') }}</th>
                     <th class="ad-money">Amount</th>
@@ -144,6 +150,13 @@
                     $hasAnyAction = ($canDecide && $advance->status === 'pending') || ($canEdit && $advance->status === 'active') || $canRowEdit || $canRowDelete;
                 @endphp
                 <tr>
+                    @if($canDecide)
+                        <td class="ad-check-col">
+                            @if($advance->status === 'pending')
+                                <input type="checkbox" class="ad-pick-row" value="{{ $advance->id }}" data-amount="{{ number_format((float) $advance->amount, 2, '.', '') }}">
+                            @endif
+                        </td>
+                    @endif
                     <td>
                         @if($advance->employee)
                             <div class="who">
@@ -227,7 +240,7 @@
                 </tr>
             @empty
                 <tr data-list-empty>
-                    <td colspan="9" class="ad-empty">No advances match these filters.</td>
+                    <td colspan="{{ $canDecide ? 10 : 9 }}" class="ad-empty">No advances match these filters.</td>
                 </tr>
             @endforelse
             </tbody>

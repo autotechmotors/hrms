@@ -2,6 +2,7 @@
 
 namespace App\Services\Operations;
 
+use App\Models\CompanyBankAccount;
 use App\Models\PaymentBatch;
 use App\Models\PaymentBatchLine;
 use App\Models\SalarySheet;
@@ -36,6 +37,8 @@ class KotakBankExporter
     public const FORMAT_KOTAK = 'kotak';
 
     public const FORMAT_OTHER = 'other';
+
+    public const FORMAT_PAYOUT = 'payout';
 
     public function isKotakIfsc(?string $ifsc): bool
     {
@@ -409,6 +412,180 @@ class KotakBankExporter
             self::COMPANY_NAME,
             self::FACTORY_ADDRESS_LINE,
             self::FACTORY_LOCALITY_PHONE,
+        ]);
+    }
+
+    /**
+     * Advance payout workbook. Salary batch files stay on kotakToKotak / kotakToOther.
+     *
+     * @param  list<array{amount: int, ifsc: string, account_number: string, beneficiary_name: string}>  $rows
+     */
+    public function advanceWorkbook(CompanyBankAccount $account, string $format, array $rows, string $period, ?\DateTimeInterface $on = null): Spreadsheet
+    {
+        $account->makeVisible(['account_number']);
+        $on = $on ? \Carbon\Carbon::parse($on) : now();
+        $debit = trim((string) $account->account_number);
+        $sender = strtoupper(trim((string) ($account->branch_name ?: 'KADODRA')));
+        $txn = $on->format('d.m.y');
+        $kotak = $format === self::FORMAT_KOTAK;
+
+        return $this->buildKotakWorkbook(
+            batch: new PaymentBatch,
+            lastColumn: 'J',
+            headerRowText: $kotak ? $this->advanceInternalHeader($on, $period) : $this->otherHeaderText(),
+            headerRowHeight: $kotak ? 285.75 : 101.25,
+            headerFontSize: $kotak ? 16 : 11,
+            headers: $kotak
+                ? ['SR NO', 'AMOUNT', 'TXN DATE', 'SENDING CUSTOMER AC NO', 'BENEFICIARY AC TYPE', 'BENEFICIARY AC NO', 'BENEFICIARY NAME', 'SENDER ADDRESS', 'PAYMENT DETAIL 1', 'PAYMENT DETAIL 2']
+                : ['SR NO', 'AMOUNT', 'TXN DATE', 'SENDING CUSTOMER AC NO', 'BENEFICIARY BRANCH IFSC', 'BENEFICIARY AC TYPE', 'BENEFICIARY AC NO', 'BENEFICIARY NAME', 'SENDER ADDRESS', 'PAYMENT DETAIL 1'],
+            widths: $kotak
+                ? ['A' => 6, 'B' => 11, 'C' => 12, 'D' => 24.5, 'E' => 20, 'F' => 22, 'G' => 46, 'H' => 16.5, 'I' => 18.5, 'J' => 27.5]
+                : ['A' => 6, 'B' => 11, 'C' => 12, 'D' => 24.5, 'E' => 24, 'F' => 20, 'G' => 22, 'H' => 44.5, 'I' => 16.5, 'J' => 17],
+            rows: array_map(function (array $row, int $i) use ($kotak, $txn, $debit, $sender, $period): array {
+                if ($kotak) {
+                    return [
+                        'A' => ['v' => (string) ($i + 1), 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                        'B' => ['v' => $row['amount'], 'type' => null, 'fmt' => null],
+                        'C' => ['v' => $txn, 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                        'D' => ['v' => $debit, 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                        'E' => ['v' => 'SAVING', 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                        'F' => ['v' => $row['account_number'], 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                        'G' => ['v' => $row['beneficiary_name'], 'type' => DataType::TYPE_STRING, 'fmt' => null],
+                        'H' => ['v' => $sender, 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                        'I' => ['v' => 'NEFT', 'type' => DataType::TYPE_STRING, 'fmt' => null],
+                        'J' => ['v' => 'ADVANCE '.$period, 'type' => DataType::TYPE_STRING, 'fmt' => null],
+                    ];
+                }
+
+                return [
+                    'A' => ['v' => (string) ($i + 1), 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                    'B' => ['v' => $row['amount'], 'type' => null, 'fmt' => null],
+                    'C' => ['v' => $txn, 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                    'D' => ['v' => $debit, 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                    'E' => ['v' => $row['ifsc'], 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                    'F' => ['v' => 'SAVING', 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                    'G' => ['v' => $row['account_number'], 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                    'H' => ['v' => $row['beneficiary_name'], 'type' => DataType::TYPE_STRING, 'fmt' => null],
+                    'I' => ['v' => $sender, 'type' => DataType::TYPE_STRING, 'fmt' => '@'],
+                    'J' => ['v' => 'NEFT', 'type' => DataType::TYPE_STRING, 'fmt' => null],
+                ];
+            }, $rows, array_keys($rows)),
+        );
+    }
+
+    public function advanceFilename(string $format, ?\DateTimeInterface $on = null): string
+    {
+        $stamp = ($on ? \Carbon\Carbon::parse($on) : now())->format('d-m-y');
+
+        return match ($format) {
+            self::FORMAT_OTHER => $stamp.'_ADVANCE_KOTAK_TO_OTHER.xlsx',
+            self::FORMAT_PAYOUT => $stamp.'_ADVANCE_PAYOUT.xlsx',
+            default => $stamp.'_ADVANCE_KOTAK_TO_KOTAK.xlsx',
+        };
+    }
+
+    /**
+     * Clean consolidated Advance Payout Excel covering both Kotak and Other bank transfers.
+     *
+     * @param  list<array{
+     *     code: string,
+     *     name: string,
+     *     department: string,
+     *     ifsc: string,
+     *     beneficiary_name: string,
+     *     account_number: string,
+     *     amount: int,
+     *     bucket_label: string,
+     *     approved_by: string,
+     *     approved_at: string
+     * }>  $rows
+     */
+    public function advancePayoutWorkbook(array $rows, string $period, ?\DateTimeInterface $on = null): Spreadsheet
+    {
+        $book = new Spreadsheet;
+        $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
+        $tab = $book->getActiveSheet();
+        $tab->setTitle('Advance Payout');
+
+        $stamp = ($on ? \Carbon\Carbon::parse($on) : now())->format('d M Y, h:i A');
+        $tab->mergeCells('A1:I1');
+        $tab->setCellValue('A1', self::COMPANY_NAME.' — ADVANCE PAYOUT SHEET ('.$period.') · Generated: '.$stamp);
+        $tab->getStyle('A1')->applyFromArray([
+            'font' => ['bold' => true, 'size' => 11, 'color' => ['rgb' => '17171F']],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_LEFT, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $tab->getRowDimension(1)->setRowHeight(24);
+
+        $headers = [
+            'Employee Code',
+            'Employee Name',
+            'Department',
+            'IFSC Code',
+            'Account Holder Name',
+            'Account Number',
+            'Bank Route',
+            'Approved By & Date',
+            'Advance Amount',
+        ];
+        foreach ($headers as $index => $header) {
+            $tab->setCellValue([$index + 1, 2], $header);
+        }
+        $tab->getStyle('A2:I2')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E10613']],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $tab->getRowDimension(2)->setRowHeight(22);
+
+        $rowNum = 3;
+        foreach ($rows as $row) {
+            $tab->setCellValueExplicit('A'.$rowNum, (string) ($row['code'] ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('B'.$rowNum, (string) ($row['name'] ?? ''));
+            $tab->setCellValue('C'.$rowNum, (string) ($row['department'] ?? ''));
+            $tab->setCellValueExplicit('D'.$rowNum, (string) ($row['ifsc'] ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('E'.$rowNum, (string) ($row['beneficiary_name'] ?? ''));
+            $tab->setCellValueExplicit('F'.$rowNum, (string) ($row['account_number'] ?? ''), DataType::TYPE_STRING);
+            $tab->setCellValue('G'.$rowNum, (string) ($row['bucket_label'] ?? ''));
+            $approvedLabel = trim((string) (($row['approved_by'] ?? '').($row['approved_at'] ? ' ('.$row['approved_at'].')' : '')));
+            $tab->setCellValue('H'.$rowNum, $approvedLabel !== '' ? $approvedLabel : '—');
+            $tab->setCellValue('I'.$rowNum, (int) ($row['amount'] ?? 0));
+            $rowNum++;
+        }
+
+        if ($rowNum > 3) {
+            $last = $rowNum - 1;
+            $tab->setCellValue('H'.$rowNum, 'TOTAL');
+            $tab->setCellValue('I'.$rowNum, '=SUM(I3:I'.$last.')');
+            $tab->getStyle('A2:I'.$rowNum)->applyFromArray([
+                'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'E4E4EE']]],
+            ]);
+            $tab->getStyle('A'.$rowNum.':I'.$rowNum)->getFont()->setBold(true);
+            $tab->getStyle('I3:I'.$rowNum)->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_NUMBER_COMMA_SEPARATED1);
+            $tab->getStyle('I3:I'.$rowNum)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        }
+
+        foreach (range('A', 'I') as $col) {
+            $tab->getColumnDimension($col)->setAutoSize(true);
+        }
+
+        return $book;
+    }
+
+    private function advanceInternalHeader(\Carbon\CarbonInterface $on, string $period): string
+    {
+        return implode("\n", [
+            self::COMPANY_NAME,
+            self::FACTORY_ADDRESS_LINE,
+            self::FACTORY_LOCALITY_PHONE.'                               DATE:'.$on->format('d-m-y'),
+            '',
+            'TO,',
+            'BRANCH MANAGER',
+            self::BANK_BRANCH_LINE,
+            self::BANK_CITY_LINE,
+            '',
+            'RESPECTED SIR,',
+            'WE REQUEST YOU TO KINDLY CREDIT ADVANCE OF OUR STAFF TO THEIR ACCOUNT VIDE AGAINST OUR CHEQUE NO:',
+            'THE DETAILS OF STAFF AND THE ACCOUNT MENTION BELOW FOR ADVANCE '.$period,
         ]);
     }
 }

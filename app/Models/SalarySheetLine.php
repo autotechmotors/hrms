@@ -12,7 +12,7 @@ class SalarySheetLine extends Model
         'salary_sheet_id', 'employee_id', 'monthly_salary', 'hours_per_day', 'hourly_rate',
         'attended_minutes', 'paid_minutes', 'ot_minutes', 'late_minutes', 'early_minutes', 'break_minutes',
         'absence_days', 'paid_leave_days', 'unpaid_leave_days',
-        'earned', 'advance', 'deductions', 'net', 'days', 'breakdown',
+        'earned', 'rent', 'advance', 'deductions', 'net', 'days', 'breakdown',
     ];
 
     protected function casts(): array
@@ -25,6 +25,7 @@ class SalarySheetLine extends Model
             'paid_leave_days' => 'decimal:1',
             'unpaid_leave_days' => 'decimal:1',
             'earned' => 'decimal:2',
+            'rent' => 'decimal:2',
             'advance' => 'decimal:2',
             'deductions' => 'decimal:2',
             'net' => 'decimal:2',
@@ -46,5 +47,10 @@ class SalarySheetLine extends Model
     public function recoveries(): HasMany
     {
         return $this->hasMany(AdvanceRecovery::class);
+    }
+
+    public function rents(): HasMany
+    {
+        return $this->hasMany(SalarySheetRent::class);
     }
 }

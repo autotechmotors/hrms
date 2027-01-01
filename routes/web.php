@@ -151,6 +151,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('hours-pay/employees/{employee}', [HoursPayController::class, 'show'])->name('hours-pay.show');
     Route::post('hours-pay/employees/{employee}/hours', [HoursPayController::class, 'storeEmployeeHours'])->name('hours-pay.employees.hours');
     Route::post('hours-pay/employees/{employee}/salary', [HoursPayController::class, 'storeEmployeeSalary'])->name('hours-pay.employees.salary');
+    Route::post('hours-pay/employees/{employee}/rent', [HoursPayController::class, 'storeEmployeeRent'])->name('hours-pay.employees.rent');
 
     Route::get('salary-sheets', [SalarySheetController::class, 'index'])->name('salary-sheets.index');
     Route::get('salary-sheets/people', [SalarySheetController::class, 'people'])->name('salary-sheets.people');
@@ -179,6 +180,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('salary-sheets/{salarySheet}/lines/{line}/excel', [SalarySheetController::class, 'lineExcel'])->name('salary-sheets.line.excel');
     Route::get('salary-sheets/{salarySheet}/lines/{line}/pdf', [SalarySheetController::class, 'linePdf'])->name('salary-sheets.line.pdf');
     Route::post('salary-sheets/{salarySheet}/lines/{line}/net', [SalarySheetController::class, 'adjustNet'])->name('salary-sheets.line.net');
+    Route::post('salary-sheets/{salarySheet}/lines/{line}/rent', [SalarySheetController::class, 'adjustRent'])->name('salary-sheets.line.rent');
     Route::post('salary-sheets/{salarySheet}/lines/{line}/punch', [SalarySheetController::class, 'editPunch'])->name('salary-sheets.line.punch');
     Route::post('salary-sheets/{salarySheet}/lines/{line}/advance', [SalarySheetController::class, 'adjustAdvance'])->name('salary-sheets.line.advance');
 
@@ -195,6 +197,11 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('advances/records', [\App\Http\Controllers\Operations\AdvanceRecordController::class, 'index'])->name('advances.records');
     Route::get('advances/records/{employee}', [\App\Http\Controllers\Operations\AdvanceRecordController::class, 'show'])->name('advances.records.show');
     Route::post('advances', [AdvanceController::class, 'store'])->name('advances.store');
+    Route::post('advances/bulk-approve', [AdvanceController::class, 'bulkApprove'])->name('advances.bulk-approve');
+    Route::get('advances/payouts/preview', [AdvanceController::class, 'payoutPreview'])->name('advances.payouts.preview');
+    Route::post('advances/payouts', [AdvanceController::class, 'payoutStore'])->name('advances.payouts.store');
+    Route::get('advances/payouts/{sheet}/excel', [AdvanceController::class, 'payoutExcel'])->name('advances.payouts.excel');
+    Route::delete('advances/payouts/{sheet}', [AdvanceController::class, 'payoutDestroy'])->name('advances.payouts.destroy');
     Route::put('advances/{advance}', [AdvanceController::class, 'update'])->name('advances.update');
     Route::delete('advances/{advance}', [AdvanceController::class, 'destroy'])->name('advances.destroy');
     Route::post('advances/{advance}/close', [AdvanceController::class, 'close'])->name('advances.close');

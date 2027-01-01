@@ -21,11 +21,6 @@ class EmployeeBankAccountRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         $ifsc = strtoupper(preg_replace('/\s+/', '', (string) $this->input('ifsc', '')) ?? '');
-        $name = is_string($this->input('bank_name')) ? $this->input('bank_name') : null;
-        if ($ifsc === '' && ! BankName::ifscOptional($name)) {
-            return;
-        }
-
         $employee = $this->route('employee');
         $this->merge([
             'ifsc' => $ifsc,
@@ -40,13 +35,9 @@ class EmployeeBankAccountRequest extends FormRequest
     {
         return [
             'beneficiary_name' => ['required', 'string', 'max:160'],
-            'bank_name' => ['required', 'string', 'max:160'],
+            'bank_name' => ['nullable', 'string', 'max:160'],
             'account_number' => ['required', 'string', 'min:6', 'max:30'],
-            'ifsc' => [
-                is_string($this->input('bank_name')) && BankName::ifscOptional($this->input('bank_name')) ? 'nullable' : 'required',
-                'string',
-                'size:11',
-            ],
+            'ifsc' => ['nullable', 'string', 'max:11'],
             'branch_name' => ['nullable', 'string', 'max:160'],
             'effective_from' => ['required', 'date'],
         ];

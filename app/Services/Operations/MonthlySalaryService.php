@@ -441,6 +441,7 @@ class MonthlySalaryService
                 $recovery->delete();
             }
 
+            app(EmployeeRentService::class)->reverseLine($sheet, $lockedLine);
             $lockedLine->delete();
 
             if (! $sheet->lines()->exists()) {
@@ -466,6 +467,7 @@ class MonthlySalaryService
             'count' => $lines->pluck('employee_id')->unique()->count(),
             'cycles' => $lines->count(),
             'earned' => round((float) $lines->sum('earned'), 2),
+            'rent' => round((float) $lines->sum('rent'), 2),
             'ot_pay' => round($otPay, 2),
             'advance' => round((float) $lines->sum('advance'), 2),
             'net' => round((float) $lines->sum('net'), 2),

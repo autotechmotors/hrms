@@ -290,6 +290,9 @@
                     <td><small>Pay type</small><b>Piece based</b></td>
                     <td><small>Total Attended</small><b>{{ $hours((int) $line->attended_minutes) }}</b></td>
                     <td><small>Piece salary</small><b>{{ $money($line->earned) }}</b></td>
+                    @if((float) $line->rent > 0)
+                        <td><small>Monthly rent</small><b>+{{ $money($line->rent) }}</b></td>
+                    @endif
                     <td><small>Advance</small><b>{{ $money($line->advance) }}</b></td>
                     <td><small>Counted net</small><b>{{ $money($line->breakdown['computed_net'] ?? $line->net) }}</b></td>
                 @else
@@ -300,6 +303,9 @@
                     <td><small>Total Overtime pay</small><b>{{ $money($line->breakdown['overtime_pay'] ?? 0) }}</b></td>
                     <td><small>Total Attended</small><b>{{ $hours((int) $line->attended_minutes) }}</b></td>
                     <td><small>Earned</small><b>{{ $money($line->earned) }}</b></td>
+                    @if((float) $line->rent > 0)
+                        <td><small>Monthly rent</small><b>+{{ $money($line->rent) }}</b></td>
+                    @endif
                     <td><small>Counted net</small><b>{{ $money($line->breakdown['computed_net'] ?? $line->net) }}</b></td>
                 @endif
             </tr>

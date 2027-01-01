@@ -599,7 +599,13 @@ class AdvanceRecoveryService
         $advanceTotal = round(array_sum(array_column($rows, 'amount')), 2);
         $breakdown = is_array($line->breakdown) ? $line->breakdown : [];
         $overtime = (float) ($breakdown['overtime_pay'] ?? 0);
-        $computed = round((float) $line->earned - (float) $line->deductions - $advanceTotal + $overtime, 2);
+        $computed = \App\Support\PayrollMath::computeNetPay(
+            (float) $line->earned,
+            $overtime,
+            $advanceTotal,
+            (float) $line->deductions,
+            (float) $line->rent,
+        );
         $breakdown['advances'] = $rows;
         if ($manualOnSheet) {
             $breakdown['advances_manual_on_sheet'] = true;

@@ -209,6 +209,11 @@ class Employee extends Model
         return $this->hasMany(EmployeeSalary::class);
     }
 
+    public function rents(): HasMany
+    {
+        return $this->hasMany(EmployeeRent::class);
+    }
+
     public function advances(): HasMany
     {
         return $this->hasMany(Advance::class);
@@ -224,6 +229,14 @@ class Employee extends Model
         return $this->hasOne(EmployeeSalary::class)->ofMany(
             ['effective_from' => 'max', 'id' => 'max'],
             fn (Builder $query) => $query->where('effective_from', '<=', now()->toDateString())
+        );
+    }
+
+    public function currentRent(): HasOne
+    {
+        return $this->hasOne(EmployeeRent::class)->ofMany(
+            ['effective_from' => 'max', 'id' => 'max'],
+            fn (Builder $query) => $query->where('effective_month', '<=', now('Asia/Kolkata')->format('Y-m'))
         );
     }
 

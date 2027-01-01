@@ -65,4 +65,9 @@ class Advance extends Model
     {
         return $this->hasMany(AdvanceRecoveryEvent::class);
     }
+
+    public function payoutLine(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(AdvancePayoutSheetLine::class);
+    }
 }

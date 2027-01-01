@@ -301,7 +301,38 @@
                                 <option value="piece" @selected(old('salary_type', $employee->salary_type ?? '') === 'piece')>Piece based</option>
                             </x-select-field>
                         </div>
-                        <p class="ef-hint mt-3 mb-0">Hours based people go on salary sheets. Piece based people stay on attendance only — salary is not generated for them. Days without in / out, left blank, uses the company setting. When those days pass, Suspend turns on and the IN device blocks this person.</p>
+                        @if(! $employee && auth()->user()->hasPermission('salary.manage'))
+                            <div class="g c3 mt-3 pt-3 border-top">
+                                <div>
+                                    <label class="form-label" for="monthly_rent">{{ __('Monthly rent (₹)') }}</label>
+                                    <input
+                                        class="form-control @error('monthly_rent') is-invalid @enderror"
+                                        id="monthly_rent"
+                                        type="number"
+                                        name="monthly_rent"
+                                        min="0"
+                                        step="0.01"
+                                        inputmode="decimal"
+                                        value="{{ old('monthly_rent', '') }}"
+                                        placeholder="{{ __('Optional (Hours & Piece)') }}"
+                                    >
+                                    @error('monthly_rent')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                                </div>
+                                <div>
+                                    <label class="form-label" for="rent_effective_month">{{ __('Rent starts from month') }}</label>
+                                    <input
+                                        class="form-control @error('rent_effective_month') is-invalid @enderror"
+                                        id="rent_effective_month"
+                                        type="month"
+                                        name="rent_effective_month"
+                                        value="{{ old('rent_effective_month', now('Asia/Kolkata')->format('Y-m')) }}"
+                                    >
+                                    @error('rent_effective_month')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                                </div>
+                                <x-text-field name="rent_note" :label="__('Rent note (optional)')" :value="old('rent_note', '')" :placeholder="__('Room / accommodation rent')" />
+                            </div>
+                        @endif
+                        <p class="ef-hint mt-3 mb-0">Hours based people go on salary sheets. Piece based people stay on attendance only — salary is not generated for them. Monthly rent works for both Hours and Piece employees. Days without in / out, left blank, uses the company setting. When those days pass, Suspend turns on and the IN device blocks this person.</p>
                     </div>
                 </section>
 
@@ -364,7 +395,7 @@
                                         <x-text-field name="bank_name" :label="__('Bank')" form="employeeForm" :value="old('bank_name', $activeBank ? \App\Support\BankName::orFromIfsc($activeBank->bank_name, $activeBank->ifsc) : '')" :placeholder="__('Filled from IFSC when blank')" />
                                     </div>
                                     <x-text-field name="account_number" :label="__('Account number')" form="employeeForm" :value="old('account_number', $activeBank?->account_number ?? '')" />
-                                    <x-text-field name="ifsc" :label="__('IFSC')" form="employeeForm" :value="old('ifsc', $activeBank?->ifsc ?? '')" :placeholder="__('Optional for Kotak')" />
+                                    <x-text-field name="ifsc" :label="__('IFSC')" form="employeeForm" :value="old('ifsc', $activeBank?->ifsc ?? '')" :placeholder="__('Optional')" />
                                     <x-text-field name="branch_name" :label="__('Branch')" form="employeeForm" :value="old('branch_name', $activeBank?->branch_name ?? '')" />
                                     <x-text-field name="effective_from" :label="__('Effective from')" type="date" form="employeeForm" :value="old('effective_from', optional($activeBank?->effective_from)->toDateString() ?? '')" />
                                 </div>
@@ -447,7 +478,7 @@
                     <div class="ef-hp-title">
                         <span class="ef-ico"><x-i name="wallet" :size="18" /></span>
                         <div>
-                            <h2 id="efHpHeading">{{ __('Working hours & salary') }}</h2>
+                            <h2 id="efHpHeading">{{ __('Working hours, salary & rent') }}</h2>
                             <p>{{ __('Edit any card below. Save changes stores all of them together.') }}</p>
                         </div>
                     </div>

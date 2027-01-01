@@ -9,6 +9,7 @@
             $cursor->addDay();
         }
         $earned = (float) $sheet->lines->sum('earned');
+        $rent = (float) $sheet->lines->sum('rent');
         $advance = (float) $sheet->lines->sum('advance');
         $deductions = (float) $sheet->lines->sum('deductions');
         $net = (float) $sheet->lines->sum('net');
@@ -69,11 +70,14 @@
     @endif
 
     @php $rs = fn ($value) => \App\Support\SalarySheetMoney::rupees($value); @endphp
-    <div class="sg-stats g c4">
+    <div class="sg-stats g {{ $rent > 0 ? 'c5' : 'c4' }}">
         <div class="card kp"><small>{{ __('Earned') }}</small><b data-stat="earned">{{ $rs($earned) }}</b><span>{{ __('Day pay after salary cutoff') }}</span></div>
+        @if($rent > 0)
+            <div class="card kp"><small>{{ __('Monthly Rent') }}</small><b class="sg-pos" data-stat="rent">+{{ $rs($rent) }}</b><span>{{ __('Added month-wise rent allowance') }}</span></div>
+        @endif
         <div class="card kp"><small>{{ __('Advances') }}</small><b data-stat="advance">{{ $rs($advance) }}</b><span>{{ __('Recovery planned on this sheet') }}</span></div>
         <div class="card kp"><small>{{ __('Other deductions') }}</small><b data-stat="deductions">{{ $rs($deductions) }}</b><span>{{ __('Advances are the deduction') }}</span></div>
-        <div class="card kp"><small>{{ __('Net') }}</small><b data-stat="net">{{ $rs($net) }}</b><span>{{ __('Earned minus advances and other deductions') }}</span></div>
+        <div class="card kp"><small>{{ __('Net') }}</small><b data-stat="net">{{ $rs($net) }}</b><span>{{ __('Earned plus rent minus advances & deductions') }}</span></div>
     </div>
 
     <div id="sgLinesWrap">

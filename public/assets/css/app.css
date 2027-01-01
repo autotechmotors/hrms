@@ -10173,9 +10173,15 @@ html[data-theme="dark"] .pg #empTimes .form-control {
 
 .hp-summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 12px
+}
+
+@media(max-width:1100px) {
+  .hp-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .hp-summary>div {
@@ -12250,7 +12256,142 @@ body>.select2-container--open .select2-dropdown {
 }
 
 .ad-bar {
-  gap: 10px
+  gap: 10px;
+  flex-wrap: wrap
+}
+
+.ad-bar .in[type="date"],
+.ad-bar .flatpickr-input {
+  width: 148px
+}
+
+.ad-busy {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, .28)
+}
+
+.ad-busy[hidden] {
+  display: none
+}
+
+.ad-busy-card {
+  min-width: min(320px, calc(100vw - 32px));
+  padding: 16px 18px;
+  border: 1px solid var(--bd);
+  border-radius: 14px;
+  background: var(--sf);
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: center
+}
+
+.ad-busy-card:before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--bd);
+  border-top-color: var(--ac, #c81e1e);
+  border-radius: 50%;
+  grid-row: 1 / span 2;
+  animation: ad-spin .7s linear infinite
+}
+
+@keyframes ad-spin {
+  to { transform: rotate(360deg) }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ad-busy-card:before {
+    animation: none
+  }
+}
+
+.ad-busy-card b,
+.ad-busy-card span {
+  grid-column: 2
+}
+
+.ad-busy-card span {
+  color: var(--mu);
+  font-size: 12.5px
+}
+
+.ad-bulk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--bd)
+}
+
+.ad-check-col {
+  width: 36px
+}
+
+.ad-check {
+  display: grid;
+  place-items: center
+}
+
+.ad-payout {
+  margin-top: 16px
+}
+
+.ad-payout>header {
+  padding: 16px 16px 0
+}
+
+.ad-payout>header p,
+.ad-payout-preview {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 12.5px
+}
+
+.ad-payout-form {
+  display: grid;
+  grid-template-columns: 160px 160px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  padding: 16px
+}
+
+.ad-payout-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 650
+}
+
+.ad-payout-actions {
+  display: flex;
+  gap: 8px
+}
+
+.ad-payout-preview {
+  padding: 0 16px 12px
+}
+
+.ad-payout-chip {
+  display: inline-block;
+  margin: 0 8px 6px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  font-size: 12px
+}
+
+@media(max-width:900px) {
+  html:not([data-shell="land"]) .ad-payout-form {
+    grid-template-columns: 1fr 1fr
+  }
 }
 
 .ad-search {
@@ -21023,20 +21164,35 @@ html[data-theme="dark"] .pf-lock-item {
   display: none
 }
 
+.ef-studio.ed-studio #hpDetail button[type="submit"] {
+  display: inline-flex
+}
+
 .ef-studio .hp-grid {
   gap: 14px
 }
 
-.ef-studio .hp-grid>section:last-of-type {
+.ef-studio .hp-grid>[data-hp-card="salary"] {
   order: 1
 }
 
-.ef-studio .hp-grid>section:first-of-type {
+.ef-studio .hp-grid>[data-hp-card="rent"] {
   order: 2
 }
 
-.ef-studio .hp-grid>#empShift {
+.ef-studio .hp-grid>[data-hp-card="hours"] {
   order: 3
+}
+
+.ef-studio .hp-grid>[data-hp-card="shift"] {
+  order: 4
+}
+
+.ef-hp-wrap[data-hp="hours"] .hp-grid>[data-hp-card]:not([data-hp-card="hours"]),
+.ef-hp-wrap[data-hp="shift"] .hp-grid>[data-hp-card]:not([data-hp-card="shift"]),
+.ef-hp-wrap[data-hp="salary"] .hp-grid>[data-hp-card]:not([data-hp-card="salary"]),
+.ef-hp-wrap[data-hp="rent"] .hp-grid>[data-hp-card]:not([data-hp-card="rent"]) {
+  display: none !important;
 }
 
 .ef-studio .hp-grid>section>header {
@@ -21127,22 +21283,80 @@ html[data-theme="dark"] .pf-lock-item {
 }
 
 @media (min-width: 1201px) {
-  .ef-studio .hp-grid>section:last-of-type>.cb:has(form) {
+  .ef-studio .hp-grid>[data-hp-card="salary"]>.cb:has(form),
+  .ef-studio .hp-grid>[data-hp-card="rent"]>.cb:has(form) {
     grid-template-columns: minmax(260px, 1fr) minmax(0, 1.6fr);
     align-items: start;
     gap: 20px
   }
 
-  .ef-studio .hp-grid>section:last-of-type>.cb:has(form) .hp-pay {
+  .ef-studio .hp-grid>[data-hp-card="salary"]>.cb:has(form) .hp-pay,
+  .ef-studio .hp-grid>[data-hp-card="rent"]>.cb:has(form) .hp-pay {
     grid-template-columns: minmax(0, 1fr)
   }
 
-  .ef-studio .hp-grid>section:last-of-type>.cb:has(form) .hp-history {
+  .ef-studio .hp-grid>[data-hp-card="salary"]>.cb:has(form) .hp-history,
+  .ef-studio .hp-grid>[data-hp-card="rent"]>.cb:has(form) .hp-rent-records {
     padding: 0 0 0 20px;
     border-top: 0;
     border-left: 1px solid var(--bd);
     min-width: 0
   }
+}
+
+.hp-rent-pending {
+  color: #b45309;
+  font-weight: 700
+}
+
+.hp-rent-ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px
+}
+
+.hp-rent-kpis {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap
+}
+
+.el-rent-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: #065f46;
+  background: #d1fae5;
+  border: 1px solid rgba(5, 150, 105, .25);
+  white-space: nowrap
+}
+
+.sg-rent-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap
+}
+
+.sg-rent-plus {
+  color: #059669;
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap
+}
+
+.sg-rent-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 112px
 }
 .ef-studio .ef-bar {
   align-items: center;

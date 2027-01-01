@@ -183,7 +183,7 @@
                             <span class="ei-chip is-opt">bank_holder_name</span>
                             <span class="ei-chip is-opt">bank</span>
                             <span class="ei-chip is-opt">account_number</span>
-                            <span class="ei-chip is-opt">ifsc <em>{{ __('optional for Kotak') }}</em></span>
+                            <span class="ei-chip is-opt">ifsc <em>{{ __('optional') }}</em></span>
                             <span class="ei-chip is-opt">branch</span>
                             <span class="ei-chip is-opt">effective_from</span>
                         </div>

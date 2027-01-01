@@ -17,7 +17,7 @@
     $dayAll = $shift['continuous'] === 'day';
     $nightAll = $shift['continuous'] === 'night';
 @endphp
-<section class="card ef-sec" id="empShift"
+<section class="card ef-sec" id="empShift" data-hp-card="shift"
     data-days="{{ $shift['days'] }}"
     data-start="{{ $shift['start'] }}"
     data-end="{{ $shift['end'] }}"

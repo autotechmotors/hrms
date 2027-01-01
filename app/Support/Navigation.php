@@ -44,7 +44,7 @@ class Navigation
                 self::link('Hours & pay', 'hours-pay.index', ['hours-pay.*'], 'clock', ['salary.manage', 'salary.decide'], 'hours & pay'),
                 self::link('Salary sheets', 'salary-sheets.index', ['salary-sheets.*'], 'wallet', ['salary.view', 'salary.decide', 'salary.manage'], 'salary sheets'),
                 self::link('Salary slips', 'salary-slips.index', ['salary-slips.*'], 'file', ['salary_slips.view', 'salary_slips.export', 'salary.manage', 'salary.decide'], 'salary slips'),
-                self::link('Advances & Deductions', 'advances.index', ['advances.index', 'advances.store', 'advances.update', 'advances.destroy', 'advances.close', 'advances.approve', 'advances.reject'], 'minus', ['advances.view', 'advances.manage', 'advances.decide'], 'advances & deductions'),
+                self::link('Advances & Deductions', 'advances.index', ['advances.index', 'advances.store', 'advances.update', 'advances.destroy', 'advances.close', 'advances.approve', 'advances.bulk-approve', 'advances.reject', 'advances.payouts.preview', 'advances.payouts.store', 'advances.payouts.excel'], 'minus', ['advances.view', 'advances.manage', 'advances.decide'], 'advances & deductions'),
                 self::link('Advance records', 'advances.records', ['advances.records', 'advances.records.show'], 'wallet', ['advances.view', 'advances.manage', 'advances.decide'], 'advance records'),
             ],
             'Operations' => [

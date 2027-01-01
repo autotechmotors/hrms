@@ -55,9 +55,11 @@ class SalaryPreviewService
         // 1. Batch compute PayDayMath day-by-day earned pay, overtime, and attendance for all listed employees.
         $payRanges = $this->pay->rangesBatch($people, $start, $end);
 
-        // 2. Batch load all relevant advances, pending reservations, & overlapping approved periods in 3 queries.
+        // 2. Batch load all relevant advances, pending reservations, month-wise rent arrears, & overlapping approved periods.
         $employeeIds = $people->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         $companyId = (int) ($people->first()?->company_id ?? 0);
+        $rentService = app(EmployeeRentService::class);
+        $rentPartitions = $rentService->partitionForEmployees($people, $end);
 
         $approvedOverlaps = [];
         if ($companyId > 0) {
@@ -142,7 +144,18 @@ class SalaryPreviewService
             $empAdvances = $advancesByEmployee->get($empId) ?? collect();
             $advPartition = PayrollMath::computeAdvancePartition($empAdvances, $start, $end, $reservedByAdvance);
             $defaultDeduction = PayrollMath::defaultPreviewDeduction($advPartition['total_pending']);
-            $netPay = PayrollMath::computeNetPay($baseSalary, $otPay, $defaultDeduction);
+            $rentPartition = $rentPartitions[$empId] ?? [
+                'current_month' => $end->format('Y-m'),
+                'current_rate' => 0.0,
+                'current_month_pending' => 0.0,
+                'arrears_pending' => 0.0,
+                'total_pending' => 0.0,
+                'pending_count' => 0,
+                'items' => [],
+                'all_months' => [],
+            ];
+            $defaultRent = round((float) ($rentPartition['total_pending'] ?? 0.0), 2);
+            $netPay = PayrollMath::computeNetPay($baseSalary, $otPay, $defaultDeduction, 0.0, $defaultRent);
 
             $overlap = $approvedOverlaps[$empId] ?? null;
 
@@ -155,6 +168,8 @@ class SalaryPreviewService
                 'overtime_pay' => $otPay,
                 'advance' => $advPartition,
                 'default_deduction' => $defaultDeduction,
+                'rent' => $rentPartition,
+                'default_rent' => $defaultRent,
                 'net_pay' => $netPay,
                 'attendance' => $attSummary,
                 'approved_overlap' => $overlap,
@@ -162,9 +177,12 @@ class SalaryPreviewService
 
             if ($isPiece) {
                 $pieceCount++;
+                if ($defaultRent > 0 && ! $overlap) {
+                    $pieceTotal = round($pieceTotal + $netPay, 2);
+                }
             } elseif ($person->isHoursSalary()) {
                 $hoursCount++;
-                if ($monthly > 0 && ! $overlap) {
+                if (($monthly > 0 || $defaultRent > 0) && ! $overlap) {
                     $hoursTotal = round($hoursTotal + $netPay, 2);
                 }
             }

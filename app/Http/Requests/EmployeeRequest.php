@@ -51,6 +51,9 @@ class EmployeeRequest extends FormRequest
             'notice_period_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
             'block_inactive_days' => ['nullable', 'integer', 'min:1', 'max:365'],
             'salary_type' => ['required', Rule::in(['hours', 'piece'])],
+            'monthly_rent' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'rent_effective_month' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'rent_note' => ['nullable', 'string', 'max:255'],
             'movement_reason' => ['nullable', 'string', 'max:255'],
             'movement_effective_date' => ['nullable', 'date'],
             'photograph' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
@@ -71,22 +74,6 @@ class EmployeeRequest extends FormRequest
         $validator->after(function (Validator $validator): void {
             $hasNumber = filled($this->input('account_number'));
             $hasIfsc = filled($this->input('ifsc'));
-            if ($hasNumber === $hasIfsc) {
-                return;
-            }
-            if ($hasNumber && is_string($this->input('bank_name')) && BankName::ifscOptional($this->input('bank_name'))) {
-                return;
-            }
-            $person = $this->route('employee');
-            $saved = $person instanceof Employee ? $person->activeBankAccount : null;
-            if ($saved
-                && (string) $saved->account_number === trim((string) $this->input('account_number'))
-                && strtoupper((string) $saved->ifsc) === strtoupper(trim((string) $this->input('ifsc')))) {
-                return;
-            }
-            if ($hasNumber && ! $hasIfsc) {
-                $validator->errors()->add('ifsc', 'Enter the IFSC code for this account number.');
-            }
             if ($hasIfsc && ! $hasNumber) {
                 $validator->errors()->add('account_number', 'Enter the account number for this IFSC code.');
             }

@@ -36,6 +36,15 @@
 
         return '₹'.number_format($floatVal, fmod($floatVal, 1) !== 0.0 ? 2 : 0);
     };
+    $formatRentAmount = function (\App\Models\Employee $employee): ?string {
+        $rent = $employee->currentRent?->monthly_amount;
+        if ($rent === null || (float) $rent <= 0) {
+            return null;
+        }
+        $floatVal = (float) $rent;
+
+        return '₹'.number_format($floatVal, fmod($floatVal, 1) !== 0.0 ? 2 : 0).'/mo';
+    };
     $resolveParent = function (\App\Models\Employee $employee) use ($seesBlocked, $visibleParentIds): ?\App\Models\Employee {
         $manager = $employee->manager;
         if (! $manager || ($manager->is_blocked && ! $seesBlocked)) {
@@ -185,6 +194,7 @@
                     @php
                         $payType = $resolvePayBadge($employee);
                         $salDisplay = $formatSalaryAmount($employee);
+                        $rentDisplay = $formatRentAmount($employee);
                     @endphp
                     @if(! $isManagerView)
                         <td><span class="b {{ $badge }}">{{ $status }}</span></td>
@@ -201,6 +211,9 @@
                             <span class="el-pay-tag {{ $payType['class'] }}" title="{{ $payType['title'] }}">{{ $payType['label'] }}</span>
                             @if($salDisplay !== null)
                                 <b class="el-salary-amt">{{ $salDisplay }}</b>
+                            @endif
+                            @if($rentDisplay !== null)
+                                <span class="el-rent-tag" title="{{ __('Monthly rent allowance') }}">{{ __('Rent') }}: {{ $rentDisplay }}</span>
                             @endif
                         </div>
                     </td>
@@ -335,6 +348,7 @@
                         @php
                             $payType = $resolvePayBadge($employee);
                             $cardSalaryDisplay = $formatSalaryAmount($employee);
+                            $cardRent = (float) ($employee->currentRent?->monthly_rent ?? 0);
                         @endphp
                         <div class="el-card-title">
                             <b>{{ $employee->full_name }}</b>
@@ -345,6 +359,9 @@
                             <span class="el-pay-tag {{ $payType['class'] }}" title="{{ $payType['title'] }}">{{ $payType['label'] }}</span>
                             @if($cardSalaryDisplay !== null)
                                 <b class="el-salary-amt is-card">{{ $cardSalaryDisplay }}</b>
+                            @endif
+                            @if($cardRent > 0)
+                                <span class="el-rent-tag" title="{{ __('Monthly rent allowance') }}">{{ __('Rent') }}: ₹{{ number_format($cardRent, 0) }}/{{ __('mo') }}</span>
                             @endif
                         </div>
                         <small>{{ $employee->department?->name ?? '—' }}@if($employee->role) · {{ $employee->role->name }}@endif</small>

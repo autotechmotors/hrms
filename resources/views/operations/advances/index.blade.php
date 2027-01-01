@@ -13,6 +13,13 @@
 
     @include('operations.errors')
 
+    <div class="ad-busy" id="adBusy" hidden>
+        <div class="ad-busy-card">
+            <b id="adBusyTitle">{{ __('Please wait') }}</b>
+            <span id="adBusyNote">{{ __('Working…') }}</span>
+        </div>
+    </div>
+
     <div class="ad-stats g c4">
         <div class="card kp">
             <small>Pending</small>
@@ -52,7 +59,7 @@
                         <select name="employee_id" id="adEmployee" class="ad-pick" data-native required>
                             <option value="">Select employee</option>
                             @foreach($employees as $employee)
-                                <option value="{{ $employee->id }}">{{ $employee->full_name }} · {{ $employee->employee_code }}</option>
+                                <option value="{{ $employee->id }}" data-dept="{{ $employee->department?->name }}">{{ $employee->full_name }} · {{ $employee->employee_code }}@if($employee->department) · {{ $employee->department->name }}@endif</option>
                             @endforeach
                         </select>
                     </div>
@@ -66,7 +73,7 @@
                     <input class="in" type="number" name="amount" min="1" step="0.01" required placeholder="0.00">
                 </label>
                 <div class="ad-form-actions">
-                    <button class="btn pr" type="submit">Send request</button>
+                    <button class="btn pr" type="submit" id="adSendBtn">{{ __('Send request') }}</button>
                 </div>
             </form>
         </section>
@@ -153,13 +160,67 @@
                 <option value="completed" @selected($filters['status'] === 'completed')>Deducted</option>
                 <option value="closed" @selected($filters['status'] === 'closed')>Closed</option>
             </select>
+            @unless($isWorkerView ?? false)
+                <select class="in" name="department_id" data-native>
+                    <option value="">{{ __('All departments') }}</option>
+                    @foreach($departments as $department)
+                        <option value="{{ $department->id }}" @selected((string) $filters['department_id'] === (string) $department->id)>{{ $department->name }}</option>
+                    @endforeach
+                </select>
+                <input class="in" type="date" name="from" value="{{ $filters['from'] }}" aria-label="{{ __('From date') }}">
+                <input class="in" type="date" name="to" value="{{ $filters['to'] }}" aria-label="{{ __('To date') }}">
+            @endunless
             <div class="sp"></div>
             <span class="ad-count" id="adCount">{{ $advances->total() }} {{ \Illuminate\Support\Str::plural('advance', $advances->total()) }}</span>
         </form>
+        @if($canDecide)
+            <div class="ad-bulk" id="adBulkBar">
+                <span id="adBulkCount">{{ __('Select pending advances to approve together.') }}</span>
+                <button class="btn sm pr" type="button" id="adBulkApprove" disabled>{{ __('Approve selected') }}</button>
+            </div>
+        @endif
         <div id="advanceResults">
             @include('operations.advances._list')
         </div>
     </section>
+
+    @if($canPayout ?? false)
+        <section class="card ad-payout" id="adPayout">
+            <header>
+                <div>
+                    <h3>{{ __('Generate advance payout Excel') }}</h3>
+                    <p>{{ __('Uses approved advances whose request date or approve date is in the range. Default department is all.') }}</p>
+                </div>
+            </header>
+            <form class="ad-payout-form" id="adPayoutForm">
+                <label>
+                    <span>{{ __('From') }}</span>
+                    <input class="in" type="date" name="from" id="adPayFrom" value="{{ $filters['from'] ?: now()->startOfMonth()->toDateString() }}" required>
+                </label>
+                <label>
+                    <span>{{ __('To') }}</span>
+                    <input class="in" type="date" name="to" id="adPayTo" value="{{ $filters['to'] ?: now()->toDateString() }}" required>
+                </label>
+                <label>
+                    <span>{{ __('Department') }}</span>
+                    <select class="in" name="department_id" id="adPayDept" data-native>
+                        <option value="">{{ __('All departments') }}</option>
+                        @foreach($departments as $department)
+                            <option value="{{ $department->id }}">{{ $department->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <div class="ad-payout-actions">
+                    <button class="btn" type="button" id="adPayPreview">{{ __('Check') }}</button>
+                    <button class="btn pr" type="submit" id="adPayGenerate">{{ __('Generate Excel') }}</button>
+                </div>
+            </form>
+            <p class="ad-payout-preview" id="adPayPreviewNote">{{ __('Pick a date range, then check Kotak to Kotak and Kotak to Other counts.') }}</p>
+            <div id="adPayoutResults">
+                @include('operations.advances._payouts')
+            </div>
+        </section>
+    @endif
 @endsection
 
 @push('scripts')
@@ -248,10 +309,61 @@
         }
     }
 
+    const busy = document.getElementById('adBusy');
+    const busyTitle = document.getElementById('adBusyTitle');
+    const busyNote = document.getElementById('adBusyNote');
+    function showBusy(title, note) {
+        if (!busy) return;
+        busy.hidden = false;
+        if (busyTitle) busyTitle.textContent = title;
+        if (busyNote) busyNote.textContent = note || '';
+    }
+    function hideBusy() {
+        if (busy) busy.hidden = true;
+    }
+    function money(value) {
+        return '₹' + Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function refreshPayouts() {
+        const host = document.getElementById('adPayoutResults');
+        if (!host) return;
+        return $.ajax({
+            url: filters.attr('action'),
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            data: { payouts: 1 }
+        }).done(function (html) {
+            host.innerHTML = html;
+        }).fail(function (xhr) {
+            window.toast(failMessage(xhr, 'Could not load payout sheets.'), 'er');
+        });
+    }
+    function pickedRows() {
+        const seen = {};
+        const rows = [];
+        document.querySelectorAll('.ad-pick-row:checked').forEach(function (box) {
+            if (seen[box.value]) return;
+            seen[box.value] = true;
+            rows.push(box);
+        });
+        return rows;
+    }
+    function paintBulk() {
+        const btn = document.getElementById('adBulkApprove');
+        const label = document.getElementById('adBulkCount');
+        if (!btn || !label) return;
+        const rows = pickedRows();
+        const total = rows.reduce(function (sum, box) { return sum + Number(box.getAttribute('data-amount') || 0); }, 0);
+        btn.disabled = rows.length === 0;
+        label.textContent = rows.length
+            ? (rows.length + (rows.length === 1 ? ' pending advance selected · ' : ' pending advances selected · ') + money(total))
+            : @json(__('Select pending advances to approve together.'));
+    }
+
     function load(extra, append) {
         if (req) req.abort();
         const params = query(extra);
         const url = filters.attr('action') + (params.toString() ? '?' + params.toString() : '');
+        if (!append) showBusy(@json(__('Loading advances')), @json(__('Please wait.')));
         const current = req = $.ajax({
             url: url,
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -279,12 +391,17 @@
             } else {
                 host.replaceWith(next);
                 paint(next);
+                paintBulk();
                 if (window.history.replaceState) window.history.replaceState({}, '', url);
             }
+        }).fail(function (xhr) {
+            if (req !== current || xhr.statusText === 'abort') return;
+            window.toast(failMessage(xhr, 'Could not load advances.'), 'er');
         }).always(function () {
             if (req !== current) return;
             loadingMore = false;
             req = null;
+            hideBusy();
         });
     }
 
@@ -305,8 +422,43 @@
         clearTimeout(timer);
         timer = setTimeout(function () { load({ page: 1 }); }, 280);
     });
-    filters.on('change', 'select[name="status"]', function () {
+    filters.on('change', 'select[name="status"], select[name="department_id"], input[name="from"], input[name="to"]', function () {
         load({ page: 1 });
+    });
+    root.on('change', '.ad-pick-row, #adPickAll', function () {
+        if (this.id === 'adPickAll') {
+            const on = this.checked;
+            root.find('.ad-pick-row').prop('checked', on);
+        }
+        paintBulk();
+    });
+    $('#adBulkApprove').on('click', function () {
+        const rows = pickedRows();
+        if (!rows.length) return;
+        const total = rows.reduce(function (sum, box) { return sum + Number(box.getAttribute('data-amount') || 0); }, 0);
+        const text = @json(__('Approve the selected advance requests?')) + ' ' + rows.length + ' · ' + money(total);
+        const go = function () {
+            showBusy(@json(__('Approving advances')), @json(__('Please wait.')));
+            $.ajax({
+                url: @json(route('advances.bulk-approve')),
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': token },
+                data: { _token: token, ids: rows.map(function (box) { return box.value; }) }
+            }).done(function (payload) {
+                window.toast((payload && payload.message) || 'Advances approved.');
+                load();
+            }).fail(function (xhr) {
+                hideBusy();
+                window.toast(failMessage(xhr, 'Could not approve the selected advances.'), 'er');
+            });
+        };
+        if (window.askConfirm) {
+            window.askConfirm(text, { label: @json(__('Approve')) }).then(function (ok) {
+                if (ok) go();
+            });
+            return;
+        }
+        go();
     });
     root.on('click', '.pgn a', function (event) {
         event.preventDefault();
@@ -316,6 +468,7 @@
     root.on('click', '.ad-approve', function () {
         const url = this.getAttribute('data-url');
         const go = function () {
+            showBusy(@json(__('Approving advance')), @json(__('Please wait.')));
             $.ajax({
                 url: url,
                 method: 'POST',
@@ -325,6 +478,7 @@
                 window.toast((payload && payload.message) || 'Advance approved.');
                 load();
             }).fail(function (xhr) {
+                hideBusy();
                 window.toast(failMessage(xhr, 'Could not approve this advance.'), 'er');
             });
         };
@@ -370,6 +524,7 @@
             window.toast('A reason is required.', 'er');
             return;
         }
+        showBusy(@json(__('Rejecting advance')), @json(__('Please wait.')));
         $.ajax({
             url: form.data('url'),
             method: 'POST',
@@ -380,6 +535,7 @@
             window.toast((payload && payload.message) || 'Advance rejected.');
             load();
         }).fail(function (xhr) {
+            hideBusy();
             window.toast(failMessage(xhr, 'Could not reject this advance.'), 'er');
         });
     });
@@ -387,6 +543,7 @@
     root.on('click', '.ad-close', function () {
         const button = this;
         const go = function () {
+            showBusy(@json(__('Closing advance')), @json(__('Please wait.')));
             $.ajax({
                 url: button.getAttribute('data-url'),
                 method: 'POST',
@@ -396,6 +553,7 @@
                 window.toast((payload && payload.message) || 'Advance closed.');
                 load();
             }).fail(function (xhr) {
+                hideBusy();
                 window.toast(failMessage(xhr, 'Could not close this advance.'), 'er');
             });
         };
@@ -429,6 +587,7 @@
     root.on('click', '.ad-delete', function () {
         const button = this;
         const go = function () {
+            showBusy(@json(__('Deleting advance')), @json(__('Please wait.')));
             $.ajax({
                 url: button.getAttribute('data-url'),
                 method: 'POST',
@@ -438,6 +597,7 @@
                 window.toast((payload && payload.message) || 'Advance deleted.');
                 load();
             }).fail(function (xhr) {
+                hideBusy();
                 window.toast(failMessage(xhr, 'Could not delete this advance.'), 'er');
             });
         };
@@ -453,6 +613,7 @@
     $('#adEditForm').on('submit', function (event) {
         event.preventDefault();
         const form = $(this);
+        showBusy(@json(__('Saving advance')), @json(__('Please wait.')));
         $.ajax({
             url: form.data('url'),
             method: 'POST',
@@ -463,6 +624,7 @@
             window.toast((payload && payload.message) || 'Advance updated.');
             load();
         }).fail(function (xhr) {
+            hideBusy();
             window.toast(failMessage(xhr, 'Could not update this advance.'), 'er');
         });
     });
@@ -470,6 +632,9 @@
     if (create.length) {
         create.on('submit', function (event) {
             event.preventDefault();
+            const send = document.getElementById('adSendBtn');
+            if (send) send.disabled = true;
+            showBusy(@json(__('Sending advance request')), @json(__('Please wait.')));
             $.ajax({
                 url: create.attr('action'),
                 method: 'POST',
@@ -486,10 +651,95 @@
                 }
                 load({ page: 1 });
             }).fail(function (xhr) {
+                hideBusy();
                 window.toast(failMessage(xhr, 'Could not record this advance.'), 'er');
+            }).always(function () {
+                if (send) send.disabled = false;
             });
         });
     }
+
+    const payoutForm = $('#adPayoutForm');
+    function payoutPayload() {
+        return {
+            from: $('#adPayFrom').val(),
+            to: $('#adPayTo').val(),
+            department_id: $('#adPayDept').val() || ''
+        };
+    }
+    function paintPreview(data) {
+        const note = document.getElementById('adPayPreviewNote');
+        if (!note) return;
+        note.textContent = (data.ready || 0) + ' ready · Kotak to Kotak ' + (data.kotak || 0) + ' (' + money(data.kotak_amount || 0) + ') · Kotak to Other ' + (data.other || 0) + ' (' + money(data.other_amount || 0) + ')' + ((data.missing || 0) ? (' · ' + data.missing + ' missing bank') : '');
+    }
+    function downloadSheet(url) {
+        if (!url) return;
+        const frame = document.createElement('iframe');
+        frame.hidden = true;
+        frame.src = url;
+        document.body.appendChild(frame);
+        window.setTimeout(function () { frame.remove(); }, 60000);
+    }
+    $('#adPayPreview').on('click', function () {
+        showBusy(@json(__('Checking advances')), @json(__('Please wait.')));
+        $.ajax({
+            url: @json(route('advances.payouts.preview')),
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            data: payoutPayload()
+        }).done(paintPreview).fail(function (xhr) {
+            window.toast(failMessage(xhr, 'Could not check this range.'), 'er');
+        }).always(hideBusy);
+    });
+    payoutForm.on('submit', function (event) {
+        event.preventDefault();
+        const payload = payoutPayload();
+        const text = @json(__('Generate Kotak to Kotak and Kotak to Other Excel for approved advances in this date range?'));
+        const go = function () {
+            showBusy(@json(__('Generating payout Excel')), @json(__('Please wait.')));
+            $.ajax({
+                url: @json(route('advances.payouts.store')),
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': token },
+                data: Object.assign({ _token: token }, payload)
+            }).done(function (res) {
+                window.toast((res && res.message) || 'Advance payout sheet generated.');
+                const wait = refreshPayouts();
+                if (res && res.kotak_url) downloadSheet(res.kotak_url);
+                if (res && res.other_url) {
+                    window.setTimeout(function () { downloadSheet(res.other_url); }, res.kotak_url ? 700 : 0);
+                }
+                if (wait && wait.always) wait.always(hideBusy);
+                else hideBusy();
+            }).fail(function (xhr) {
+                hideBusy();
+                window.toast(failMessage(xhr, 'Could not generate the payout sheet.'), 'er');
+            });
+        };
+        showBusy(@json(__('Checking advances')), @json(__('Please wait.')));
+        $.ajax({
+            url: @json(route('advances.payouts.preview')),
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            data: payload
+        }).done(function (data) {
+            hideBusy();
+            paintPreview(data);
+            if (!(data.ready > 0)) {
+                window.toast(@json(__('No approved advance with a bank account is ready in this date range.')), 'er');
+                return;
+            }
+            const extra = ' Kotak to Kotak ' + (data.kotak || 0) + ' (' + money(data.kotak_amount || 0) + '), Kotak to Other ' + (data.other || 0) + ' (' + money(data.other_amount || 0) + ').';
+            if (window.askConfirm) {
+                window.askConfirm(text + extra, { label: @json(__('Generate')) }).then(function (ok) {
+                    if (ok) go();
+                });
+                return;
+            }
+            go();
+        }).fail(function (xhr) {
+            hideBusy();
+            window.toast(failMessage(xhr, 'Could not check this range.'), 'er');
+        });
+    });
 
 })(jQuery);
 </script>
