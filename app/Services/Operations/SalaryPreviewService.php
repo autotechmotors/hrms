@@ -123,8 +123,8 @@ class SalaryPreviewService
                 ->keyBy('employee_id');
         }
 
-        $hoursTotal = 0.0;
-        $pieceTotal = 0.0;
+        $hoursTotalDec = '0';
+        $pieceTotalDec = '0';
         $hoursCount = 0;
         $pieceCount = 0;
 
@@ -144,11 +144,11 @@ class SalaryPreviewService
             ];
             $person->setAttribute('attendance_summary', $attSummary);
 
-            $monthly = round((float) ($pay['monthly'] ?? ($person->currentSalary?->gross_monthly ?? 0)), 2);
-            $baseSalary = $isPiece ? 0.0 : round((float) ($pay['earned'] ?? 0.0), 2);
-            $cutoff = $isPiece ? 0.0 : round((float) ($pay['cutoff'] ?? 0.0), 2);
+            $monthly = PayrollMath::roundHalfUp((float) ($pay['monthly'] ?? ($person->currentSalary?->gross_monthly ?? 0)), 2);
+            $baseSalary = $isPiece ? 0.0 : PayrollMath::roundHalfUp((float) ($pay['earned'] ?? 0.0), 2);
+            $cutoff = $isPiece ? 0.0 : PayrollMath::roundHalfUp((float) ($pay['cutoff'] ?? 0.0), 2);
             $otMinutes = (int) ($pay['overtime_minutes'] ?? 0);
-            $otPay = $isPiece ? 0.0 : round((float) ($pay['overtime_pay'] ?? 0.0), 2);
+            $otPay = $isPiece ? 0.0 : PayrollMath::roundHalfUp((float) ($pay['overtime_pay'] ?? 0.0), 2);
 
             $empAdvances = $advancesByEmployee->get($empId) ?? collect();
             $advPartition = PayrollMath::computeAdvancePartition($empAdvances, $start, $end, []);
@@ -225,20 +225,20 @@ class SalaryPreviewService
             if ($isPiece) {
                 $pieceCount++;
                 if ((($savedPieceAmount !== null && $savedPieceAmount > 0) || $defaultRent > 0) && ! $overlap) {
-                    $pieceTotal = round($pieceTotal + $netPay, 2);
+                    $pieceTotalDec = PayrollMath::decAdd($pieceTotalDec, $netPay);
                 }
             } elseif ($person->isHoursSalary()) {
                 $hoursCount++;
                 if (($monthly > 0 || $defaultRent > 0) && ! $overlap) {
-                    $hoursTotal = round($hoursTotal + $netPay, 2);
+                    $hoursTotalDec = PayrollMath::decAdd($hoursTotalDec, $netPay);
                 }
             }
         }
 
         return [
             'people' => $people,
-            'hours_total' => $hoursTotal,
-            'piece_total' => $pieceTotal,
+            'hours_total' => PayrollMath::roundHalfUp($hoursTotalDec, 2),
+            'piece_total' => PayrollMath::roundHalfUp($pieceTotalDec, 2),
             'hours_count' => $hoursCount,
             'piece_count' => $pieceCount,
         ];

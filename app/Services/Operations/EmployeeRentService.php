@@ -185,11 +185,13 @@ class EmployeeRentService
                 if ($ignoreSheetId !== null && (int) $row->salary_sheet_id === $ignoreSheetId) {
                     continue;
                 }
-                // Bulk confirmation releases these overlapping drafts before allocating rent.
-                // Posted rent and reservations for other periods still reduce the balance.
-                if ($replacingFrom && $row->status === 'planned' && $row->sheet->isPending()
-                    && $row->sheet->starts_on->lte($throughDate) && $row->sheet->ends_on->gte($replacingFrom)) {
-                    continue;
+                // Later drafts may carry this month's rent as arrears. Only posted payments
+                // are final across months. Bulk confirmation also replaces overlapping drafts.
+                if ($row->status === 'planned' && $row->sheet->isPending()) {
+                    if ($row->sheet->starts_on->format('Y-m') > $targetMonth
+                        || ($replacingFrom && $row->sheet->starts_on->lte($throughDate) && $row->sheet->ends_on->gte($replacingFrom))) {
+                        continue;
+                    }
                 }
                 if ($row->status === 'posted') {
                     $postedByMonth[$ym] = round(($postedByMonth[$ym] ?? 0.0) + (float) $row->amount, 2);
@@ -368,6 +370,8 @@ class EmployeeRentService
                 ->lockForUpdate()
                 ->delete();
 
+            $this->rebalanceLaterPlans($lockedSheet, $line, $rentRows);
+
             foreach ($rentRows as $row) {
                 $amount = round((float) ($row['amount'] ?? 0.0), 2);
                 $ym = (string) ($row['rent_month'] ?? '');
@@ -385,6 +389,44 @@ class EmployeeRentService
                 ]);
             }
         });
+    }
+
+    /**
+     * Earlier sheets take priority over arrears in later pending months.
+     * Keep any unclaimed balance on the later sheet, including partial payments.
+     */
+    private function rebalanceLaterPlans(SalarySheet $sheet, SalarySheetLine $line, array $rentRows): void
+    {
+        $capacity = array_column($rentRows, 'remaining_after', 'rent_month');
+        if (! $capacity) {
+            return;
+        }
+
+        $nextMonth = $sheet->ends_on->copy()->startOfMonth()->addMonth()->toDateString();
+        $later = SalarySheetRent::query()
+            ->where('employee_id', $line->employee_id)
+            ->where('status', 'planned')
+            ->whereIn('rent_month', array_keys($capacity))
+            ->whereHas('sheet', fn ($q) => $q->where('status', 'pending')
+                ->where('company_id', $sheet->company_id)->where('starts_on', '>=', $nextMonth))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $changed = [];
+        foreach ($later as $plan) {
+            $month = $plan->rent_month;
+            $keep = min((float) $plan->amount, $capacity[$month]);
+            $capacity[$month] = round($capacity[$month] - $keep, 2);
+            if ($keep < (float) $plan->amount) {
+                $plan->update(['amount' => $keep, 'status' => $keep > 0 ? 'planned' : 'cancelled']);
+                $changed[$plan->salary_sheet_line_id] = true;
+            }
+        }
+
+        foreach (SalarySheetLine::whereKey(array_keys($changed))->lockForUpdate()->get() as $affected) {
+            $this->syncLineTotal($affected, 'planned');
+        }
     }
 
     /**

@@ -441,6 +441,41 @@ class SalarySheetsWorkflowV2Test extends TestCase
         $this->assertSame(2000.0, $math->range($person, $sun, $mon)['earned']);
     }
 
+    public function test_later_pending_arrears_do_not_hide_december_rent_or_pay_it_twice(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-02 12:00'));
+        $org = $this->makeCompany('CARRY');
+        $person = $this->makeEmployee($org, 'ATS025');
+        $person->update(['salary_type' => 'piece']);
+        $this->actingAsScoped($this->makeUser('hr-admin', $org['company']));
+        app(\App\Services\Operations\EmployeeRentService::class)->saveRevision($person, 500, '2026-12');
+        $scope = ['department_ids' => [$org['department']->id]];
+        $jan = $scope + ['starts_on' => '2027-01-01', 'ends_on' => '2027-01-01'];
+        $dec = $scope + ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-31'];
+        $input = ['employee_id' => $person->id, 'piece_amount' => 8000];
+        $this->postJson(route('salary-sheets.open-employee'), $jan + $input)->assertOk();
+        $later = SalarySheet::sole()->lines()->sole();
+        $this->assertSame(1000.0, (float) $later->rent);
+        $this->postJson(route('salary-sheets.draft'), $dec + $input)->assertOk();
+        $url = route('salary-sheets.people', $dec + ['rent_only' => 1]);
+        $this->getJson($url)->assertOk()->assertJsonPath('rows.'.$person->id.'.amount', 500);
+        $this->get(route('salary-sheets.people', $dec + ['find' => 'ATS025']))->assertOk()->assertSee('8,500.00');
+        $this->assertSame(1000.0, (float) $later->fresh()->rent);
+
+        $this->postJson(route('salary-sheets.open-employee'), $dec + $input + ['rent_amount' => 200])->assertOk();
+        $this->assertSame(800.0, (float) $later->fresh()->rent);
+        $this->assertSame(8800.0, (float) $later->fresh()->net);
+        $this->actingAsScoped($this->makeUser('accounts', $org['company']))
+            ->postJson(route('salary-sheets.confirm'), $dec + ['employee_ids' => [$person->id]])->assertOk();
+        $line = SalarySheet::where('status', 'approved')->sole()->lines()->sole();
+        $this->assertSame(500.0, (float) $line->rent);
+        $this->assertSame(8500.0, (float) $line->net);
+        $this->assertSame(500.0, (float) $later->fresh()->rent);
+        $this->assertSame(8500.0, (float) $later->fresh()->net);
+        $this->assertSame(['2027-01'], array_column($later->fresh()->breakdown['rents'], 'rent_month'));
+        $this->getJson($url)->assertOk()->assertJsonPath('rows.'.$person->id.'.amount', 0);
+    }
+
     public function test_live_rent_snapshot_counts_only_due_months_and_updates_net_once(): void
     {
         $this->travelTo(Carbon::parse('2027-01-02 12:00'));
