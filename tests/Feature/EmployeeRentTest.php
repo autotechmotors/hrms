@@ -6,6 +6,10 @@ use App\Models\AttendanceDay;
 use App\Models\Employee;
 use App\Models\EmployeeRent;
 use App\Models\EmployeeSalary;
+use App\Models\Holiday;
+use App\Models\LeaveRequest;
+use App\Models\Permission;
+use App\Models\Role;
 use App\Models\SalarySheet;
 use App\Models\SalarySheetLine;
 use App\Models\SalarySheetRent;
@@ -410,6 +414,115 @@ class EmployeeRentTest extends TestCase
         $marPart = $rentService->partitionForEmployees(collect([$emp]), $twoAhead->copy()->endOfMonth())[$emp->id];
         $this->assertSame(600.0, $marPart['current_rate']);
         $this->assertSame(2200.0, $marPart['total_pending']); // 500 + 500 + 600 + 600
+    }
+
+    public function test_manager_can_add_rent_for_subordinates_via_edit_and_role_permission_controls_access(): void
+    {
+        $org = $this->makeCompany('MGR');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $managerRole = Role::query()->where('slug', 'manager')->firstOrFail();
+
+        // 1) Employee Rent permission module is visible on Roles & Permissions edit page.
+        $this->actingAsScoped($hr)
+            ->get(route('roles.edit', $managerRole))
+            ->assertOk()
+            ->assertSee('Employee Rent')
+            ->assertSee('Add &amp; Edit', false);
+        $this->assertTrue(Permission::query()->where('slug', 'employee_rent.view')->exists());
+        $this->assertTrue(Permission::query()->where('slug', 'employee_rent.edit')->exists());
+
+        $managerEmp = $this->makeEmployee($org, 'MGR01');
+        $managerEmp->update(['role_id' => $managerRole->id]);
+        $directChild = $this->makeEmployee($org, 'SUB01', $managerEmp->id);
+        $directChild->update(['first_name' => 'Kiran', 'last_name' => 'Joshi', 'salary_type' => 'piece']);
+        $grandChild = $this->makeEmployee($org, 'SUB02', $directChild->id);
+        $grandChild->update(['first_name' => 'Dipak', 'last_name' => 'Kumar', 'salary_type' => 'hours']);
+        $outsider = $this->makeEmployee($org, 'OUT01');
+
+        $managerUser = $this->makeUser('manager', $org['company']);
+        $managerEmp->update(['user_id' => $managerUser->id]);
+        $managerUser = $managerUser->fresh();
+
+        $ym = Carbon::today()->format('Y-m');
+
+        // 2) Manager opens subordinate Employee profile -> sees Edit rent button and editable Monthly rent card.
+        $this->actingAsScoped($managerUser)
+            ->get(route('employees.show', $directChild))
+            ->assertOk()
+            ->assertSee('Edit rent')
+            ->assertSee(route('hours-pay.employees.rent', $directChild), false);
+
+        // 3) Manager opens subordinate Edit page -> enters Rent edit mode (profile read-only, rent editable).
+        $this->actingAsScoped($managerUser)
+            ->get(route('employees.edit', $directChild))
+            ->assertOk()
+            ->assertSee('Rent edit mode')
+            ->assertSee('pay_changes[rent]', false)
+            ->assertSee(route('hours-pay.employees.rent', $directChild), false)
+            ->assertDontSee('name="gross_monthly"', false);
+
+        // 4) Saving via Employee Edit (PUT employees.update with pay_changes[rent]) saves rent without letting manager mutate HR name.
+        $this->actingAsScoped($managerUser)
+            ->putJson(route('employees.update', $directChild), [
+                'first_name' => 'TamperedName',
+                'pay_changes' => [
+                    'rent' => http_build_query([
+                        'monthly_amount' => '750',
+                        'effective_month' => $ym,
+                        'note' => 'Subordinate room rent',
+                    ]),
+                ],
+            ])
+            ->assertOk();
+
+        $this->assertSame('Kiran', $directChild->fresh()->first_name);
+        $this->assertDatabaseHas('employee_rents', [
+            'employee_id' => $directChild->id,
+            'monthly_amount' => 750.00,
+            'effective_month' => $ym,
+        ]);
+
+        // 5) Nested subordinate (grandchild under manager) also works via direct Hours & Pay rent endpoint.
+        $this->actingAsScoped($managerUser)
+            ->postJson(route('hours-pay.employees.rent', $grandChild), [
+                'monthly_amount' => 600,
+                'effective_month' => $ym,
+                'note' => 'Nested report rent',
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('employee_rents', [
+            'employee_id' => $grandChild->id,
+            'monthly_amount' => 600.00,
+            'effective_month' => $ym,
+        ]);
+
+        // 6) Manager CANNOT add/edit rent for themselves or an outsider outside their reporting tree.
+        $this->actingAsScoped($managerUser)->get(route('employees.edit', $managerEmp))->assertForbidden();
+        $this->actingAsScoped($managerUser)->postJson(route('hours-pay.employees.rent', $managerEmp), [
+            'monthly_amount' => 9999,
+            'effective_month' => $ym,
+        ])->assertForbidden();
+        $this->actingAsScoped($managerUser)->get(route('employees.edit', $outsider))->assertNotFound();
+        $this->actingAsScoped($managerUser)->postJson(route('hours-pay.employees.rent', $outsider), [
+            'monthly_amount' => 500,
+            'effective_month' => $ym,
+        ])->assertNotFound();
+
+        // 7) Detaching employee_rent.edit from Manager role immediately revokes Edit/Rent access (kept View-only if employee_rent.view remains).
+        $rentEditPermId = Permission::query()->where('slug', 'employee_rent.edit')->value('id');
+        $managerRole->permissions()->detach($rentEditPermId);
+
+        $this->actingAsScoped($managerUser->fresh())->get(route('employees.edit', $directChild))->assertForbidden();
+        $this->actingAsScoped($managerUser->fresh())->postJson(route('hours-pay.employees.rent', $directChild), [
+            'monthly_amount' => 888,
+            'effective_month' => $ym,
+        ])->assertForbidden();
+        $this->actingAsScoped($managerUser->fresh())
+            ->get(route('employees.show', $directChild))
+            ->assertOk()
+            ->assertSee('View only')
+            ->assertDontSee('Edit rent');
     }
 
     private function fillRangePunches(Employee $employee, Carbon $from, Carbon $to): void

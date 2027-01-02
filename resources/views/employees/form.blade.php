@@ -16,7 +16,8 @@
         ]) && (! $employee || auth()->user()->hasAnyPermission(['bank_accounts.manage', 'employee_bank.edit', 'employees.edit']) || (! $employee->activeBankAccount && auth()->user()->hasPermission('employee_bank.create')));
         $activeBank = $employee?->activeBankAccount;
         $hasHoursPay = (bool) ($employee && ! empty($hoursPayDetail));
-        $photoLocked = (bool) ($employee && ! ($canEditCredentials ?? true));
+        $rentOnlyEdit = (bool) ($rentOnlyEdit ?? false);
+        $photoLocked = (bool) ($employee && ($rentOnlyEdit || ! ($canEditCredentials ?? true)));
         $hasDocs = (bool) ($employee && (($canViewDocuments ?? false) || ($canAddDocuments ?? false)));
         $showBank = $canBank || ($employee && ($canViewAccount ?? false));
         $hasAside = $showBank || $hasDocs;
@@ -32,10 +33,15 @@
         </div>
     </div>
 
-    <div class="ef-studio{{ $hasAside ? ' has-aside' : '' }}" id="employeeStudio" data-ef-errors="{{ json_encode($errors->keys()) }}">
+    <div class="ef-studio{{ $hasAside ? ' has-aside' : '' }}" id="employeeStudio" data-ef-errors="{{ json_encode($errors->keys()) }}" data-rent-only="{{ $rentOnlyEdit ? '1' : '0' }}">
         <div class="ef-stage">
+    @if($rentOnlyEdit)
+        <div class="ef-form-alert" style="background:rgba(37,99,235,.07);border-color:rgba(37,99,235,.22);color:#1e3a8a;margin-bottom:14px">
+            {{ __('Rent edit mode — profile details are view-only for your role. Add or update Monthly rent below, then click Save changes (or Save rent).') }}
+        </div>
+    @endif
     <div class="ef-form-alert" id="efFormAlert" role="alert" hidden></div>
-    <form id="employeeForm" class="ef" method="post" enctype="multipart/form-data" data-ajax-save="{{ $employee ? '1' : '0' }}" action="{{ $employee ? route('employees.update', $employee) : route('employees.store') }}">
+    <form id="employeeForm" class="ef" method="post" enctype="multipart/form-data" data-ajax-save="{{ $employee ? '1' : '0' }}" data-rent-only="{{ $rentOnlyEdit ? '1' : '0' }}" action="{{ $employee ? route('employees.update', $employee) : route('employees.store') }}">
         @csrf
         @if($employee) @method('put') @endif
         <input type="hidden" name="return_to" value="{{ old('return_to', $returnTo) }}">
@@ -50,7 +56,7 @@
                         </div>
                     </header>
                     <div class="cb">
-                        @php $lockedCredentials = (bool) ($employee && ! ($canEditCredentials ?? true)); @endphp
+                        @php $lockedCredentials = (bool) ($employee && ($rentOnlyEdit || ! ($canEditCredentials ?? true))); @endphp
                         <div class="ef-ident">
                         <div class="ef-photo-box">
                             <button type="button" class="att-zoom ef-thumb" @if($employee?->photograph_path) data-photo="{{ route('employees.photo', $employee) }}" @endif data-ef-avatar title="{{ __('Photograph') }}">
@@ -812,9 +818,14 @@
     }
 
     const studio = document.getElementById('employeeStudio');
+    const isRentOnly = !!(studio && studio.dataset.rentOnly === '1');
     const payPane = document.getElementById('hoursAndPaySection');
     const dirtyMark = studio.querySelector('[data-ef-dirty]');
     let tracking = false;
+
+    if (isRentOnly) {
+        $('#employeeForm .ef-main').find('input, select, textarea').not('[type="hidden"]').prop('disabled', true);
+    }
 
     function topBarSpace() {
         const bar = document.querySelector('.tb');
@@ -1080,6 +1091,13 @@
         }
         if (payPane && payPane.collectChanges && !payPane.collectChanges(form[0])) {
             e.preventDefault();
+            return;
+        }
+        if (isRentOnly) {
+            if (isAjaxSave) {
+                e.preventDefault();
+                performAjaxSave();
+            }
             return;
         }
         const raw = String(codeInput.val() || '').trim();

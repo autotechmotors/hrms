@@ -64,6 +64,15 @@ class PermissionCatalog
                 ],
             ],
             [
+                'key' => 'employee_rent',
+                'label' => 'Employee Rent',
+                'description' => 'Controls viewing, adding, and editing monthly rent for employees under your scope (Employee Edit, Profile & Hours/Pay).',
+                'actions' => [
+                    ['slug' => 'employee_rent.view', 'name' => 'View'],
+                    ['slug' => 'employee_rent.edit', 'name' => 'Add & Edit'],
+                ],
+            ],
+            [
                 'key' => 'org_chart',
                 'label' => 'Org Chart',
                 'actions' => [

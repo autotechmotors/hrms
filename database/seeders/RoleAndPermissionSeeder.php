@@ -43,13 +43,14 @@ class RoleAndPermissionSeeder extends Seeder
             ])->values()->all(), false, true);
             $this->role('Payroll Admin', 'payroll-admin', true, true, $all->only([
                 'dashboard.view', 'profile.view', 'employees.view', 'org_chart.view', 'employee_notes.view',
-                'documents.view', 'employee_bank.view', 'bank_accounts.view', 'bank.view',
+                'documents.view', 'employee_bank.view', 'employee_rent.view', 'employee_rent.edit',
+                'bank_accounts.view', 'bank.view',
                 'salary.view', 'salary.draft', 'salary.manage', 'salary_slips.view', 'salary_slips.export',
                 'advances.view', 'advances.manage', 'holidays.view',
             ])->values()->all());
             $this->role('Accounts', 'accounts', true, true, $all->only([
                 'dashboard.view', 'profile.view', 'employees.view', 'org_chart.view', 'employee_notes.view',
-                'documents.view', 'employee_bank.view',
+                'documents.view', 'employee_bank.view', 'employee_rent.view', 'employee_rent.edit',
                 'bank.view', 'bank_accounts.view', 'bank_accounts.manage', 'payments.release',
                 'salary.view', 'salary.draft', 'salary.manage', 'salary.decide', 'salary_slips.view', 'salary_slips.export',
                 'advances.view', 'advances.manage', 'advances.decide', 'holidays.view',
@@ -58,6 +59,7 @@ class RoleAndPermissionSeeder extends Seeder
                 'dashboard.view', 'profile.view', 'profile.edit',
                 'employees.view', 'documents.view', 'documents.create',
                 'employee_bank.view', 'employee_bank.create', 'employee_bank.edit',
+                'employee_rent.view', 'employee_rent.edit',
                 'org_chart.view', 'employee_notes.view', 'employee_notes.create', 'employee_notes.edit', 'employee_notes.delete', 'employee_notes.readers',
                 'attendance.view', 'leave.view', 'leave.create', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
@@ -67,6 +69,7 @@ class RoleAndPermissionSeeder extends Seeder
                 'dashboard.view', 'profile.view', 'profile.edit',
                 'employees.view', 'documents.view', 'documents.create',
                 'employee_bank.view', 'employee_bank.create', 'employee_bank.edit',
+                'employee_rent.view', 'employee_rent.edit',
                 'org_chart.view', 'employee_notes.view', 'employee_notes.create', 'employee_notes.edit', 'employee_notes.delete', 'employee_notes.readers',
                 'attendance.view', 'leave.view', 'leave.create', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
@@ -76,6 +79,7 @@ class RoleAndPermissionSeeder extends Seeder
                 'dashboard.view', 'profile.view', 'profile.edit',
                 'employees.view', 'documents.view', 'documents.create',
                 'employee_bank.view', 'employee_bank.create', 'employee_bank.edit',
+                'employee_rent.view', 'employee_rent.edit',
                 'org_chart.view', 'employee_notes.view', 'employee_notes.create', 'employee_notes.edit', 'employee_notes.delete', 'employee_notes.readers',
                 'attendance.view', 'reports.view', 'leave.view', 'leave.create', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',
@@ -89,6 +93,7 @@ class RoleAndPermissionSeeder extends Seeder
                 'dashboard.view', 'profile.view', 'profile.edit',
                 'employees.view', 'documents.view', 'documents.create',
                 'employee_bank.view', 'employee_bank.create', 'employee_bank.edit',
+                'employee_rent.view',
                 'org_chart.view', 'employee_notes.view', 'attendance.view',
                 'leave.view', 'leave.create', 'holidays.view',
                 'gate_passes.view', 'gate_passes.create',

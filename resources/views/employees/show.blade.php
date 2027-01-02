@@ -39,9 +39,12 @@
 
         $hoursPayDetail = $hoursPayDetail ?? null;
         $assignedSummary = $assignedSummary ?? ['direct' => 0, 'total' => 0];
-        $currentSalaryAmt = $hoursPayDetail['current']?->gross_monthly ?? null;
-        $currentRentAmt = $hoursPayDetail['rentDetail']['current']?->monthly_amount ?? null;
-        $nextRentObj = $hoursPayDetail['rentDetail']['upcoming'] ?? null;
+        $canViewSalaryAmt = (bool) ($hoursPayDetail['canViewSalary'] ?? false);
+        $canViewRentAmt = (bool) ($hoursPayDetail['canViewRent'] ?? false);
+        $canEditRentFlag = (bool) ($canEditRent ?? ($hoursPayDetail['canEditRent'] ?? false));
+        $currentSalaryAmt = $canViewSalaryAmt ? ($hoursPayDetail['current']?->gross_monthly ?? null) : null;
+        $currentRentAmt = $canViewRentAmt ? ($hoursPayDetail['rentDetail']['current']?->monthly_amount ?? null) : null;
+        $nextRentObj = $canViewRentAmt ? ($hoursPayDetail['rentDetail']['upcoming'] ?? null) : null;
         $hoursPayCountLabel = match (true) {
             ! $employee->isPieceSalary() && $currentSalaryAmt && $currentRentAmt > 0 => '₹'.number_format((float) $currentSalaryAmt, 0).' + ₹'.number_format((float) $currentRentAmt, 0).'R',
             ! $employee->isPieceSalary() && $currentSalaryAmt => '₹'.number_format((float) $currentSalaryAmt, 0),
@@ -90,6 +93,8 @@
             @endif
             @if($canEdit)
                 <a class="btn pr" href="{{ route('employees.edit', $employee) }}"><x-i name="pen" :size="14" />{{ __('Edit') }}</a>
+            @elseif($canEditRentFlag)
+                <a class="btn pr" href="{{ route('employees.edit', $employee) }}#hoursAndPaySection"><x-i name="pen" :size="14" />{{ __('Edit rent') }}</a>
             @endif
         </div>
     </div>
@@ -258,11 +263,28 @@
                                 <span class="ef-ico"><x-i name="wallet" :size="18" /></span>
                                 <div>
                                     <h2>{{ __('Working hours, salary & rent') }}</h2>
-                                    <p>{{ ($hoursPayDetail['canEditSalary'] ?? false) ? __('Edit clocks, day/night shift schedule, salary, and monthly rent below.') : (($hoursPayDetail['canEditHours'] ?? false) ? __('Edit working hours and day/night shift schedule. Salary, rent & history stay view-only.') : __('Full working hours, day/night shift schedule, salary, and monthly rent history.')) }}</p>
+                                    <p>{{ ($hoursPayDetail['canEditSalary'] ?? false)
+                                        ? __('Edit clocks, day/night shift schedule, salary, and monthly rent below.')
+                                        : (($hoursPayDetail['canEditRent'] ?? false)
+                                            ? ($hoursPayDetail['canEditHours'] ?? false
+                                                ? __('Edit working hours, shift schedule, and monthly rent below.')
+                                                : __('Add and update monthly rent for this employee below.'))
+                                            : (($hoursPayDetail['canEditHours'] ?? false)
+                                                ? __('Edit working hours and day/night shift schedule. Salary, rent & history stay view-only.')
+                                                : __('Full working hours, day/night shift schedule, and rent history.'))) }}</p>
                                 </div>
                             </div>
                             <div class="ef-subtabs" role="tablist" aria-label="{{ __('Working hours & salary') }}">
-                                @foreach([['all', __('All'), 'list'], ['hours', __('Working hours'), 'clock'], ['shift', __('Day and night'), 'cal'], ['salary', __('Salary & history'), 'wallet'], ['rent', __('Monthly rent'), 'building']] as $sub)
+                                @php
+                                    $hpTabs = [['all', __('All'), 'list'], ['hours', __('Working hours'), 'clock'], ['shift', __('Day and night'), 'cal']];
+                                    if ($hoursPayDetail['canViewSalary'] ?? false) {
+                                        $hpTabs[] = ['salary', __('Salary & history'), 'wallet'];
+                                    }
+                                    if ($hoursPayDetail['canViewRent'] ?? false) {
+                                        $hpTabs[] = ['rent', __('Monthly rent'), 'building'];
+                                    }
+                                @endphp
+                                @foreach($hpTabs as $sub)
                                     <button type="button" role="tab" class="ef-sub{{ $loop->first ? ' is-on' : '' }}" data-hp-tab="{{ $sub[0] }}" aria-selected="{{ $loop->first ? 'true' : 'false' }}">
                                         <x-i :name="$sub[2]" :size="14" />{{ $sub[1] }}
                                     </button>
@@ -559,6 +581,8 @@
                     <button type="button" class="btn" id="edViewAllBtn" aria-pressed="false">{{ __('View all') }}</button>
                     @if($canEdit)
                         <a class="btn pr" href="{{ route('employees.edit', $employee) }}"><x-i name="pen" :size="14" />{{ __('Edit employee') }}</a>
+                    @elseif($canEditRentFlag)
+                        <a class="btn pr" href="{{ route('employees.edit', $employee) }}#hoursAndPaySection"><x-i name="pen" :size="14" />{{ __('Edit rent') }}</a>
                     @endif
                 </div>
             </div>

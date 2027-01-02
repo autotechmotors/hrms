@@ -246,8 +246,8 @@ class HoursPayController extends Controller
      */
     public function storeEmployeeRent(Request $request, Employee $employee): JsonResponse|RedirectResponse
     {
-        $this->authorizeAny('salary.manage');
         $employee = $this->visibleEmployee($request, $employee);
+        abort_unless(\App\Support\PayAccess::canEditRent($request->user(), $employee), 403);
 
         $data = $request->validate([
             'monthly_amount' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
@@ -270,7 +270,11 @@ class HoursPayController extends Controller
 
         $message = 'Monthly rent ₹'.number_format((float) $revision->monthly_amount, 2).' saved from '.$revision->monthLabel().'.';
         if (! $request->expectsJson() && ! $request->ajax()) {
-            return redirect()->route('hours-pay.show', $employee)->with('success', $message);
+            $target = $request->user()->hasPermission('salary.view') && ! \App\Support\PayAccess::selfSalary($request->user())
+                ? route('hours-pay.show', $employee)
+                : route('employees.show', $employee);
+
+            return redirect()->to($target)->with('success', $message);
         }
 
         return response()->json([
@@ -373,8 +377,14 @@ class HoursPayController extends Controller
         $current = $history->first(fn (EmployeeSalary $row) => $row->effective_from->lte(today()));
         $rentDetail = app(EmployeeRentService::class)->historySummary($employee);
         $departmentName = $employee->department?->name ?? 'their department';
-        $canEditSalary = $request->user()->hasPermission('salary.manage');
-        $canEditHours = $this->canEditHours($request->user(), $employee);
+        $user = $request->user();
+        $canEditSalary = $user->hasPermission('salary.manage');
+        $canEditHours = $this->canEditHours($user, $employee);
+        $canEditRent = \App\Support\PayAccess::canEditRent($user, $employee);
+        $canViewRent = \App\Support\PayAccess::canViewRent($user, $employee);
+        $canViewSalary = $user->hasAnyPermission(['salary.view', 'salary.manage', 'attendance.view', 'employees.edit'])
+            || app(\App\Services\Operations\ShiftSchedule::class)->canAssign($user, $employee)
+            || (int) ($user->employee?->id ?? 0) === (int) $employee->id;
 
         $sentence = match ($resolved['source']) {
             'own' => $employee->full_name.' works '.$this->hours->label($resolved['hours']).' a day. '.$departmentName.' is '.$this->hours->label($resolved['department_hours']).'.',
@@ -395,6 +405,9 @@ class HoursPayController extends Controller
             'canEdit' => $canEditSalary,
             'canEditSalary' => $canEditSalary,
             'canEditHours' => $canEditHours,
+            'canViewSalary' => $canViewSalary,
+            'canViewRent' => $canViewRent,
+            'canEditRent' => $canEditRent,
             'mode' => $employee->workHour && ! $employee->workHour->uses_department ? 'own' : 'department',
             'ownHours' => $employee->workHour && ! $employee->workHour->uses_department
                 ? rtrim(rtrim(number_format((float) $employee->workHour->hours_per_day, 2, '.', ''), '0'), '.')

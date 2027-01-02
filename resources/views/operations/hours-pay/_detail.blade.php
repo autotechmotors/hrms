@@ -8,6 +8,10 @@
     $rentPendingCount = (int) ($rentPartition['pending_count'] ?? 0);
     $rentMonthsLedger = $rentPartition['all_months'] ?? [];
     $defaultRentMonth = now('Asia/Kolkata')->format('Y-m');
+    $canViewSalary = $canViewSalary ?? (auth()->user()?->hasAnyPermission(['salary.view', 'salary.manage']) ?? false);
+    $canEditSalary = $canEditSalary ?? $canEdit ?? false;
+    $canViewRent = $canViewRent ?? (($canEditRent ?? false) || (auth()->user()?->hasAnyPermission(['employee_rent.view', 'employee_rent.edit', 'salary.manage']) ?? false));
+    $canEditRent = $canEditRent ?? $canEditSalary ?? false;
 @endphp
 <div class="hp-summary">
     <div>
@@ -20,36 +24,40 @@
         <b>{{ $employee->salaryTypeLabel() }}</b>
         <span>{{ $employee->isPieceSalary() ? 'Attendance only — not on salary sheets' : ($employee->isHoursSalary() ? 'Counted on salary sheets' : 'Set on the employee profile') }}</span>
     </div>
-    <div>
-        <small>Monthly salary</small>
-        @if($employee->isPieceSalary())
-            <b>Not used</b>
-            <span>Piece based people have no monthly salary amount</span>
-        @else
-            <b>{{ $current ? '₹'.number_format((float) $current->gross_monthly, 2) : 'Not set' }}</b>
-            <span>{{ $current ? '₹'.number_format((float) $current->gross_monthly, 2).' · from '.$current->effective_from->format('d M Y') : 'No amount yet' }}</span>
-        @endif
-    </div>
-    <div>
-        <small>{{ __('Monthly rent') }}</small>
-        <b>{{ $currentRent ? '₹'.number_format((float) $currentRent->monthly_amount, 2) : __('Not set') }}</b>
-        <span>
-            @if($rentPending > 0)
-                <strong class="hp-rent-pending">{{ __('Pending') }}: ₹{{ number_format($rentPending, 2) }} ({{ $rentPendingCount }} {{ \Illuminate\Support\Str::plural('mo', $rentPendingCount) }})</strong>
-                @if($nextRent)
-                    · {{ __('Next') }}: ₹{{ number_format((float) $nextRent->monthly_amount, 0) }} ({{ $nextRent->monthLabel() }})
-                @endif
-            @elseif($currentRent && $nextRent)
-                {{ __('From :month · Next: ₹:next (:nmonth)', ['month' => $currentRent->monthLabel(), 'next' => number_format((float) $nextRent->monthly_amount, 2), 'nmonth' => $nextRent->monthLabel()]) }}
-            @elseif($currentRent)
-                {{ __('Per month · from :month', ['month' => $currentRent->monthLabel()]) }}
-            @elseif($nextRent)
-                {{ __('Upcoming: ₹:amt from :month', ['amt' => number_format((float) $nextRent->monthly_amount, 2), 'month' => $nextRent->monthLabel()]) }}
+    @if($canViewSalary)
+        <div>
+            <small>Monthly salary</small>
+            @if($employee->isPieceSalary())
+                <b>Not used</b>
+                <span>Piece based people have no monthly salary amount</span>
             @else
-                {{ __('Works for Hours & Piece') }}
+                <b>{{ $current ? '₹'.number_format((float) $current->gross_monthly, 2) : 'Not set' }}</b>
+                <span>{{ $current ? '₹'.number_format((float) $current->gross_monthly, 2).' · from '.$current->effective_from->format('d M Y') : 'No amount yet' }}</span>
             @endif
-        </span>
-    </div>
+        </div>
+    @endif
+    @if($canViewRent)
+        <div>
+            <small>{{ __('Monthly rent') }}</small>
+            <b>{{ $currentRent ? '₹'.number_format((float) $currentRent->monthly_amount, 2) : __('Not set') }}</b>
+            <span>
+                @if($rentPending > 0)
+                    <strong class="hp-rent-pending">{{ __('Pending') }}: ₹{{ number_format($rentPending, 2) }} ({{ $rentPendingCount }} {{ \Illuminate\Support\Str::plural('mo', $rentPendingCount) }})</strong>
+                    @if($nextRent)
+                        · {{ __('Next') }}: ₹{{ number_format((float) $nextRent->monthly_amount, 0) }} ({{ $nextRent->monthLabel() }})
+                    @endif
+                @elseif($currentRent && $nextRent)
+                    {{ __('From :month · Next: ₹:next (:nmonth)', ['month' => $currentRent->monthLabel(), 'next' => number_format((float) $nextRent->monthly_amount, 2), 'nmonth' => $nextRent->monthLabel()]) }}
+                @elseif($currentRent)
+                    {{ __('Per month · from :month', ['month' => $currentRent->monthLabel()]) }}
+                @elseif($nextRent)
+                    {{ __('Upcoming: ₹:amt from :month', ['amt' => number_format((float) $nextRent->monthly_amount, 2), 'month' => $nextRent->monthLabel()]) }}
+                @else
+                    {{ __('Works for Hours & Piece') }}
+                @endif
+            </span>
+        </div>
+    @endif
 </div>
 <p class="hp-sentence">Clocks belong to this person. The month below picks which dates are day and which are night. Attendance still records the real in and out.</p>
 
@@ -239,101 +247,104 @@
 
     @include('employees._shift_month', ['employee' => $employee])
 
-    @if($employee->isPieceSalary())
-        <section class="card ef-sec" data-hp-card="salary">
-            <header>
-                <div>
-                    <h3>{{ __('Salary & history') }}</h3>
-                    <p>{{ __('Piece based — attendance only') }}</p>
-                </div>
-            </header>
-            <div class="cb">
-                <p class="ed-empty">{{ __('This person is piece based. Monthly salary is not set or counted here. Use Attendance for the month record.') }}</p>
-            </div>
-        </section>
-    @else
-        <section class="card ef-sec" data-hp-card="salary">
-            <header>
-                <div>
-                    <h3>{{ __('Salary & history') }}</h3>
-                    <p>{{ ($canEditSalary ?? $canEdit ?? false) ? __('The monthly amount and revision history for this hours-based person.') : __('View only — current monthly salary and full revision history.') }}</p>
-                </div>
-            </header>
-            <div class="cb">
-                @if(! $employee->isHoursSalary())
-                    <p class="ed-empty">{{ __('Set salary type to Hours based on the employee profile before saving a monthly amount.') }}</p>
-                @elseif($canEditSalary ?? $canEdit ?? false)
-                    <form method="post" action="{{ route('hours-pay.employees.salary', $employee) }}">
-                        @csrf
-                        <div class="hp-pay">
-                            <div>
-                                <label class="form-label" for="gross_monthly">{{ __('Monthly salary') }}</label>
-                                <input class="form-control" id="gross_monthly" type="number" name="gross_monthly" min="0.01" step="0.01" inputmode="decimal" value="{{ $current ? $current->gross_monthly : '' }}" required>
-                            </div>
-                            <div>
-                                <label class="form-label" for="effective_from">{{ __('Starts on') }}</label>
-                                <input class="form-control" id="effective_from" type="date" name="effective_from" value="{{ $current?->effective_from?->toDateString() ?: ($employee->joining_date?->toDateString() ?: now()->toDateString()) }}" required>
-                            </div>
-                            <button class="btn pr" type="submit">{{ __('Save salary') }}</button>
-                        </div>
-                    </form>
-                @else
-                    <div class="hp-ro-notice">
-                        <div>
-                            <b>{{ $current ? '₹'.number_format((float) $current->gross_monthly, 2) : __('Not set') }}</b>
-                            <small>{{ $current ? __('Current monthly salary · from :date', ['date' => $current->effective_from->format('d M Y')]) : __('No monthly salary set yet.') }}</small>
-                        </div>
-                        <span class="b">{{ __('View only') }}</span>
+    @if($canViewSalary)
+        @if($employee->isPieceSalary())
+            <section class="card ef-sec" data-hp-card="salary">
+                <header>
+                    <div>
+                        <h3>{{ __('Salary & history') }}</h3>
+                        <p>{{ __('Piece based — attendance only') }}</p>
                     </div>
-                @endif
-
-                <div class="hp-history">
-                    <h4 class="ef-group mb-2">{{ __('Salary history') }} ({{ $history->count() }})</h4>
-                    @if($history->isNotEmpty())
-                        <div class="tw hp-history-scroll">
-                            <table class="ed-adv-table hp-hist-table">
-                                <thead>
-                                    <tr>
-                                        <th>#</th>
-                                        <th>{{ __('Effective from') }}</th>
-                                        <th>{{ __('Monthly salary') }}</th>
-                                        <th>{{ __('Pay structure') }}</th>
-                                        <th>{{ __('Status') }}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach($history as $row)
-                                        @php
-                                            $isCurrentRow = $current && $current->is($row);
-                                            $isUpcomingRow = $row->effective_from->isFuture();
-                                        @endphp
-                                        <tr>
-                                            <td>{{ $loop->iteration }}</td>
-                                            <td>{{ $row->effective_from->format('d M Y') }}</td>
-                                            <td><b>₹{{ number_format((float) $row->gross_monthly, 2) }}</b></td>
-                                            <td>{{ $row->structure?->name ?: __('Standard monthly') }}</td>
-                                            <td>
-                                                @if($isCurrentRow)
-                                                    <span class="b ok">{{ __('Current') }}</span>
-                                                @elseif($isUpcomingRow)
-                                                    <span class="b wn">{{ __('Upcoming') }}</span>
-                                                @else
-                                                    <span class="b">{{ __('Previous') }}</span>
-                                                @endif
-                                            </td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        </div>
-                    @else
-                        <p class="ed-empty mb-0">{{ __('No salary history recorded yet.') }}</p>
-                    @endif
+                </header>
+                <div class="cb">
+                    <p class="ed-empty">{{ __('This person is piece based. Monthly salary is not set or counted here. Use Attendance for the month record.') }}</p>
                 </div>
-            </div>
-        </section>
+            </section>
+        @else
+            <section class="card ef-sec" data-hp-card="salary">
+                <header>
+                    <div>
+                        <h3>{{ __('Salary & history') }}</h3>
+                        <p>{{ ($canEditSalary ?? $canEdit ?? false) ? __('The monthly amount and revision history for this hours-based person.') : __('View only — current monthly salary and full revision history.') }}</p>
+                    </div>
+                </header>
+                <div class="cb">
+                    @if(! $employee->isHoursSalary())
+                        <p class="ed-empty">{{ __('Set salary type to Hours based on the employee profile before saving a monthly amount.') }}</p>
+                    @elseif($canEditSalary ?? $canEdit ?? false)
+                        <form method="post" action="{{ route('hours-pay.employees.salary', $employee) }}">
+                            @csrf
+                            <div class="hp-pay">
+                                <div>
+                                    <label class="form-label" for="gross_monthly">{{ __('Monthly salary') }}</label>
+                                    <input class="form-control" id="gross_monthly" type="number" name="gross_monthly" min="0.01" step="0.01" inputmode="decimal" value="{{ $current ? $current->gross_monthly : '' }}" required>
+                                </div>
+                                <div>
+                                    <label class="form-label" for="effective_from">{{ __('Starts on') }}</label>
+                                    <input class="form-control" id="effective_from" type="date" name="effective_from" value="{{ $current?->effective_from?->toDateString() ?: ($employee->joining_date?->toDateString() ?: now()->toDateString()) }}" required>
+                                </div>
+                                <button class="btn pr" type="submit">{{ __('Save salary') }}</button>
+                            </div>
+                        </form>
+                    @else
+                        <div class="hp-ro-notice">
+                            <div>
+                                <b>{{ $current ? '₹'.number_format((float) $current->gross_monthly, 2) : __('Not set') }}</b>
+                                <small>{{ $current ? __('Current monthly salary · from :date', ['date' => $current->effective_from->format('d M Y')]) : __('No monthly salary set yet.') }}</small>
+                            </div>
+                            <span class="b">{{ __('View only') }}</span>
+                        </div>
+                    @endif
+
+                    <div class="hp-history">
+                        <h4 class="ef-group mb-2">{{ __('Salary history') }} ({{ $history->count() }})</h4>
+                        @if($history->isNotEmpty())
+                            <div class="tw hp-history-scroll">
+                                <table class="ed-adv-table hp-hist-table">
+                                    <thead>
+                                        <tr>
+                                            <th>#</th>
+                                            <th>{{ __('Effective from') }}</th>
+                                            <th>{{ __('Monthly salary') }}</th>
+                                            <th>{{ __('Pay structure') }}</th>
+                                            <th>{{ __('Status') }}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($history as $row)
+                                            @php
+                                                $isCurrentRow = $current && $current->is($row);
+                                                $isUpcomingRow = $row->effective_from->isFuture();
+                                            @endphp
+                                            <tr>
+                                                <td>{{ $loop->iteration }}</td>
+                                                <td>{{ $row->effective_from->format('d M Y') }}</td>
+                                                <td><b>₹{{ number_format((float) $row->gross_monthly, 2) }}</b></td>
+                                                <td>{{ $row->structure?->name ?: __('Standard monthly') }}</td>
+                                                <td>
+                                                    @if($isCurrentRow)
+                                                        <span class="b ok">{{ __('Current') }}</span>
+                                                    @elseif($isUpcomingRow)
+                                                        <span class="b wn">{{ __('Upcoming') }}</span>
+                                                    @else
+                                                        <span class="b">{{ __('Previous') }}</span>
+                                                    @endif
+                                                </td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @else
+                            <p class="ed-empty mb-0">{{ __('No salary history recorded yet.') }}</p>
+                        @endif
+                    </div>
+                </div>
+            </section>
+        @endif
     @endif
 
+    @if($canViewRent)
     <section class="card ef-sec" data-hp-card="rent">
         <header>
             <div>
@@ -342,7 +353,7 @@
             </div>
         </header>
         <div class="cb">
-            @if($canEditSalary ?? $canEdit ?? false)
+            @if($canEditRent)
                 <form method="post" action="{{ route('hours-pay.employees.rent', $employee) }}">
                     @csrf
                     <div class="hp-pay hp-rent-form">
@@ -479,4 +490,5 @@
             </div>
         </div>
     </section>
+    @endif
 </div>

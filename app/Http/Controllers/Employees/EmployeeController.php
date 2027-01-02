@@ -243,7 +243,7 @@ class EmployeeController extends Controller
             }
         }
 
-        $showHoursPay = $user->hasAnyPermission(['salary.view', 'salary.manage', 'employees.edit', 'attendance.view'])
+        $showHoursPay = $user->hasAnyPermission(['salary.view', 'salary.manage', 'employees.edit', 'attendance.view', 'employee_rent.view', 'employee_rent.edit'])
             || app(\App\Services\Operations\ShiftSchedule::class)->canAssign($user, $employee)
             || (int) ($user->employee?->id ?? 0) === (int) $employee->id;
         $hoursPayDetail = $showHoursPay
@@ -266,6 +266,7 @@ class EmployeeController extends Controller
             'canViewCredentials' => \App\Support\PayAccess::canViewEmployeeCredentials($user) || ((int) ($user->employee?->id ?? 0) === (int) $employee->id),
             'canBiometrics' => $user->hasPermission('employees.biometrics'),
             'canExits' => $user->hasPermission('employees.exits'),
+            'canEditRent' => \App\Support\PayAccess::canEditRent($user, $employee),
             'activeBank' => $employee->activeBankAccount,
             'attendanceRows' => $attendanceRows,
             'hoursPayDetail' => $hoursPayDetail,
@@ -415,9 +416,15 @@ class EmployeeController extends Controller
 
     public function edit(Employee $employee): View
     {
-        $this->authorize('update', $employee);
-
         $request = request();
+        $user = $request->user();
+        $canFullEdit = $user->hasPermission('employees.edit');
+        $canRentOnlyEdit = ! $canFullEdit && \App\Support\PayAccess::canEditRent($user, $employee);
+        if (! $canFullEdit && ! $canRentOnlyEdit) {
+            $this->authorize('update', $employee);
+        }
+        abort_unless(app(\App\Services\AccessScope::class)->canAccessEmployee($user, $employee), 404);
+
         $returnTo = $this->resolveEmployeesReturnUrl($request);
         if ($request->has('return_to')) {
             $explicit = $this->sanitizeEmployeesReturnUrl((string) $request->query('return_to'), $request);
@@ -431,7 +438,42 @@ class EmployeeController extends Controller
 
     public function update(EmployeeRequest $request, Employee $employee): RedirectResponse|JsonResponse
     {
-        $this->authorize('update', $employee);
+        $user = $request->user();
+        $canFullEdit = $user->hasPermission('employees.edit');
+        $canRentOnlyEdit = ! $canFullEdit && \App\Support\PayAccess::canEditRent($user, $employee);
+        if (! $canFullEdit && ! $canRentOnlyEdit) {
+            $this->authorize('update', $employee);
+        }
+        abort_unless(app(\App\Services\AccessScope::class)->canAccessEmployee($user, $employee), 404);
+
+        if ($canRentOnlyEdit) {
+            $payChanges = $request->validate([
+                'pay_changes' => ['sometimes', 'array'],
+                'pay_changes.rent' => ['sometimes', 'string', 'max:1000'],
+            ])['pay_changes'] ?? [];
+
+            if (isset($payChanges['rent'])) {
+                DB::transaction(function () use ($request, $employee, $payChanges): void {
+                    $this->savePayChanges($request, $employee, ['rent' => $payChanges['rent']]);
+                });
+                $message = 'Monthly rent updated for '.$employee->full_name.'.';
+            } else {
+                $message = 'No rent changes submitted.';
+            }
+
+            $returnTo = $this->resolveEmployeesReturnUrl($request, $request->input('return_to'));
+            if ($request->expectsJson() || $request->ajax()) {
+                $request->session()->flash('success', $message);
+
+                return response()->json([
+                    'message' => $message,
+                    'toast' => 'success',
+                    'redirect' => $returnTo,
+                ]);
+            }
+
+            return redirect()->to($returnTo)->with('success', $message);
+        }
         $times = $this->validateTimes($request);
         $oldCode = (string) $employee->employee_code;
         $canEditCreds = \App\Support\PayAccess::canEditEmployeeCredentials($request->user());
@@ -499,8 +541,7 @@ class EmployeeController extends Controller
      */
     private function savePayChanges(Request $request, Employee $employee, array $changes): void
     {
-        abort_unless($request->user()->hasPermission('salary.view'), 403);
-
+        $user = $request->user();
         $sub = function (string $query) use ($request): Request {
             parse_str($query, $input);
             unset($input['_token'], $input['_method']);
@@ -520,6 +561,7 @@ class EmployeeController extends Controller
         $hours = app(\App\Http\Controllers\Operations\HoursPayController::class);
         try {
             if (isset($changes['hours'])) {
+                abort_unless($user->hasPermission('salary.manage') || app(\App\Services\Operations\ShiftSchedule::class)->canAssign($user, $employee), 403);
                 $hours->storeEmployeeHours($sub($changes['hours']), $employee->fresh());
             }
             $months = collect($changes['shift'] ?? [])
@@ -529,12 +571,14 @@ class EmployeeController extends Controller
                 app(EmployeeShiftController::class)->update($month, $employee->fresh());
             }
             if (isset($changes['salary'])) {
+                abort_unless($user->hasPermission('salary.manage'), 403);
                 $response = $hours->storeEmployeeSalary($sub($changes['salary']), $employee->fresh());
                 if ($response->getStatusCode() >= 400) {
                     throw ValidationException::withMessages(['pay' => $response->getData(true)['message'] ?? 'Could not save salary.']);
                 }
             }
             if (isset($changes['rent'])) {
+                abort_unless(\App\Support\PayAccess::canEditRent($user, $employee), 403);
                 $response = $hours->storeEmployeeRent($sub($changes['rent']), $employee->fresh());
                 if ($response->getStatusCode() >= 400) {
                     throw ValidationException::withMessages(['pay' => $response->getData(true)['message'] ?? 'Could not save rent.']);
@@ -2193,9 +2237,22 @@ class EmployeeController extends Controller
             })
             ->get();
 
+        $canFullEdit = ! $employee || $user->hasPermission('employees.edit');
+        $canEditRent = $employee ? \App\Support\PayAccess::canEditRent($user, $employee) : false;
+        $canViewRent = $employee ? \App\Support\PayAccess::canViewRent($user, $employee) : false;
+        $showHoursPay = $employee && (
+            $user->hasAnyPermission(['salary.view', 'salary.manage', 'employee_rent.view', 'employee_rent.edit'])
+            || $canEditRent
+            || $canViewRent
+            || app(\App\Services\Operations\ShiftSchedule::class)->canAssign($user, $employee)
+        );
+
         return [
             'employee' => $employee,
             'returnTo' => $returnTo,
+            'canFullEdit' => $canFullEdit,
+            'canEditRent' => $canEditRent,
+            'rentOnlyEdit' => (bool) ($employee && ! $canFullEdit && $canEditRent),
             'canEditCredentials' => ! $employee || \App\Support\PayAccess::canEditEmployeeCredentials($user),
             'canViewAccount' => (bool) $canViewBank,
             'canViewDocuments' => (bool) $canViewDocuments,
@@ -2268,7 +2325,7 @@ class EmployeeController extends Controller
                     ->orderBy('name')
                     ->get()
                 : collect(),
-            'hoursPayDetail' => ($employee && $user->hasPermission('salary.view'))
+            'hoursPayDetail' => $showHoursPay
                 ? app(\App\Http\Controllers\Operations\HoursPayController::class)->detailFor(
                     request(),
                     $employee->loadMissing(['department.workHour', 'workHour'])

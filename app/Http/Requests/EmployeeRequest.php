@@ -20,6 +20,14 @@ class EmployeeRequest extends FormRequest
 
     public function rules(): array
     {
+        if ($this->isRentOnlyUpdate()) {
+            return [
+                'return_to' => ['nullable', 'string', 'max:2000'],
+                'pay_changes' => ['sometimes', 'array'],
+                'pay_changes.rent' => ['sometimes', 'string', 'max:1000'],
+            ];
+        }
+
         return [
             'employee_code' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
             'login_password' => ['nullable', 'string', 'min:4', 'max:64'],
@@ -71,6 +79,10 @@ class EmployeeRequest extends FormRequest
 
     public function withValidator(Validator $validator): void
     {
+        if ($this->isRentOnlyUpdate()) {
+            return;
+        }
+
         $validator->after(function (Validator $validator): void {
             $hasNumber = filled($this->input('account_number'));
             $hasIfsc = filled($this->input('ifsc'));
@@ -110,6 +122,17 @@ class EmployeeRequest extends FormRequest
         return [
             'employee_code.regex' => 'Employee ID may only contain letters, numbers, hyphens, and underscores.',
         ];
+    }
+
+    public function isRentOnlyUpdate(): bool
+    {
+        $employee = $this->route('employee');
+        $user = $this->user();
+
+        return $user !== null
+            && $employee instanceof Employee
+            && ! $user->hasPermission('employees.edit')
+            && \App\Support\PayAccess::canEditRent($user, $employee);
     }
 
     private function employeeNeedsParent(): bool

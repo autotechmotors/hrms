@@ -222,6 +222,41 @@ class PayAccess
         return self::canAddBank($user, $employee) || self::canEditBank($user, $employee);
     }
 
+    public static function canViewRent(User $user, Employee $employee): bool
+    {
+        return $user->hasAnyPermission(['employee_rent.view', 'employee_rent.edit', 'salary.manage'])
+            && app(AccessScope::class)->canAccessEmployee($user, $employee);
+    }
+
+    public static function canEditRent(User $user, Employee $employee): bool
+    {
+        if (! $user->hasAnyPermission(['employee_rent.edit', 'salary.manage'])) {
+            return false;
+        }
+        if (! app(AccessScope::class)->canAccessEmployee($user, $employee)) {
+            return false;
+        }
+        if ($user->isSuperAdmin() || $user->hasRole('hr-admin') || $user->hasPermission('salary.manage')) {
+            return true;
+        }
+
+        // Subordinate/parent roles with employee_rent.edit manage rent strictly for reports under them.
+        $user->loadMissing('employee');
+        $self = $user->employee;
+        if (! $self) {
+            return true;
+        }
+
+        return $self->manages($employee);
+    }
+
+    public static function canEditAnyRent(User $user): bool
+    {
+        return $user->isSuperAdmin()
+            || $user->hasRole('hr-admin')
+            || $user->hasAnyPermission(['employee_rent.edit', 'salary.manage']);
+    }
+
     public static function isSelfOrParent(User $user, Employee $employee): bool
     {
         $user->loadMissing('employee');

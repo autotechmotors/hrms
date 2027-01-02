@@ -348,7 +348,7 @@
                         @php
                             $payType = $resolvePayBadge($employee);
                             $cardSalaryDisplay = $formatSalaryAmount($employee);
-                            $cardRent = (float) ($employee->currentRent?->monthly_rent ?? 0);
+                            $cardRent = (float) ($employee->currentRent?->monthly_amount ?? 0);
                         @endphp
                         <div class="el-card-title">
                             <b>{{ $employee->full_name }}</b>
