@@ -90,7 +90,7 @@
         });
     }
 
-    const phone = function () { return window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches; };
+    const phone = function () { return document.documentElement.dataset.shell !== 'land' && window.matchMedia('(max-width: 700px)').matches; };
     const bulkCutoffUrl = @json(route('gate-passes.bulk-cutoff'));
     const csrfToken = $('meta[name="csrf-token"]').attr('content') || '';
     let timer = null;
@@ -151,7 +151,9 @@
             dateFormat: 'Y-m-d',
             altInput: true,
             altFormat: 'd M Y',
-            altInputClass: 'in gp-range-in',
+            onReady: function (_, __, picker) {
+                picker.altInput.setAttribute('aria-label', rangeEl.getAttribute('aria-label'));
+            },
             defaultDate: defaults,
             locale: { rangeSeparator: ' – ' },
             allowInput: false,
@@ -203,14 +205,16 @@
         const loader = document.getElementById('gpMobileLoader');
         if (!loader || !phone() || loader.getAttribute('data-has-more') !== '1') return;
 
-        if ('IntersectionObserver' in window) {
-            mobileObserver = new IntersectionObserver(function (entries) {
-                if (entries.some(function (entry) { return entry.isIntersecting; })) {
-                    loadMoreMobile();
-                }
-            }, { rootMargin: '160px' });
-            mobileObserver.observe(loader);
+        if (!('IntersectionObserver' in window)) {
+            loader.innerHTML = '<button type="button" class="btn">' + @json(__('Load more')) + '</button>';
+            return;
         }
+        mobileObserver = new IntersectionObserver(function (entries) {
+            if (entries.some(function (entry) { return entry.isIntersecting; })) {
+                loadMoreMobile();
+            }
+        }, { rootMargin: '160px' });
+        mobileObserver.observe(loader);
     }
 
     function loadMoreMobile() {
@@ -220,13 +224,17 @@
         const nextPage = loader.getAttribute('data-next-page');
         if (!nextPage) return;
 
-        const url = boardUrl({ page: nextPage, append: '1' });
+        // Append the displayed result set, even if the filter sheet has unsaved changes.
+        const url = new URL(window.location.href);
+        url.searchParams.set('page', nextPage);
+        url.searchParams.set('append', '1');
         loader.classList.add('is-fetching');
         appendRequest = $.ajax({
             url: url.toString(),
             dataType: 'json',
             headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' }
         }).done(function (res) {
+            if (!phone() || !loader.isConnected) return;
             if (res && res.html) {
                 list.insertAdjacentHTML('beforeend', res.html);
             }
@@ -246,6 +254,10 @@
                 list.querySelectorAll('.gp-pick-row:enabled').forEach(function (box) { box.checked = true; });
             }
             updateBulkUi();
+            if (hasMore) setupMobileInfiniteScroll();
+        }).fail(function (xhr) {
+            if (xhr.statusText === 'abort') return;
+            loader.innerHTML = '<button type="button" class="btn">' + @json(__('Retry')) + '</button>';
         }).always(function () {
             loader.classList.remove('is-fetching');
             appendRequest = null;
@@ -275,6 +287,8 @@
     function refreshBoard(extra) {
         const host = document.getElementById('gpBoard');
         if (!host) return;
+        clearTimeout(timer);
+        if (mobileObserver) mobileObserver.disconnect();
         if (listRequest) listRequest.abort();
         if (appendRequest) {
             appendRequest.abort();
@@ -290,7 +304,16 @@
             const doc = new DOMParser().parseFromString(html, 'text/html');
             const next = doc.getElementById('gpBoard') || doc.querySelector('#gpBoard');
             const parsed = next || $(html).filter('#gpBoard')[0] || $(html).find('#gpBoard')[0];
-            if (parsed) host.replaceWith(document.importNode(parsed, true));
+            if (!parsed) {
+                setBoardLoading(false);
+                return;
+            }
+            setSheet(false);
+            const range = document.getElementById('gpDateRange');
+            if (range && range._flatpickr) range._flatpickr.destroy();
+            // The mobile sheet lives outside the board while the phone layout is active.
+            $('#elFilterSheet, #elFilterBg').remove();
+            host.replaceWith(document.importNode(parsed, true));
             const clean = new URL(url.toString());
             clean.searchParams.delete('partial');
             clean.searchParams.delete('append');
@@ -306,11 +329,17 @@
         }).fail(function (xhr) {
             setBoardLoading(false);
             if (xhr.statusText === 'abort') return;
+            setupMobileInfiniteScroll();
             if (window.toast) window.toast('Could not load Gate Passes.', 'er');
         });
     }
 
     window.gpRefreshBoard = refreshBoard;
+
+    $(document).on('click', '#gpMobileLoader button', loadMoreMobile);
+    $(document).on('change', '.gp-pgn-desktop [data-page-size]', function () {
+        refreshBoard({ per_page: this.value });
+    });
 
     $(document).on('click', '[data-gp-scope-btn]', function () {
         const nextScope = this.getAttribute('data-gp-scope-btn');
@@ -420,7 +449,11 @@
         if (phone()) {
             document.body.appendChild(sheetBg);
             document.body.appendChild(sheet);
-        } else if (sheetAnchor && sheet.nextElementSibling !== sheetAnchor) {
+        } else if (sheetAnchor && sheet.parentNode !== form) {
+            sheet.classList.remove('open');
+            sheetBg.classList.remove('open');
+            document.body.classList.remove('gp-sheet-open');
+            $('#elFilterOpen').attr('aria-expanded', 'false');
             form.insertBefore(sheet, sheetAnchor);
             form.insertBefore(sheetBg, sheetAnchor);
         }
@@ -445,6 +478,7 @@
     $(document).on('click', '#elFilterClose, #elFilterBg', function () { setSheet(false); });
     window.addEventListener('resize', function () {
         placeSheet();
+        if (!phone() && appendRequest) appendRequest.abort();
         setupMobileInfiniteScroll();
     });
 })(jQuery);

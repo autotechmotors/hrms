@@ -87,6 +87,7 @@
 
     <section class="card el lv" id="gatePassList">
         <form class="tbar el-bar lv-bar gp-tbar" method="get" action="{{ route('gate-passes.index') }}" id="gatePassFilters" data-ajax-filter>
+            <input type="hidden" name="per_page" value="{{ request('per_page', $passes->perPage()) }}">
             <input type="hidden" name="starts_on" id="gpStartsOn" value="{{ $filters['starts_on'] }}">
             <input type="hidden" name="ends_on" id="gpEndsOn" value="{{ $filters['ends_on'] }}">
             <input type="hidden" name="scope" id="gpScopeInput" value="{{ $filters['scope'] }}">
@@ -94,7 +95,7 @@
             <div class="el-find gp-find-row">
                 <div class="sr el-search lv-search gp-search">
                     <span><x-i name="search" /></span>
-                    <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="{{ __('Search employee, ID or GP no…') }}" autocomplete="off">
+                    <input type="search" name="q" value="{{ $filters['q'] }}" placeholder="{{ __('Search name, ID or GP…') }}" autocomplete="off">
                 </div>
                 @if($canSeeOthers)
                     <div class="gp-scope-switch" role="group" aria-label="{{ __('Gate pass scope') }}">
@@ -118,7 +119,7 @@
                 </div>
 
                 <div class="gp-range-wrap" title="{{ __('Select start and end date') }}">
-                    <input class="in gp-range-in" id="gpDateRange" type="text" placeholder="{{ __('Date range') }}" readonly>
+                    <input class="in gp-range-in" id="gpDateRange" aria-label="{{ __('Date range') }}" type="text" placeholder="{{ __('Date range') }}" readonly>
                 </div>
 
                 <select class="in gp-f-sel" name="work_type" data-filter form="gatePassFilters" aria-label="{{ __('Work type') }}">
@@ -165,8 +166,8 @@
                 @endif
 
                 <div class="el-sheet-actions">
-                    <a class="btn el-reset lv-reset" href="{{ route('gate-passes.index') }}" title="{{ __('Reset to today') }}" data-gp-filter>
-                        <x-i name="reset" :size="14" />{{ __('Reset') }}
+                    <a class="btn el-reset lv-reset" href="{{ route('gate-passes.index') }}" aria-label="{{ __('Reset to today') }}" title="{{ __('Reset to today') }}" data-gp-filter>
+                        <x-i name="reset" :size="17" />
                     </a>
                     <button class="btn pr" id="elFilterApply" type="submit" form="gatePassFilters">{{ __('Apply') }}</button>
                 </div>

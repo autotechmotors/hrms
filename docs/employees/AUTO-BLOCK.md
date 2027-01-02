@@ -1,8 +1,8 @@
 # Auto-suspend without in / out
 
-Settings stores the company rule. Off suspends nobody. On turns IN Off (`in_suspended = true`) after the saved number of full days with no in and no out, and that person is blocked on the IN face terminal.
+Settings stores the company rule. Off suspends nobody. On turns IN Off (`in_suspended = true`) after the saved number of calendar dates including today with no IN or OUT, and that person is blocked on the IN face terminal.
 
-The employee form has its own day count. A blank count uses the company number. The count starts on the joining date when there is no punch. A punch day, including a manual M day, is not an empty day. Today is not counted until it is over. Super Admin and HR Admin stay open on the IN device.
+The employee form has its own day count. A blank count uses the company number. The count starts on the joining date when there is no punch. A punch day, including a manual M day, is not an empty day. On 2 January a five-day window includes 29 December through 2 January. Either an IN or an OUT anywhere in this window prevents suspension. Super Admin and HR Admin stay open on the IN device.
 
 Turning IN back On from Employees (`in_suspended = false`) starts that person's count at that moment. In and out from before that time do not count. The scheduled jobs leave that person open until the saved number of full days pass with no later in and no later out. The day the switch was turned On is not an empty day. The minute read of the IN block list does not turn IN back Off during that wait, and it keeps the person allowed on the IN terminal.
 

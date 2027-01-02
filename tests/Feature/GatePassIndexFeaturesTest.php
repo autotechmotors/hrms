@@ -281,17 +281,27 @@ class GatePassIndexFeaturesTest extends TestCase
         $this->assertFalse((bool) $earlyPersonal->fresh()->no_cutoff);
         $this->assertFalse((bool) $hourPersonal->fresh()->no_cutoff);
 
-        // 3) Mobile infinite-scroll JSON append endpoint renders cards chunked cleanly.
-        $this->actingAsScoped($hr)
-            ->getJson(route('gate-passes.index', [
-                'partial' => 1,
-                'append' => 1,
-                'per_page' => 2,
-                'page' => 2,
-            ]))
-            ->assertOk()
+        // Use a supported page size to exercise a real second page.
+        for ($i = 0; $i < 10; $i++) {
+            $copy = $hourPersonal->replicate();
+            $copy->number = 'GP-EXTRA-'.$i;
+            $copy->save();
+        }
+        $params = ['per_page' => 12, 'starts_on' => '2026-11-01', 'ends_on' => '2026-11-30'];
+        $desktop = $this->actingAsScoped($hr)->get(route('gate-passes.index', $params));
+        $desktop->assertOk()->assertSee('gp-pgn-desktop')->assertSee('rel="next"', false);
+        $this->get(route('gate-passes.index', $params + ['partial' => 1]))
+            ->assertOk()->assertDontSee('partial=1', false);
+
+        $chunk = $this->getJson(route('gate-passes.index', $params + [
+            'partial' => 1,
+            'append' => 1,
+            'page' => 2,
+        ]))->assertOk()
             ->assertJsonPath('page', 2)
             ->assertJsonPath('has_more', false)
-            ->assertJsonPath('total', 3);
+            ->assertJsonPath('total', 13);
+        $this->assertSame(1, substr_count($chunk->json('html'), 'data-gp-card='));
+        $this->assertStringContainsString('GP-EARLY-1', $chunk->json('html'));
     }
 }

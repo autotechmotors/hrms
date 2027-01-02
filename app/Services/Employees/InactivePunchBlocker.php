@@ -17,7 +17,7 @@ class InactivePunchBlocker
      */
     public const PROTECTED_ROLES = ['super-admin', 'hr-admin'];
 
-    /** @var array<int, array{at: Carbon, from_punch: bool}>|null */
+    /** @var array<int, Carbon>|null */
     private ?array $activity = null;
 
     public function apply(?int $companyId = null): int
@@ -29,12 +29,30 @@ class InactivePunchBlocker
 
         $blocked = 0;
         $query->get()->each(function (CompanySetting $setting) use (&$blocked): void {
-            $this->candidates($setting)->each(function (Employee $employee) use (&$blocked): void {
-                if ($employee->in_suspended) {
+            $this->candidates($setting)->each(function (Employee $employee) use ($setting, &$blocked): void {
+                // Terminal writes can take time. Do not overwrite a reopen or
+                // attendance received after the batch was first read.
+                $limit = max(1, (int) ($employee->block_inactive_days ?? $setting->block_inactive_days));
+                $start = today()->subDays($limit - 1);
+                $tomorrow = today()->addDay();
+                $changed = Employee::query()
+                    ->whereKey($employee->id)
+                    ->where('in_suspended', false)
+                    ->where('in_opened_at', $employee->in_opened_at)
+                    ->whereDoesntHave('punches', fn ($query) => $query
+                        ->where('punched_at', '>=', $start)
+                        ->where('punched_at', '<', $tomorrow))
+                    ->whereNotExists(AttendanceDay::query()
+                        ->selectRaw('1')
+                        ->whereColumn('employee_id', 'employees.id')
+                        ->where('work_date', '>=', $start->toDateString())
+                        ->where('work_date', '<', $tomorrow->toDateString())
+                        ->where(fn ($query) => $query->whereNotNull('punch_in')->orWhereNotNull('punch_out')))
+                    ->update(['in_suspended' => true, 'in_opened_at' => null]);
+                if (! $changed) {
                     return;
                 }
-                $employee->update(['in_suspended' => true, 'in_opened_at' => null]);
-                app(FaceAccess::class)->syncIn($employee);
+                app(FaceAccess::class)->syncIn($employee->refresh());
                 $blocked++;
             });
         });
@@ -98,44 +116,31 @@ class InactivePunchBlocker
 
     public function idleDays(Employee $employee): int
     {
-        $mark = $this->mark($employee);
-        $today = now()->startOfDay();
-        $anchor = $mark['at']->copy()->startOfDay();
-        if ($anchor->gt($today)) {
-            return 0;
+        // A punch on any of the last N calendar dates, including today, protects IN.
+        $anchor = $this->lastPunchAt($employee)->startOfDay();
+        if ($employee->in_opened_at) {
+            // Preserve the full grace period after a manual reopen, even with a
+            // same-day punch. A later punch extends protection in the usual way.
+            $anchor = $anchor->max($employee->in_opened_at->copy()->startOfDay()->addDay());
         }
 
-        $span = (int) round($anchor->diffInDays($today, true));
-        if ($mark['from_punch']) {
-            return max(0, $span - 1);
-        }
-
-        return $span;
+        return max(0, (int) $anchor->diffInDays(today(), false));
     }
 
     public function lastPunchAt(Employee $employee): Carbon
     {
-        return $this->mark($employee)['at']->copy();
-    }
-
-    /**
-     * @return array{at: Carbon, from_punch: bool}
-     */
-    private function mark(Employee $employee): array
-    {
-        if ($this->activity !== null && array_key_exists($employee->id, $this->activity)) {
-            return [
-                'at' => $this->activity[$employee->id]['at']->copy(),
-                'from_punch' => $this->activity[$employee->id]['from_punch'],
-            ];
+        if (isset($this->activity[$employee->id])) {
+            return $this->activity[$employee->id]->copy();
         }
 
         $punch = AttendancePunch::query()
             ->where('employee_id', $employee->id)
+            ->where('punched_at', '<', today()->addDay())
             ->max('punched_at');
 
         $day = AttendanceDay::query()
             ->where('employee_id', $employee->id)
+            ->where('work_date', '<', today()->addDay()->toDateString())
             ->where(fn ($query) => $query->whereNotNull('punch_in')->orWhereNotNull('punch_out'))
             ->max('work_date');
 
@@ -152,6 +157,7 @@ class InactivePunchBlocker
 
         $punches = AttendancePunch::query()
             ->whereIn('employee_id', $ids)
+            ->where('punched_at', '<', today()->addDay())
             ->selectRaw('employee_id, MAX(punched_at) as punched_at')
             ->groupBy('employee_id')
             ->pluck('punched_at', 'employee_id');
@@ -159,6 +165,7 @@ class InactivePunchBlocker
         $days = AttendanceDay::query()
             ->whereIn('employee_id', $ids)
             ->where(fn ($query) => $query->whereNotNull('punch_in')->orWhereNotNull('punch_out'))
+            ->where('work_date', '<', today()->addDay()->toDateString())
             ->selectRaw('employee_id, MAX(work_date) as work_date')
             ->groupBy('employee_id')
             ->pluck('work_date', 'employee_id');
@@ -172,48 +179,18 @@ class InactivePunchBlocker
         }
     }
 
-    /**
-     * A punch day is not an empty day. With no punch, the joining date is the first empty day.
-     * Today is never counted, because it is not a full day yet.
-     * After a manual open, only an in or out later than that time can start the count.
-     *
-     * @return array{at: Carbon, from_punch: bool}
-     */
-    private function resolveMark(mixed $punch, mixed $day, Employee $employee): array
+    private function resolveMark(mixed $punch, mixed $day, Employee $employee): Carbon
     {
-        $opened = $employee->in_opened_at ? Carbon::parse($employee->in_opened_at) : null;
-        $punchAt = $punch ? Carbon::parse($punch) : null;
-        $dayAt = $day ? Carbon::parse($day)->endOfDay() : null;
-        if ($opened) {
-            if ($punchAt && $punchAt->lte($opened)) {
-                $punchAt = null;
-            }
-            if ($dayAt && $dayAt->lte($opened)) {
-                $dayAt = null;
-            }
+        $latest = $punch ? Carbon::parse($punch) : null;
+        if ($day) {
+            $manual = Carbon::parse($day)->endOfDay();
+            $latest = $latest ? $latest->max($manual) : $manual;
+        }
+        if ($employee->in_opened_at) {
+            return $latest ? $latest->max($employee->in_opened_at) : $employee->in_opened_at->copy();
         }
 
-        $dates = array_filter([$punchAt, $dayAt]);
-        if ($dates !== []) {
-            return [
-                'at' => collect($dates)->reduce(
-                    fn (?Carbon $best, Carbon $date) => $best && $best->gt($date) ? $best : $date
-                ),
-                'from_punch' => true,
-            ];
-        }
-
-        if ($opened) {
-            return [
-                'at' => $opened->copy(),
-                'from_punch' => true,
-            ];
-        }
-
-        return [
-            'at' => Carbon::parse($employee->joining_date ?? $employee->created_at)->startOfDay(),
-            'from_punch' => false,
-        ];
+        return $latest ?? Carbon::parse($employee->joining_date ?? $employee->created_at)->startOfDay();
     }
 
     /**

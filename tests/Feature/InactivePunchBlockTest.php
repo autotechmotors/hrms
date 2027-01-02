@@ -107,7 +107,7 @@ class InactivePunchBlockTest extends TestCase
         $this->assertFalse($employee->fresh()->in_suspended);
     }
 
-    public function test_two_full_empty_days_follow_the_saved_setting(): void
+    public function test_two_calendar_days_include_today(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-11-18 10:15:00', 'Asia/Kolkata'));
         Cache::flush();
@@ -131,7 +131,7 @@ class InactivePunchBlockTest extends TestCase
         $oneDay->update(['joining_date' => '2026-01-01']);
         AttendancePunch::query()->create([
             'employee_id' => $oneDay->id,
-            'punched_at' => '2026-11-16 09:00:00',
+            'punched_at' => '2026-11-17 09:00:00',
             'direction' => 'in',
             'external_key' => 'st4-mid',
         ]);
@@ -167,6 +167,90 @@ class InactivePunchBlockTest extends TestCase
             ->assertSuccessful();
 
         Carbon::setTestNow();
+    }
+
+    public function test_five_calendar_dates_across_new_year_protect_either_direction_and_never_change_out(): void
+    {
+        Carbon::setTestNow('2027-01-02 12:00:00');
+        Cache::flush();
+        $org = $this->makeCompany('JAN');
+        CompanySetting::forCompany($org['company']->id)->update([
+            'block_inactive_enabled' => true,
+            'block_inactive_days' => 5,
+        ]);
+
+        $people = [];
+        foreach (['in', 'out'] as $direction) {
+            $active = $this->makeEmployee($org, 'A'.$direction);
+            $active->update(['joining_date' => '2026-01-01', 'out_door_closed' => false]);
+            AttendancePunch::query()->create([
+                'employee_id' => $active->id,
+                'punched_at' => '2026-12-29 00:00:00',
+                'direction' => $direction,
+                'external_key' => 'jan-'.$direction,
+            ]);
+            $people[] = $active;
+        }
+
+        $manual = $this->makeEmployee($org, 'MOUT');
+        $manual->update(['joining_date' => '2026-01-01', 'out_door_closed' => false]);
+        AttendanceDay::query()->create([
+            'employee_id' => $manual->id,
+            'work_date' => '2027-01-02',
+            'punch_out' => '09:00:00',
+            'status' => 'present',
+            'source' => 'manual',
+        ]);
+        $people[] = $manual;
+        $idle = $this->makeEmployee($org, 'IDLE');
+        $idle->update(['joining_date' => '2026-01-01', 'out_door_closed' => false]);
+        AttendancePunch::query()->create([
+            'employee_id' => $idle->id,
+            'punched_at' => '2026-12-28 23:59:59',
+            'direction' => 'out',
+            'external_key' => 'jan-old',
+        ]);
+
+        $this->artisan('employees:block-inactive')->assertSuccessful();
+        foreach ($people as $person) {
+            $this->assertFalse($person->refresh()->in_suspended);
+            $this->assertFalse($person->out_door_closed);
+        }
+        $this->assertTrue($idle->refresh()->in_suspended);
+        $this->assertFalse($idle->out_door_closed);
+        $this->assertFalse($idle->is_blocked);
+    }
+
+    public function test_reopen_or_out_received_during_device_sync_prevents_stale_suspension(): void
+    {
+        $org = $this->makeCompany('RACE');
+        CompanySetting::forCompany($org['company']->id)->update([
+            'block_inactive_enabled' => true,
+            'block_inactive_days' => 5,
+        ]);
+        $people = [];
+        foreach (['A', 'B', 'C'] as $code) {
+            $people[$code] = $this->makeEmployee($org, $code);
+            $people[$code]->update(['first_name' => $code, 'joining_date' => today()->subDays(10)]);
+        }
+
+        $this->mock(FaceAccess::class, function ($mock) use ($people): void {
+            $mock->shouldReceive('syncIn')->once()->andReturnUsing(function () use ($people): void {
+                $people['B']->update(['in_opened_at' => now()]);
+                AttendancePunch::query()->create([
+                    'employee_id' => $people['C']->id,
+                    'punched_at' => now(),
+                    'direction' => 'out',
+                    'external_key' => 'during-sync',
+                ]);
+            });
+        });
+
+        $this->assertSame(1, app(InactivePunchBlocker::class)->apply($org['company']->id));
+        $this->assertTrue($people['A']->refresh()->in_suspended);
+        $this->assertFalse($people['B']->refresh()->in_suspended);
+        $this->assertNotNull($people['B']->in_opened_at);
+        $this->assertFalse($people['C']->refresh()->in_suspended);
     }
 
     public function test_command_blocks_nobody_when_the_rule_is_off(): void

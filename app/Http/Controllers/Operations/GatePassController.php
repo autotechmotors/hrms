@@ -55,7 +55,7 @@ class GatePassController extends Controller
             ])
             ->latest('id')
             ->paginate(\App\Support\PageSize::resolve($request, 20))
-            ->withQueryString();
+            ->appends($request->except('page', 'partial', 'append'));
 
         $canDecide = $user->hasPermission('gate_passes.approve')
             || $user->hasPermission('gate_passes.reject')
