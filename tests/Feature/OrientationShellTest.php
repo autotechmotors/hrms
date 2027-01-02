@@ -23,8 +23,11 @@ class OrientationShellTest extends TestCase
             ->assertSee('data-shell', false)
             ->assertSee('class="sb"', false)
             ->assertSee('class="tabbar"', false)
-            ->assertSee('assets/css/app.css?v=262', false)
-            ->assertSee('assets/js/app.js?v=187', false);
+            ->assertSee('assets/css/app.css?v=263', false)
+            ->assertSee('assets/js/app.js?v=187', false)
+            ->assertSee('assets/js/mobile-shell.js', false)
+            ->assertSee('id="mobileRefresh"', false)
+            ->assertSee('id="mobileLoading"', false);
     }
 
     public function test_mobile_tabs_and_more_are_distinct_and_follow_permissions(): void

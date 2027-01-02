@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="{{ asset('assets/vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/select2/select2.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/flatpickr/flatpickr.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=262">
+    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=263">
     @stack('styles')
     <script>
         (function () {
@@ -110,6 +110,12 @@
         @endforeach
     </nav>
 
+    <div id="mobileLoading" hidden role="status" aria-live="polite" data-home="{{ route('dashboard', [], false) }}">
+        <span class="visually-hidden">{{ __('Loading…') }}</span>
+        <div class="ms-preview" aria-hidden="true"></div>
+    </div>
+    <div id="mobileRefresh" hidden aria-hidden="true"><x-i name="reset" :size="23" /></div>
+
     @include('partials.pwa-install')
     <div class="toast-host" id="toastHost" aria-live="polite" aria-relevant="additions"></div>
     @php
@@ -148,6 +154,7 @@
     <script src="{{ asset('assets/vendor/flatpickr/flatpickr.min.js') }}"></script>
     <script src="{{ asset('assets/vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
     <script src="{{ asset('assets/js/app.js') }}?v=187"></script>
+    <script defer src="{{ asset('assets/js/mobile-shell.js') }}?v=1"></script>
     @stack('scripts')
 </body>
 </html>
