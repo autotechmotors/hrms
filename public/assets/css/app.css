@@ -24021,7 +24021,12 @@ html[data-theme="dark"] .sg-self-kpi {
   display: block;
   height: 100%;
   width: 0;
-  background: var(--ac, #c81e1e)
+  background: var(--ac, #c81e1e);
+  transition: width .2s ease;
+}
+
+.st-sess-progress {
+  margin-top: 2px;
 }
 
 /* ==== Gate Pass Requested By & Approved / Decided By Audit Cells ==== */

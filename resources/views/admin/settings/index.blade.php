@@ -226,15 +226,22 @@
                     </div>
                 </section>
                 <section class="card st-stat" id="stSessionsCard">
-                    <small>{{ __('Attendance sessions') }}</small>
-                    <b>{{ __('Rebuild from saved punches') }}</b>
-                    <span>{{ __('Builds IN to OUT sessions for old dates. Every session counts on the date of its IN, and time after the shift is overtime. Punches are never removed. Hand-edited days keep their times.') }}</span>
+                    <small>{{ __('Attendance & worked time') }}</small>
+                    <b>{{ __('Rebuild & fix worked time') }}</b>
+                    <span>{{ __('Checks all employees for each date in range, uses each visit\'s last OUT punch, fixes unclosed/gate-pass outings, and recalculates worked minutes and status. Punches are never deleted; manual clock edits stay.') }}</span>
                     <div class="st-act" style="margin-top:12px;display:grid;gap:8px">
                         <label for="stSessFrom" style="margin:0">{{ __('From') }}</label>
-                        <input id="stSessFrom" class="form-control" type="date" value="{{ now()->subDays(30)->toDateString() }}" max="{{ now()->toDateString() }}">
+                        <input id="stSessFrom" class="form-control" type="date" value="{{ now()->subMonthNoOverflow()->startOfMonth()->toDateString() }}" max="{{ now()->toDateString() }}">
                         <label for="stSessTo" style="margin:0">{{ __('To') }}</label>
                         <input id="stSessTo" class="form-control" type="date" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}">
-                        <button class="btn pr" type="button" id="stSessionsBtn" data-url="{{ route('settings.rebuild-sessions') }}">{{ __('Rebuild sessions') }}</button>
+                        <label class="lv-check" style="margin-top:2px;font-size:12.5px">
+                            <input type="checkbox" id="stSessFillMissing" value="1" checked>
+                            <span>{{ __('Also fulfill missing days for active employees') }}</span>
+                        </label>
+                        <button class="btn pr" type="button" id="stSessionsBtn" data-url="{{ route('settings.rebuild-sessions') }}">{{ __('Rebuild & fix worked time') }}</button>
+                        <div class="st-sess-progress" id="stSessionsProgress" hidden>
+                            <div class="st-out-lock-bar"><span id="stSessionsBar"></span></div>
+                        </div>
                         <small id="stSessionsNote" class="text-muted" aria-live="polite"></small>
                     </div>
                 </section>
@@ -519,32 +526,61 @@
             const sessBtn = document.getElementById('stSessionsBtn');
             if (sessBtn && window.jQuery) {
                 const note = document.getElementById('stSessionsNote');
+                const prog = document.getElementById('stSessionsProgress');
+                const progBar = document.getElementById('stSessionsBar');
+                const fillBox = document.getElementById('stSessFillMissing');
                 const original = sessBtn.textContent;
                 const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                const formatHours = (mins) => {
+                    const m = Math.max(0, Number(mins || 0));
+                    const h = Math.floor(m / 60);
+                    const r = m % 60;
+                    return h + 'h ' + String(r).padStart(2, '0') + 'm';
+                };
                 const run = (days, index, totals) => {
                     if (index >= days.length) {
                         sessBtn.disabled = false;
                         sessBtn.textContent = original;
-                        note.textContent = '';
-                        window.toast(@json(__('Sessions rebuilt:')) + ' ' + totals.sessions + ' ' + @json(__('sessions for')) + ' ' + totals.employees + ' ' + @json(__('employee days.')), 'ok');
+                        if (progBar) progBar.style.width = '100%';
+                        const summary = @json(__('Completed:')) + ' '
+                            + totals.employees + ' ' + @json(__('checked')) + ', '
+                            + totals.fixed + ' ' + @json(__('fixed')) + ', '
+                            + totals.filled + ' ' + @json(__('filled')) + ', '
+                            + totals.sessions + ' ' + @json(__('sessions')) + ' ('
+                            + formatHours(totals.workedMinutes) + ' ' + @json(__('worked')) + ').';
+                        if (note) note.textContent = summary;
+                        window.toast(summary, 'ok');
                         return;
                     }
-                    note.textContent = days[index] + ' (' + (index + 1) + '/' + days.length + ')';
+                    if (prog) prog.hidden = false;
+                    if (progBar) progBar.style.width = Math.max(4, Math.round((index / days.length) * 100)) + '%';
+                    if (note) {
+                        note.textContent = days[index] + ' (' + (index + 1) + '/' + days.length + ') · '
+                            + totals.fixed + ' ' + @json(__('fixed')) + ' · '
+                            + totals.sessions + ' ' + @json(__('sessions'));
+                    }
                     window.jQuery.ajax({
                         url: sessBtn.dataset.url,
                         type: 'POST',
                         dataType: 'json',
-                        data: {date: days[index]},
+                        data: {
+                            date: days[index],
+                            fill_missing: fillBox && fillBox.checked ? 1 : 0
+                        },
                         headers: {'X-CSRF-TOKEN': csrf, 'Accept': 'application/json'},
                         success(res) {
                             totals.employees += Number(res.employees || 0);
+                            totals.fixed += Number(res.fixed || 0);
+                            totals.filled += Number(res.filled || 0);
                             totals.sessions += Number(res.sessions || 0);
+                            totals.workedMinutes += Number(res.worked_minutes || 0);
                             run(days, index + 1, totals);
                         },
                         error(xhr) {
                             sessBtn.disabled = false;
                             sessBtn.textContent = original;
-                            note.textContent = '';
+                            if (prog) prog.hidden = true;
+                            if (note) note.textContent = '';
                             window.toast((xhr.responseJSON && xhr.responseJSON.message) || @json(__('Could not rebuild sessions.')) + ' ' + days[index], 'er');
                         }
                     });
@@ -639,13 +675,14 @@
                         return;
                     }
                     window.askConfirm(
-                        @json(__('Rebuild sessions from the saved punches for the chosen dates? No punch is removed.')),
-                        {label: @json(__('Rebuild'))}
+                        @json(__('Check and rebuild sessions & recalculate worked time for all employees across the selected date range? No punch is removed.')),
+                        {label: @json(__('Rebuild & fix'))}
                     ).then((ok) => {
                         if (!ok) return;
                         sessBtn.disabled = true;
-                        sessBtn.textContent = @json(__('Rebuilding...'));
-                        run(days, 0, {employees: 0, sessions: 0});
+                        sessBtn.textContent = @json(__('Checking & fixing...'));
+                        if (progBar) progBar.style.width = '4%';
+                        run(days, 0, {employees: 0, fixed: 0, filled: 0, sessions: 0, workedMinutes: 0});
                     });
                 });
             }

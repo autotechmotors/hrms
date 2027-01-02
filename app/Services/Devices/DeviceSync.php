@@ -532,9 +532,9 @@ class DeviceSync
      * Punches are never deleted. Hand-typed clocks stay. An empty Calculate absent unlocks.
      * If the day before is still open, that day is rebuilt first so a late OUT can close it.
      */
-    public function rebuildDay(Employee $employee, Carbon $date): void
+    public function rebuildDay(Employee $employee, Carbon $date, bool $syncTerminal = false): void
     {
-        $this->applyPunchDay($employee, $date->copy()->timezone('Asia/Kolkata')->startOfDay());
+        $this->applyPunchDay($employee, $date->copy()->timezone('Asia/Kolkata')->startOfDay(), $syncTerminal);
     }
 
     /**
@@ -674,6 +674,51 @@ class DeviceSync
                 $jobs[$key] = [(int) $row->employee_id, $row->work_date->toDateString()];
             });
 
+        $latestOutByDay = DB::table('attendance_punches')
+            ->selectRaw("employee_id, DATE(punched_at) as work_date, MAX(CASE WHEN direction = 'out' THEN punched_at END) as max_out_at, MAX(CASE WHEN direction = 'in' THEN punched_at END) as max_in_at")
+            ->whereIn('employee_id', $ids->all())
+            ->whereNull('gate_pass_id')
+            ->where('punched_at', '>=', $fromDay->toDateTimeString())
+            ->where('punched_at', '<', $toDay->copy()->addDay()->toDateTimeString())
+            ->groupByRaw('employee_id, DATE(punched_at)')
+            ->get();
+
+        if ($latestOutByDay->isNotEmpty()) {
+            $deviceSessions = AttendanceSession::query()
+                ->whereIn('employee_id', $ids)
+                ->whereDate('work_date', '>=', $fromDay->toDateString())
+                ->whereDate('work_date', '<=', $toDay->toDateString())
+                ->where('source', 'device')
+                ->whereNotNull('out_at')
+                ->orderBy('in_at')
+                ->get(['employee_id', 'work_date', 'out_at'])
+                ->groupBy(fn (AttendanceSession $row) => $row->employee_id.'|'.$row->work_date->toDateString());
+
+            foreach ($latestOutByDay as $row) {
+                if (! $row->max_out_at) {
+                    continue;
+                }
+                $key = $row->employee_id.'|'.$row->work_date;
+                $daySessions = $deviceSessions->get($key);
+                if (! $daySessions || $daySessions->isEmpty()) {
+                    continue;
+                }
+                $lastSession = $daySessions->last();
+                if (! $lastSession?->out_at) {
+                    continue;
+                }
+                $lastOutTs = $lastSession->out_at->getTimestamp();
+                $maxOutTs = Carbon::parse($row->max_out_at, 'Asia/Kolkata')->getTimestamp();
+                if (($maxOutTs - $lastOutTs) < self::SAME_VISIT_SECONDS) {
+                    continue;
+                }
+                if ($row->max_in_at && Carbon::parse($row->max_in_at, 'Asia/Kolkata')->getTimestamp() > $lastOutTs) {
+                    continue;
+                }
+                $jobs[$key] = [(int) $row->employee_id, (string) $row->work_date];
+            }
+        }
+
         if ($jobs === []) {
             return 0;
         }
@@ -696,22 +741,25 @@ class DeviceSync
         return $done;
     }
 
-    private function applyPunchDay(Employee $employee, Carbon $start): void
+    private function applyPunchDay(Employee $employee, Carbon $start, bool $syncTerminal = true): void
     {
         $before = $start->copy()->subDay();
         $open = AttendanceDay::query()
             ->where('employee_id', $employee->id)
             ->whereDate('work_date', $before->toDateString())
             ->whereNotNull('punch_in')
-            ->whereNull('punch_out')
+            ->where(function ($query): void {
+                $query->whereNull('punch_out')
+                    ->orWhere('punch_in', '>=', '17:00:00');
+            })
             ->exists();
         if ($open) {
-            $this->applyDay($employee, $before);
+            $this->applyDay($employee, $before, $syncTerminal);
         }
-        $this->applyDay($employee, $start);
+        $this->applyDay($employee, $start, $syncTerminal);
     }
 
-    private function applyDay($employee, Carbon $date): void
+    private function applyDay($employee, Carbon $date, bool $syncTerminal = true): void
     {
         $start = $date->copy()->timezone('Asia/Kolkata')->startOfDay();
         $kept = AttendanceDay::query()
@@ -721,7 +769,9 @@ class DeviceSync
         // Hand-typed times stay. An empty Calculate "manual" absent must not block later punches.
         if ($kept?->source === 'manual' && $this->manualClocksLocked($kept)) {
             $this->calculator->recalculate($employee, $date);
-            $this->syncFace($employee);
+            if ($syncTerminal) {
+                $this->syncFace($employee);
+            }
 
             return;
         }
@@ -744,7 +794,9 @@ class DeviceSync
             'status' => $day->status ?: 'absent',
         ])->save();
         $this->calculator->recalculate($employee, $date);
-        $this->syncFace($employee);
+        if ($syncTerminal) {
+            $this->syncFace($employee);
+        }
     }
 
     private function syncFace($employee): void

@@ -4,13 +4,16 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operations\Concerns\UsesWorkspace;
+use App\Models\AttendanceDay;
 use App\Models\AttendancePunch;
 use App\Models\AttendanceRule;
 use App\Models\AttendanceSession;
 use App\Models\CompanySetting;
 use App\Models\Employee;
+use App\Models\GatePass;
 use App\Services\Devices\DeviceSync;
 use App\Services\Devices\HikvisionAttendance;
+use App\Services\Operations\AttendanceCalculator;
 use Carbon\Carbon;
 use App\Services\Devices\OutLockPause;
 use App\Services\Employees\EmployeeLoginService;
@@ -317,42 +320,116 @@ class SettingController extends Controller
     }
 
     /**
-     * Build the IN-date sessions for one date from punches that are already saved.
-     * The page calls this once per date, oldest first. Punches are never removed.
+     * Build the IN-date sessions for one date from saved punches, check existing day/pass rows,
+     * update each session to use its last OUT punch, and recalculate worked time & status.
      */
-    public function rebuildSessions(Request $request, DeviceSync $sync): JsonResponse
+    public function rebuildSessions(Request $request, DeviceSync $sync, AttendanceCalculator $calculator): JsonResponse
     {
         abort_unless($request->user()->hasPermission('settings.manage'), 403);
 
-        $data = $request->validate(['date' => ['required', 'date']]);
+        $data = $request->validate([
+            'date' => ['required', 'date'],
+            'fill_missing' => ['sometimes', 'boolean'],
+        ]);
         $date = Carbon::parse($data['date'], 'Asia/Kolkata')->startOfDay();
         abort_if($date->isFuture(), 422, 'Pick a date that is not in the future.');
+        set_time_limit(120);
 
-        $ids = AttendancePunch::query()
+        $companyId = $this->companyId();
+        $workDate = $date->toDateString();
+
+        $before = AttendanceDay::query()
+            ->whereDate('work_date', $workDate)
+            ->whereIn('employee_id', Employee::query()->where('company_id', $companyId)->select('id'))
+            ->get(['employee_id', 'punch_in', 'punch_out', 'minutes_worked', 'status'])
+            ->keyBy('employee_id');
+
+        $punchIds = AttendancePunch::query()
             ->where('punched_at', '>=', $date)
             ->where('punched_at', '<', $date->copy()->addDay())
             ->distinct()
             ->pluck('employee_id');
+        $dayIds = AttendanceDay::query()
+            ->whereDate('work_date', $workDate)
+            ->distinct()
+            ->pluck('employee_id');
+        $sessionIds = AttendanceSession::query()
+            ->whereDate('work_date', $workDate)
+            ->distinct()
+            ->pluck('employee_id');
+        $passIds = GatePass::query()
+            ->whereDate('date', $workDate)
+            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+            ->distinct()
+            ->pluck('employee_id');
+
+        $ids = $punchIds->merge($dayIds)->merge($sessionIds)->merge($passIds)->unique()->values();
 
         $done = 0;
-        Employee::query()
-            ->where('company_id', $this->companyId())
-            ->whereIn('id', $ids)
-            ->orderBy('id')
-            ->each(function (Employee $employee) use ($sync, $date, &$done): void {
-                $sync->rebuildDay($employee, $date);
-                $done++;
-            });
+        if ($ids->isNotEmpty()) {
+            Employee::query()
+                ->where('company_id', $companyId)
+                ->whereIn('id', $ids)
+                ->orderBy('id')
+                ->each(function (Employee $employee) use ($sync, $date, &$done): void {
+                    $sync->rebuildDay($employee, $date);
+                    $done++;
+                });
+        }
+
+        $filled = 0;
+        if ($request->boolean('fill_missing')) {
+            $haveIds = AttendanceDay::query()
+                ->whereDate('work_date', $workDate)
+                ->whereIn('employee_id', Employee::query()->where('company_id', $companyId)->select('id'))
+                ->pluck('employee_id');
+
+            $this->activeEmployees()
+                ->whereNotIn('id', $haveIds)
+                ->where(function ($query) use ($workDate): void {
+                    $query->whereNull('joining_date')
+                        ->orWhereDate('joining_date', '<=', $workDate);
+                })
+                ->orderBy('id')
+                ->each(function (Employee $employee) use ($calculator, $date, &$filled): void {
+                    $calculator->recalculate($employee, $date, false);
+                    $filled++;
+                });
+        }
+
+        Cache::forget('devices.reapply-stamp');
+
+        $after = AttendanceDay::query()
+            ->whereDate('work_date', $workDate)
+            ->whereIn('employee_id', Employee::query()->where('company_id', $companyId)->select('id'))
+            ->get(['employee_id', 'punch_in', 'punch_out', 'minutes_worked', 'status']);
+
+        $fixed = 0;
+        foreach ($after as $row) {
+            $prev = $before->get($row->employee_id);
+            if (! $prev) {
+                continue;
+            }
+            if ((string) $prev->punch_in !== (string) $row->punch_in
+                || (string) $prev->punch_out !== (string) $row->punch_out
+                || (int) $prev->minutes_worked !== (int) $row->minutes_worked
+                || (string) $prev->status !== (string) $row->status) {
+                $fixed++;
+            }
+        }
 
         $sessions = AttendanceSession::query()
-            ->whereDate('work_date', $date->toDateString())
-            ->whereIn('employee_id', Employee::query()->where('company_id', $this->companyId())->select('id'))
+            ->whereDate('work_date', $workDate)
+            ->whereIn('employee_id', Employee::query()->where('company_id', $companyId)->select('id'))
             ->count();
 
         return response()->json([
-            'date' => $date->toDateString(),
+            'date' => $workDate,
             'employees' => $done,
+            'filled' => $filled,
+            'fixed' => $fixed,
             'sessions' => $sessions,
+            'worked_minutes' => (int) $after->sum('minutes_worked'),
         ]);
     }
 

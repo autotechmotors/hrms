@@ -33,6 +33,9 @@ class AttendanceCalculator
                 'employee_id' => $employee->id,
                 'work_date' => $date->toDateString(),
             ]);
+        $wasExisting = $day->exists;
+        $previousStatus = $day->status;
+        $previousHasIn = filled($day->punch_in);
         $roster = ShiftRoster::query()->where('employee_id', $employee->id)->whereDate('work_date', $date)->first();
         $holidayCandidates = Holiday::query()
             ->where('company_id', $employee->company_id)
@@ -65,7 +68,7 @@ class AttendanceCalculator
         if ($in && ! $out && $open?->out_at && ! $officeStillOut && ! $passStillOpen) {
             $out = $open->out_at->copy()->timezone('Asia/Kolkata');
         }
-        if ($in && $out && $out->lessThanOrEqualTo($in)) {
+        if ($in && $out && ($out->lessThan($in) || ($day->source === 'manual' && $out->equalTo($in)))) {
             $out = $out->copy()->addDay();
         }
         $leftAt = ($officeStillOut && $open?->out_at)
@@ -173,7 +176,11 @@ class AttendanceCalculator
             'remarks' => $remarks,
         ])->save();
 
-        if ($propagateSandwich) {
+        $sandwichImpacted = ! $wasExisting
+            || $previousStatus !== $status
+            || $previousHasIn !== filled($day->punch_in);
+
+        if ($propagateSandwich && $sandwichImpacted) {
             $this->propagateAdjacentHolidays($employee, $date);
         }
 

@@ -251,6 +251,7 @@ class AttendanceController extends Controller
         $data = $request->validate(['work_date' => ['required', 'date']]);
         $date = Carbon::parse($data['work_date'])->startOfDay();
         $ids = $this->activeEmployees()->pluck('id');
+        app(DeviceSync::class)->healStuckDays($ids, $date, $date);
         $this->ensureOpenDate($date, $ids, false);
         Employee::query()->whereIn('id', $ids)->orderBy('id')->each(
             fn (Employee $employee) => $calculator->recalculate($employee, $date)
@@ -1368,9 +1369,10 @@ class AttendanceController extends Controller
         $personalCut = $this->personalCutMinutesForDay($employee, $date, $dayPasses);
         $closedMinutes = (int) $closed->sum('minutes');
 
-        // Reconcile un-rebuilt second session when a gate-pass-tagged final OUT occurred after Session 1 returned.
+        // Reconcile un-rebuilt second session or trailing OUT punch when final OUT occurred after Session 1.
         if ($closed->count() === 1 && $resolvedOut !== null && $closed->first()['out'] instanceof Carbon) {
             $firstOut = $closed->first()['out']->copy()->timezone('Asia/Kolkata');
+            $nextInPunch = null;
             if ($resolvedOut->greaterThan($firstOut) && $punches !== null) {
                 $nextInPunch = $punches->first(function (AttendancePunch $punch) use ($firstOut): bool {
                     $at = $punch->punched_at?->copy()->timezone('Asia/Kolkata');
@@ -1386,6 +1388,10 @@ class AttendanceController extends Controller
                         return $closedMinutes + (int) round($nextIn->diffInMinutes($resolvedOut, true));
                     }
                 }
+            }
+
+            if ($day?->source !== 'manual' && $inAt !== null && $resolvedOut->greaterThan($firstOut) && $nextInPunch === null) {
+                return max(0, (int) round($inAt->diffInMinutes($resolvedOut, true)) - $personalCut);
             }
 
             if ($day !== null && $day->minutes_worked !== null && (int) $day->minutes_worked > 0 && $day->minutes_personal > 0 && $personalCut > 0) {

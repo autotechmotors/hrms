@@ -157,6 +157,7 @@ class AttendanceSessions
             }
         };
 
+        $lastClosedIndex = null;
         $lastClosedOut = null;
         $lastClosedInDate = null;
 
@@ -169,6 +170,7 @@ class AttendanceSessions
             // Plant IN doors are often role "both". Same stale edge as IN so a next-day entry is not swallowed.
             $onlyBoth = $roles->isNotEmpty() && $roles->every(fn ($role) => $role === Device::ROLE_BOTH);
             $entryDoor = $onlyIn || $onlyBoth;
+            $isExplicitOut = $onlyOut || ($roles->every(fn ($role) => $role === null) && $group->every(fn (AttendancePunch $punch) => $punch->direction === 'out'));
             $onDate = $at->toDateString() === $date;
 
             $stale = false;
@@ -188,6 +190,7 @@ class AttendanceSessions
             if ($isOut) {
                 $session = $this->close($active, $at, $cluster['punches']);
                 $sessions[] = $session;
+                $lastClosedIndex = count($sessions) - 1;
                 $note($active['punches'], 'in', $active['in']->toDateString() === $date);
                 $note($cluster['punches'], 'out', $at->toDateString() === $date || $session['date'] === $date);
                 $lastClosedInDate = $session['date'];
@@ -197,8 +200,17 @@ class AttendanceSessions
                 continue;
             }
 
-            if ($onlyOut) {
-                // An OUT with no active session is an orphan. It starts nothing.
+            if ($onlyOut || ($active === null && $isExplicitOut)) {
+                if ($active === null && $lastClosedIndex !== null && $this->shouldExtendClosedSession($employee, $sessions[$lastClosedIndex], $at)) {
+                    $sessions[$lastClosedIndex] = $this->extendClosed($sessions[$lastClosedIndex], $at, $cluster['punches']);
+                    $note($cluster['punches'], 'out', $at->toDateString() === $date || $sessions[$lastClosedIndex]['date'] === $date);
+                    $lastClosedOut = $at->copy();
+                    $lastClosedInDate = $sessions[$lastClosedIndex]['date'];
+
+                    continue;
+                }
+
+                // An OUT with no active or extendable session is an orphan. It starts nothing.
                 $note($cluster['punches'], 'out', $onDate);
 
                 continue;
@@ -232,6 +244,7 @@ class AttendanceSessions
                 );
             }
             $active = ['in' => $at->copy(), 'punches' => $cluster['punches'], 'in_punch_id' => $cluster['punches'][0]->id];
+            $lastClosedIndex = null;
             $lastClosedOut = null;
             $lastClosedInDate = null;
         }
@@ -266,8 +279,8 @@ class AttendanceSessions
     }
 
     /**
-     * An approved early-leave let-out with no return is that date's Out.
-     * Return-pass punches stay inside the session and do not close it.
+     * An approved early-leave let-out (or expired personal outing) with no return is that date's Out.
+     * Return-pass punches stay inside the session while still active and do not close it.
      *
      * @param  list<array<string, mixed>>  $sessions
      * @return list<array<string, mixed>>
@@ -280,15 +293,19 @@ class AttendanceSessions
 
         $lastIndex = array_key_last($sessions);
         $last = $sessions[$lastIndex];
-        if (($last['out'] ?? null) !== null) {
-            return $sessions;
-        }
 
         $pass = GatePass::query()
             ->where('employee_id', $employee->id)
             ->whereDate('date', $day->toDateString())
-            ->where('is_early_leave', true)
-            ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED])
+            ->where(function ($query): void {
+                $query->where(function ($early): void {
+                    $early->where('is_early_leave', true)
+                        ->whereIn('status', [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED]);
+                })->orWhere(function ($expired): void {
+                    $expired->where('work_type', '!=', GatePass::WORK_OFFICE)
+                        ->where('status', GatePass::STATUS_EXPIRED);
+                });
+            })
             ->whereNotNull('out_at')
             ->whereNull('in_at')
             ->orderByDesc('out_at')
@@ -299,6 +316,10 @@ class AttendanceSessions
 
         $out = $pass->out_at->copy()->timezone(self::ZONE);
         if ($out->lessThanOrEqualTo($last['in'])) {
+            return $sessions;
+        }
+
+        if (($last['out'] ?? null) !== null && $out->lessThanOrEqualTo($last['out'])) {
             return $sessions;
         }
 
@@ -445,6 +466,49 @@ class AttendanceSessions
             'in_punch_id' => $active['in_punch_id'],
             'out_punch_id' => $outPunches[0]->id,
         ];
+    }
+
+    /**
+     * Consecutive OUT clusters after a closed session (with no intervening IN) replace
+     * the session's OUT with the later cluster when inside the same workday span or evening night shift.
+     *
+     * @param  array<string, mixed>  $closed
+     */
+    protected function shouldExtendClosedSession(Employee $employee, array $closed, Carbon $at): bool
+    {
+        $prevOut = $closed['out'] ?? null;
+        $prevIn = $closed['in'] ?? null;
+        if (! $prevOut instanceof Carbon || ! $prevIn instanceof Carbon) {
+            return false;
+        }
+        if ($at->lessThanOrEqualTo($prevOut)) {
+            return false;
+        }
+        if ($at->greaterThanOrEqualTo($prevIn->copy()->addHours(self::MAX_SESSION_HOURS))) {
+            return false;
+        }
+
+        $prevWorkDate = $this->hours->workDateFor($employee, $prevIn)->toDateString();
+        if ($this->hours->workDateFor($employee, $at)->toDateString() === $prevWorkDate) {
+            return true;
+        }
+
+        return $prevIn->hour >= 17
+            && $at->lessThan($prevIn->copy()->startOfDay()->addDay()->setTime(12, 0));
+    }
+
+    /**
+     * @param  array<string, mixed>  $closed
+     * @param  list<AttendancePunch>  $outPunches
+     * @return array<string, mixed>
+     */
+    protected function extendClosed(array $closed, Carbon $out, array $outPunches): array
+    {
+        $closed['out'] = $out->copy();
+        $closed['minutes'] = max(0, (int) round($closed['in']->diffInMinutes($out, true)));
+        $closed['out_punch_id'] = $outPunches[0]->id;
+
+        return $closed;
     }
 
     /**
@@ -634,7 +698,7 @@ class AttendanceSessions
         $out = null;
         if ($day->punch_out !== null && $day->punch_out !== '') {
             $out = Carbon::parse($key.' '.$this->clock($day->punch_out), self::ZONE);
-            if ($out->lessThanOrEqualTo($in)) {
+            if ($out->lessThan($in) || ($day->source === 'manual' && $out->equalTo($in))) {
                 $out->addDay();
             }
         }

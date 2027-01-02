@@ -190,15 +190,16 @@ class AttendanceSessionsTest extends TestCase
         $this->assertSame(540, (int) $sessions->first()->minutes);
     }
 
-    public function test_a_duplicate_out_is_ignored(): void
+    public function test_a_later_out_without_intervening_in_extends_session_to_last_out(): void
     {
         $employee = $this->makeEmployee($this->org, 'DO1');
         $this->feed($employee, [['2026-12-03 09:00', 'in'], ['2026-12-03 18:00', 'out'], ['2026-12-03 18:40', 'out']]);
 
         $sessions = $this->sessionsOn($employee, '2026-12-03');
         $this->assertCount(1, $sessions);
-        $this->assertSame(540, (int) $sessions->first()->minutes);
-        $this->assertSame('18:00:00', $this->day($employee, '2026-12-03')->punch_out);
+        $this->assertSame(580, (int) $sessions->first()->minutes);
+        $this->assertSame('18:40:00', $this->day($employee, '2026-12-03')->punch_out);
+        $this->assertSame(580, (int) $this->day($employee, '2026-12-03')->minutes_worked);
     }
 
     public function test_a_both_door_bounce_after_out_does_not_hide_the_real_out(): void
@@ -1075,6 +1076,169 @@ class AttendanceSessionsTest extends TestCase
         $this->assertSame('07:52 PM', $multiFeed['out']);
         $this->assertSame('10h 20m', $multiFeed['worked']);
         Carbon::setTestNow();
+    }
+
+    public function test_consecutive_outs_across_a_shift_take_the_last_out_across_day_views_and_payroll(): void
+    {
+        $employee = $this->makeEmployee($this->org, 'LO222');
+        $this->pay($employee, 27000);
+        DepartmentWorkHour::query()->updateOrCreate(
+            ['department_id' => $this->org['department']->id],
+            ['hours_per_day' => 11, 'weekday_start' => '08:30:00', 'weekday_end' => '19:30:00'],
+        );
+
+        $this->feed($employee, [
+            ['2026-12-07 08:23:55', 'in'],
+            ['2026-12-07 10:30:37', 'out'],
+            ['2026-12-07 12:47:53', 'out'],
+            ['2026-12-07 19:27:26', 'out'],
+            ['2026-12-07 19:29:48', 'out'],
+            ['2026-12-07 19:29:50', 'out'],
+        ]);
+
+        $sessions = $this->sessionsOn($employee, '2026-12-07');
+        $this->assertCount(1, $sessions);
+        $this->assertSame('19:29:48', $sessions->first()->out_at->timezone('Asia/Kolkata')->format('H:i:s'));
+        $this->assertSame(666, (int) $sessions->first()->minutes);
+
+        $day = $this->day($employee, '2026-12-07');
+        $this->assertSame('08:23:55', $day->punch_in);
+        $this->assertSame('19:29:48', $day->punch_out);
+        $this->assertSame(666, (int) $day->minutes_worked);
+
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+        $dayFeed = collect($this->actingAsScoped($hr)
+            ->getJson(route('attendance.employee.feed', ['employee' => $employee, 'month' => '2026-12']))
+            ->assertOk()
+            ->json('days'))->firstWhere('date', '2026-12-07');
+
+        $this->assertSame('08:23 AM', $dayFeed['in']);
+        $this->assertSame('07:29 PM', $dayFeed['out']);
+        $this->assertSame('11h 06m', $dayFeed['worked']);
+
+        $this->actingAsScoped($hr)
+            ->get(route('attendance.show', ['employee' => $employee, 'date' => '2026-12-07']))
+            ->assertOk()
+            ->assertSee('07:29 PM')
+            ->assertSee('11h 06m')
+            ->assertDontSee('2h 07m');
+
+        $payCell = app(PayDayMath::class)->range($employee, Carbon::parse('2026-12-07'), Carbon::parse('2026-12-07'));
+        $this->assertSame(666, (int) $payCell['attended_minutes']);
+    }
+
+    public function test_same_second_out_bounce_and_next_morning_orphan_out_behave_safely(): void
+    {
+        // Same-second IN + OUT with no later OUT stays 0 minutes (never +1440m).
+        $eqEmp = $this->makeEmployee($this->org, 'EQ01');
+        $this->feed($eqEmp, [
+            ['2026-12-04 08:19:23', 'in'],
+            ['2026-12-04 08:19:23', 'out'],
+        ]);
+        $this->assertSame(0, (int) $this->day($eqEmp, '2026-12-04')->minutes_worked);
+
+        // Same-second OUT bounce followed by genuine evening OUT takes evening OUT.
+        $this->feed($eqEmp, [
+            ['2026-12-05 08:19:23', 'in'],
+            ['2026-12-05 08:19:23', 'out'],
+            ['2026-12-05 19:29:56', 'out'],
+        ]);
+        $this->assertSame('19:29:56', $this->day($eqEmp, '2026-12-05')->punch_out);
+        $this->assertSame(671, (int) $this->day($eqEmp, '2026-12-05')->minutes_worked);
+
+        // Morning shift closed on Day 1 must NOT swallow an orphan OUT the next morning.
+        $morningEmp = $this->makeEmployee($this->org, 'MOR01');
+        $this->feed($morningEmp, [
+            ['2026-12-05 08:16:00', 'in'],
+            ['2026-12-05 19:31:00', 'out'],
+            ['2026-12-06 08:15:00', 'out'],
+        ]);
+        $this->assertSame('19:31:00', $this->day($morningEmp, '2026-12-05')->punch_out);
+        $this->assertSame(675, (int) $this->day($morningEmp, '2026-12-05')->minutes_worked);
+
+        // Evening/night entry with a same-evening bounce continues to the next morning's real exit.
+        $nightEmp = $this->makeEmployee($this->org, 'NGT01');
+        $this->feed($nightEmp, [
+            ['2026-12-21 19:32:53', 'in'],
+            ['2026-12-21 19:32:56', 'out'],
+            ['2026-12-22 08:48:38', 'out'],
+        ]);
+        $this->assertSame('08:48:38', $this->day($nightEmp, '2026-12-21')->punch_out);
+        $this->assertSame(796, (int) $this->day($nightEmp, '2026-12-21')->minutes_worked);
+    }
+
+    public function test_settings_rebuild_date_range_fixes_last_out_and_worked_time_and_fills_missing_days(): void
+    {
+        $broken = $this->makeEmployee($this->org, 'FIX222');
+        $missing = $this->makeEmployee($this->org, 'MISS01');
+        $manual = $this->makeEmployee($this->org, 'MAN02');
+
+        foreach ([
+            ['2026-12-07 08:23:55', 'in'],
+            ['2026-12-07 10:30:37', 'out'],
+            ['2026-12-07 12:47:53', 'out'],
+            ['2026-12-07 19:29:48', 'out'],
+        ] as [$at, $dir]) {
+            AttendancePunch::query()->create([
+                'employee_id' => $broken->id,
+                'device_id' => ($dir === 'in' ? $this->in : $this->out)->id,
+                'punched_at' => Carbon::parse($at, 'Asia/Kolkata'),
+                'direction' => $dir,
+                'external_key' => 'fix|'.$broken->id.'|'.(++$this->seq),
+            ]);
+        }
+        AttendanceDay::query()->create([
+            'employee_id' => $broken->id,
+            'work_date' => '2026-12-07',
+            'punch_in' => '08:23:55',
+            'punch_out' => '10:30:37',
+            'minutes_worked' => 127,
+            'status' => 'present',
+            'source' => 'device',
+        ]);
+        AttendanceSession::query()->create([
+            'employee_id' => $broken->id,
+            'work_date' => '2026-12-07',
+            'in_at' => Carbon::parse('2026-12-07 08:23:55', 'Asia/Kolkata'),
+            'out_at' => Carbon::parse('2026-12-07 10:30:37', 'Asia/Kolkata'),
+            'minutes' => 127,
+            'source' => 'device',
+        ]);
+
+        AttendanceDay::query()->create([
+            'employee_id' => $manual->id,
+            'work_date' => '2026-12-07',
+            'punch_in' => '09:00:00',
+            'punch_out' => '17:00:00',
+            'minutes_worked' => 480,
+            'status' => 'present',
+            'source' => 'manual',
+            'in_edited' => true,
+            'out_edited' => true,
+        ]);
+
+        $admin = $this->makeUser('super-admin', $this->org['company']);
+        $this->actingAsScoped($admin)
+            ->postJson(route('settings.rebuild-sessions'), [
+                'date' => '2026-12-07',
+                'fill_missing' => 1,
+            ])
+            ->assertOk()
+            ->assertJson([
+                'date' => '2026-12-07',
+                'employees' => 2,
+                'filled' => 1,
+                'fixed' => 1,
+            ]);
+
+        $fixedDay = $this->day($broken, '2026-12-07');
+        $this->assertSame('19:29:48', $fixedDay->punch_out);
+        $this->assertSame(666, (int) $fixedDay->minutes_worked);
+        $this->assertSame(1, $this->sessionsOn($broken, '2026-12-07')->count());
+        $this->assertSame('19:29:48', $this->sessionsOn($broken, '2026-12-07')->first()->out_at->timezone('Asia/Kolkata')->format('H:i:s'));
+
+        $this->assertNotNull($this->day($missing, '2026-12-07'));
+        $this->assertSame('17:00:00', $this->day($manual, '2026-12-07')->punch_out);
     }
 
     /** Punch like the device does: one punch at a time, rebuilding the day each time. */
