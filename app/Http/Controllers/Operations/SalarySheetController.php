@@ -1018,7 +1018,8 @@ class SalarySheetController extends Controller implements HasMiddleware
 
         $approvedOverlaps = $this->monthly->approvedOverlapsForEmployees($companyId, $allowed, $start, $end);
         if ($approvedOverlaps !== []) {
-                $details = [];
+            $byId = $people->keyBy('id');
+            $details = [];
             foreach ($approvedOverlaps as $empId => $info) {
                 $person = $byId->get((int) $empId);
                 $label = $person ? ($person->full_name.' ('.$person->employee_code.')') : ('Employee #'.$empId);
