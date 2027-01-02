@@ -85,7 +85,7 @@ Route::match(['get', 'post'], 'hikvision-events/{token}', HikvisionEventControll
     ->name('hikvision-events.store');
 Route::get('two-factor/recovery', [TwoFactorController::class, 'recovery'])->middleware('auth')->name('two-factor.recovery');
 
-Route::middleware(['auth', 'mfa'])->group(function (): void {
+Route::middleware(['auth', 'mfa', \App\Http\Middleware\RecordActivity::class])->group(function (): void {
     Route::get('/', DashboardController::class)->name('dashboard');
     Route::get('more', [AccountController::class, 'more'])->name('more');
     Route::get('profile', [AccountController::class, 'edit'])->name('profile.edit');

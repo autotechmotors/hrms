@@ -11,6 +11,8 @@ class AuditLog extends Model
 
     protected $fillable = [
         'user_id',
+        'employee_id',
+        'route_name',
         'company_id',
         'auditable_type',
         'auditable_id',
@@ -33,6 +35,16 @@ class AuditLog extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function employee(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'subject_id');
+    }
+
+    public function getSubjectIdAttribute(): ?int
+    {
+        return $this->employee_id ?? ($this->auditable_type === Employee::class ? $this->auditable_id : null);
     }
 
     public function company(): BelongsTo

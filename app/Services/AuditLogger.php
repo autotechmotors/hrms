@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Models\Company;
 use App\Models\Employee;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 
@@ -33,17 +35,35 @@ class AuditLogger
             return;
         }
 
+        $request = request();
+        $route = $request->route();
+        $subject = $model instanceof Employee ? $model->getKey() : $model?->employee_id;
+        if ($model instanceof User && in_array($event, ['login_failed', 'login_succeeded', 'mfa_failed', 'logout'], true)) {
+            $subject = $model->employee?->id;
+            $companyId ??= $model->employee?->company_id ?? app(Workspace::class)->company($model)?->id;
+        }
+        if (! $subject && $route?->parameter('employee') instanceof Employee) {
+            $subject = $route->parameter('employee')->id;
+        }
+        $companyId ??= self::companyId($model);
+        if (! $companyId && $route && Auth::check()) {
+            $companyId = app(Workspace::class)->company(Auth::user())?->id;
+        }
+
         AuditLog::query()->create([
             'user_id' => Auth::id(),
-            'company_id' => $companyId ?? self::companyId($model),
+            'company_id' => $companyId,
+            'employee_id' => $subject,
+            'route_name' => $route?->getName() ?: ($route?->uri() === 'login' ? 'login' : null),
             'auditable_type' => $model ? $model::class : null,
             'auditable_id' => $model?->getKey(),
             'event' => $event,
             'old_values' => $old === [] ? null : $old,
             'new_values' => $new === [] ? null : $new,
-            'ip_address' => request()?->ip(),
-            'user_agent' => request()?->userAgent(),
+            'ip_address' => $request->ip(),
+            'user_agent' => $request->userAgent(),
         ]);
+        $request->attributes->set('audit.recorded', true);
     }
 
     /**
@@ -68,21 +88,15 @@ class AuditLogger
      * @param  array<string, mixed>  $values
      * @return array<string, mixed>
      */
-    private static function clean(array $values): array
+    public static function clean(array $values): array
     {
-        $sensitive = [
-            'password',
-            'remember_token',
-            'two_factor_secret',
-            'two_factor_recovery_codes',
-            'account_number',
-        ];
-
-        foreach ($sensitive as $key) {
-            unset($values[$key]);
+        foreach ($values as $key => $value) {
+            if (preg_match('/password|passwd|token|secret|recovery_codes|account_number|hikvision_public_ips|file_path|private_ip|aadhaar|^pan$|credential|private_key|api_key|biometric|^_?otp$|^pin$|^signature$|^(created|updated)_at$/i', (string) $key)) {
+                unset($values[$key]);
+            } elseif (is_array($value)) {
+                $values[$key] = self::clean($value);
+            }
         }
-
-        unset($values['updated_at'], $values['created_at']);
 
         return $values;
     }
@@ -91,6 +105,10 @@ class AuditLogger
     {
         if ($model === null) {
             return null;
+        }
+
+        if ($model instanceof Company) {
+            return $model->exists ? (int) $model->getKey() : null;
         }
 
         if (isset($model->company_id)) {

@@ -20,6 +20,130 @@ use Illuminate\Support\Collection;
  */
 class PayrollMath
 {
+    public const INTERNAL_SCALE = 10;
+
+    /**
+     * Normalize numeric input to a fixed decimal string without scientific notation.
+     */
+    public static function decStr(float|int|string|null $value, int $scale = self::INTERNAL_SCALE): string
+    {
+        $scale = max(0, $scale);
+        if ($value === null || $value === '') {
+            return number_format(0, $scale, '.', '');
+        }
+        if (is_int($value)) {
+            return number_format($value, $scale, '.', '');
+        }
+        if (is_string($value)) {
+            $trimmed = trim($value);
+            if ($trimmed === '' || ! is_numeric($trimmed)) {
+                return number_format(0, $scale, '.', '');
+            }
+            if (! str_contains(strtolower($trimmed), 'e')) {
+                return bcadd($trimmed, '0', $scale);
+            }
+        }
+
+        return number_format((float) $value, $scale, '.', '');
+    }
+
+    public static function decAdd(float|int|string|null $a, float|int|string|null $b, int $scale = self::INTERNAL_SCALE): string
+    {
+        return bcadd(self::decStr($a, $scale), self::decStr($b, $scale), $scale);
+    }
+
+    public static function decSub(float|int|string|null $a, float|int|string|null $b, int $scale = self::INTERNAL_SCALE): string
+    {
+        return bcsub(self::decStr($a, $scale), self::decStr($b, $scale), $scale);
+    }
+
+    public static function decMul(float|int|string|null $a, float|int|string|null $b, int $scale = self::INTERNAL_SCALE): string
+    {
+        return bcmul(self::decStr($a, $scale), self::decStr($b, $scale), $scale);
+    }
+
+    public static function decDiv(float|int|string|null $a, float|int|string|null $b, int $scale = self::INTERNAL_SCALE): string
+    {
+        $divisor = self::decStr($b, $scale);
+        if (bccomp($divisor, '0', $scale) === 0) {
+            return number_format(0, $scale, '.', '');
+        }
+
+        return bcdiv(self::decStr($a, $scale), $divisor, $scale);
+    }
+
+    /**
+     * Standard mathematical HALF UP decimal rounding returning a clean decimal string.
+     * Examples (precision 0): 35.1 -> "35", 35.4 -> "35", 35.5 -> "36", 36.5 -> "37".
+     */
+    public static function roundHalfUpStr(float|int|string|null $value, int $precision = 0): string
+    {
+        $precision = max(0, $precision);
+        $zero = $precision > 0 ? '0.'.str_repeat('0', $precision) : '0';
+        if ($value === null || $value === '') {
+            return $zero;
+        }
+
+        if (is_string($value)) {
+            $trimmed = trim($value);
+            if ($trimmed === '' || ! is_numeric($trimmed)) {
+                return $zero;
+            }
+            if (! str_contains(strtolower($trimmed), 'e')) {
+                $negative = str_starts_with($trimmed, '-');
+                $abs = ltrim($trimmed, '+-');
+            } else {
+                $num = (float) $trimmed;
+                if (! is_finite($num) || $num == 0.0) {
+                    return $zero;
+                }
+                $negative = $num < 0;
+                $abs = number_format(abs($num), max(10, $precision + 6), '.', '');
+            }
+        } elseif (is_int($value)) {
+            $negative = $value < 0;
+            $abs = (string) abs($value);
+        } else {
+            $num = (float) $value;
+            if (! is_finite($num) || $num == 0.0) {
+                return $zero;
+            }
+            $negative = $num < 0;
+            $abs = number_format(abs($num), max(10, $precision + 6), '.', '');
+        }
+
+        [$intPart, $fracPart] = array_pad(explode('.', $abs, 2), 2, '');
+        $intPart = ltrim($intPart, '0');
+        if ($intPart === '') {
+            $intPart = '0';
+        }
+        $fracPart = str_pad($fracPart, $precision + 1, '0');
+        $kept = $precision > 0 ? $intPart.'.'.substr($fracPart, 0, $precision) : $intPart;
+        $nextDigit = (int) ($fracPart[$precision] ?? '0');
+
+        if ($nextDigit >= 5) {
+            $increment = $precision > 0 ? '0.'.str_repeat('0', $precision - 1).'1' : '1';
+            $kept = bcadd($kept, $increment, $precision);
+        }
+
+        if (bccomp($kept, '0', $precision) === 0) {
+            return $zero;
+        }
+
+        return ($negative ? '-' : '').$kept;
+    }
+
+    public static function roundHalfUp(float|int|string|null $value, int $precision = 0): float
+    {
+        $rounded = (float) self::roundHalfUpStr($value, $precision);
+
+        return $rounded == 0.0 ? 0.0 : $rounded;
+    }
+
+    public static function roundRupees(float|int|string|null $value): int
+    {
+        return (int) self::roundHalfUpStr($value, 0);
+    }
     /**
      * Format total minutes as a compact human-readable duration (e.g., `12h 30m`, `45m`, `0m`).
      */
@@ -287,7 +411,10 @@ class PayrollMath
         float $otherDeductions = 0.0,
         float $rentPay = 0.0,
     ): float {
-        return round($baseSalary + $overtimePay + $rentPay - $advanceDeduction - $otherDeductions, 2);
+        $gross = self::decAdd(self::decAdd($baseSalary, $overtimePay), $rentPay);
+        $deduct = self::decAdd($advanceDeduction, $otherDeductions);
+
+        return self::roundHalfUp(self::decSub($gross, $deduct), 2);
     }
 
     /**
@@ -297,7 +424,7 @@ class PayrollMath
      */
     public static function formatSignedRupees(float $amount): array
     {
-        $rounded = round($amount, 2);
+        $rounded = self::roundHalfUp($amount, 2);
         if (abs($rounded) < 0.005) {
             $rounded = 0.0;
         }

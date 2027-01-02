@@ -217,7 +217,6 @@ class PayDayMath
     {
         if ($employees->isEmpty()) {
             return [
-                'first_attendance' => collect(),
                 'attendance' => collect(),
                 'sessions' => collect(),
                 'leaves' => collect(),
@@ -321,7 +320,6 @@ class PayDayMath
             ->groupBy('employee_id');
 
         return [
-            'first_attendance' => $this->firstAttendanceDates($employeeIds),
             'attendance' => $attendanceByEmployee,
             'sessions' => $sessionsByEmployee,
             'leaves' => $leavesByEmployee,
@@ -469,7 +467,6 @@ class PayDayMath
         $sameSalary = true;
 
         $payableFrom = $this->payableFrom($employee, $salaries);
-        $firstAttendance = ($preloaded['first_attendance'] ?? $this->firstAttendanceDates([(int) $employee->id]))->get((int) $employee->id);
         $sandwichContext = [
             'holiday_sandwich_enabled' => (bool) ($rule?->holiday_sandwich_enabled ?? true),
             'mark_absent_without_punch' => (bool) ($rule?->mark_absent_without_punch ?? true),
@@ -506,11 +503,9 @@ class PayDayMath
                 || (! $rosterRow && ! $this->calendar->isWorkingDay((int) $employee->company_id, $cursor));
 
             $daySessions = $sessionsByDay->get($key, collect());
-            $beforeSundayStart = $cursor->isSunday() && ! $leave && $daySessions->isEmpty()
-                && $firstAttendance !== null && $key < $firstAttendance;
 
             $kind = 'working';
-            if ($beforeJoin || $beforeSundayStart || ($cursor->isSunday() && $employee->joining_date?->gt($cursor) && $daySessions->isEmpty())) {
+            if ($beforeJoin || ($cursor->isSunday() && $employee->joining_date?->gt($cursor) && $daySessions->isEmpty())) {
                 $kind = 'before_join';
             } elseif ($ownHoliday || ($companyHoliday && $companyHoliday->kind !== 'cutoff')) {
                 if ($companyHoliday && $companyHoliday->isHalfDay() && ! $ownHoliday) {
@@ -538,9 +533,7 @@ class PayDayMath
             $dayPasses = $gatePasses->get($key) ?? collect();
             $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly, $daySessions, $dayPasses, $companyHoliday);
             if ($kind === 'before_join') {
-                $cell['grid']['holiday'] = $beforeSundayStart
-                    ? 'Sunday before work started · '.$firstAttendance
-                    : ($beforeJoin ? 'Before pay start · '.$payableFrom : 'Before joining date');
+                $cell['grid']['holiday'] = $beforeJoin ? 'Before pay start · '.$payableFrom : 'Before joining date';
             } elseif ($kind === 'sunday_return_cutoff') {
                 $cell['grid']['holiday'] = $companyHoliday
                     ? 'Sunday unpaid · '.$companyHoliday->name.' · No attendance Mon–Sat, returned Monday'
@@ -567,21 +560,23 @@ class PayDayMath
             $cell['grid']['gate'] = $this->gateNotes($employee, $cursor, $gatePasses->get($key) ?? collect(), $kind);
             $isPaidHolidayOrSundayOff = $kind === 'holiday' || ($kind === 'working' && $this->sundayOff($employee, $cursor));
             if (in_array($kind, ['working', 'holiday', 'half_day_holiday'], true)) {
+                $effectiveWindow = $cell['effective_window'] ?? $this->effectiveWindow($employee, $cursor, $rosters->get($key)?->shift, $daySessions, $kind);
                 $slice = $kind === 'half_day_holiday' && $companyHoliday
                     ? $this->halfDayHolidayOvertimeOn($employee, $cursor, $companyHoliday, $rosters->get($key)?->shift, $attendance->get($key), $dayPasses, $daySessions)
-                    : $this->overtimeOn($employee, $cursor, $attendance->get($key), $gatePasses->get($key) ?? collect(), $daySessions, $isPaidHolidayOrSundayOff);
+                    : $this->overtimeOn($employee, $cursor, $attendance->get($key), $gatePasses->get($key) ?? collect(), $daySessions, $isPaidHolidayOrSundayOff, $effectiveWindow);
                 if ($slice['minutes'] > 0) {
-                    $window = $this->hours->windowFor($employee, $cursor, $rosters->get($key)?->shift);
-                    $standardHours = max(1, (int) $window['standard_minutes']) / 60;
-                    $hourRate = $cell['day_pay'] / $standardHours;
-                    $rupees = round(($slice['minutes'] / 60) * $hourRate, 2);
+                    $standardHoursDec = \App\Support\PayrollMath::decDiv((string) max(1, (int) $effectiveWindow['standard_minutes']), '60');
+                    $dayPayForOtDec = $cell['day_pay_dec'] ?? \App\Support\PayrollMath::decStr($cell['day_pay']);
+                    $hourRateDec = \App\Support\PayrollMath::decDiv($dayPayForOtDec, $standardHoursDec);
+                    $rupeesDec = \App\Support\PayrollMath::decMul(\App\Support\PayrollMath::decDiv((string) $slice['minutes'], '60'), $hourRateDec);
+                    $rupees = \App\Support\PayrollMath::roundHalfUp($rupeesDec, 2);
                     $cell['grid']['ot'] = $this->hourText($slice['minutes']);
                     $cell['grid']['ot_rupees'] = $rupees;
                     $cell['grid']['ot_note'] = $this->extraNote($daySessions, $slice['sessions']);
                     $cell['grid']['ot_minutes'] = (int) $slice['minutes'];
                     $cell['grid']['ot_items'] = $this->extraItems($daySessions, $slice['sessions']);
                     $overtimeMinutes += $slice['minutes'];
-                    $overtimePay += $rupees;
+                    $overtimePayDec = \App\Support\PayrollMath::decAdd($overtimePayDec ?? '0', $rupeesDec);
                     $overtime[] = [
                         'date' => $key,
                         'end' => $slice['end'],
@@ -591,8 +586,8 @@ class PayDayMath
                     ];
                 }
             }
-            $cell['grid']['day_pay'] = round($cell['day_pay'], 2);
-            $cell['grid']['cut_rupees'] = round($cell['cutoff'], 2);
+            $cell['grid']['day_pay'] = \App\Support\PayrollMath::roundHalfUp($cell['day_pay_dec'] ?? $cell['day_pay'], 2);
+            $cell['grid']['cut_rupees'] = \App\Support\PayrollMath::roundHalfUp($cell['cutoff_dec'] ?? $cell['cutoff'], 2);
             $cell['grid']['cut_note'] = $this->cutNote($cell['cuts']);
             $cell['grid']['cut_items'] = $this->cutItems($cell['cuts']);
             $cell['grid']['cut_minutes'] = (int) collect($cell['grid']['cut_items'])->sum('minutes');
@@ -601,7 +596,7 @@ class PayDayMath
             [$cell['grid']['day_min'], $cell['grid']['night_min']] = $this->sessions->dayNightMinutes($daySessions);
             $cell['grid']['ot_rupees'] = $cell['grid']['ot_rupees'] ?? 0.0;
             $cell['grid']['ot_note'] = $cell['grid']['ot_note'] ?? '';
-            $cell['grid']['net'] = round($cell['net'], 2);
+            $cell['grid']['net'] = \App\Support\PayrollMath::roundHalfUp($cell['net_dec'] ?? $cell['net'], 2);
             if ($companyHoliday) {
                 foreach ($cell['cuts'] as $index => $cut) {
                     if (($cut['reason'] ?? '') === 'paid holiday') {
@@ -613,8 +608,8 @@ class PayDayMath
             foreach ($cell['cuts'] as $cut) {
                 $cuts[] = $cut;
             }
-            $sumNet += $cell['net'];
-            $sumCutoff += $cell['cutoff'];
+            $sumNetDec = \App\Support\PayrollMath::decAdd($sumNetDec ?? '0', $cell['net_dec'] ?? $cell['net']);
+            $sumCutoffDec = \App\Support\PayrollMath::decAdd($sumCutoffDec ?? '0', $cell['cutoff_dec'] ?? $cell['cutoff']);
             $attended += $cell['grid']['attended'];
             $late += $cell['grid']['late'];
             $early += $cell['grid']['early'];
@@ -624,8 +619,14 @@ class PayDayMath
             $unpaidLeave += $cell['grid']['unpaid_leave'];
             if ($kind !== 'before_join' && $cell['day_pay'] > 0) {
                 $counted++;
-                $paidFraction += $cell['net'] / $cell['day_pay'];
-                $lopFraction += $cell['cutoff'] / $cell['day_pay'];
+                $paidFractionDec = \App\Support\PayrollMath::decAdd(
+                    $paidFractionDec ?? '0',
+                    \App\Support\PayrollMath::decDiv($cell['net_dec'] ?? $cell['net'], $cell['day_pay_dec'] ?? $cell['day_pay'])
+                );
+                $lopFractionDec = \App\Support\PayrollMath::decAdd(
+                    $lopFractionDec ?? '0',
+                    \App\Support\PayrollMath::decDiv($cell['cutoff_dec'] ?? $cell['cutoff'], $cell['day_pay_dec'] ?? $cell['day_pay'])
+                );
             }
             $cursor->addDay();
         }
@@ -633,19 +634,20 @@ class PayDayMath
         $monthDays = $start->daysInMonth;
         $fullMonth = $start->day === 1 && $end->isSameDay($start->copy()->endOfMonth());
         $monthly = $this->monthlyOn($salaries, $end);
-        if ($fullMonth && $sameSalary && $counted === $monthDays && $sumCutoff < 0.0000001) {
-            $earned = round($monthly, 2);
+        $sumCutoffVal = (float) ($sumCutoffDec ?? '0');
+        if ($fullMonth && $sameSalary && $counted === $monthDays && $sumCutoffVal < 0.0000001) {
+            $earned = \App\Support\PayrollMath::roundHalfUp($monthly, 2);
         } else {
-            $earned = round($sumNet, 2);
+            $earned = \App\Support\PayrollMath::roundHalfUp($sumNetDec ?? '0', 2);
         }
 
-        $dayPay = $monthDays > 0 ? $monthly / $monthDays : 0.0;
+        $dayPay = $monthDays > 0 ? (float) \App\Support\PayrollMath::decDiv((string) $monthly, (string) $monthDays) : 0.0;
 
         return [
             'earned' => $earned,
-            'cutoff' => round($sumCutoff, 2),
+            'cutoff' => \App\Support\PayrollMath::roundHalfUp($sumCutoffDec ?? '0', 2),
             'monthly' => $monthly,
-            'day_pay' => round($dayPay, 4),
+            'day_pay' => \App\Support\PayrollMath::roundHalfUp($dayPay, 4),
             'hours_per_day' => (float) ($this->hours->forEmployee($employee) ?? 0),
             'cuts' => $cuts,
             'days' => $days,
@@ -656,10 +658,10 @@ class PayDayMath
             'absence_days' => $absence,
             'paid_leave_days' => $paidLeave,
             'unpaid_leave_days' => $unpaidLeave,
-            'paid_fraction' => round($paidFraction, 2),
-            'lop_fraction' => round($lopFraction, 2),
+            'paid_fraction' => \App\Support\PayrollMath::roundHalfUp($paidFractionDec ?? '0', 2),
+            'lop_fraction' => \App\Support\PayrollMath::roundHalfUp($lopFractionDec ?? '0', 2),
             'overtime_minutes' => $overtimeMinutes,
-            'overtime_pay' => round($overtimePay, 2),
+            'overtime_pay' => \App\Support\PayrollMath::roundHalfUp($overtimePayDec ?? '0', 2),
             'overtime' => $overtime,
         ];
     }
@@ -671,8 +673,10 @@ class PayDayMath
     {
         $day = Carbon::parse($date)->startOfDay();
         $days = $day->daysInMonth;
-        $dayPay = $days > 0 ? $monthly / $days : 0.0;
-        $window = $this->hours->windowFor($employee, $day, $shift);
+        $dayPayDec = $days > 0 ? \App\Support\PayrollMath::decDiv((string) $monthly, (string) $days) : \App\Support\PayrollMath::decStr(0);
+        $dayPay = (float) $dayPayDec;
+        $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
+        $window = $this->effectiveWindow($employee, $day, $shift, $sessions, $kind);
         $in = $this->hours->clock($attendance?->punch_in, '');
         $out = $this->hours->clock($attendance?->punch_out, '');
         $in = $in === '00:00' && ($attendance?->punch_in === null || $attendance?->punch_in === '') ? null : ($attendance?->punch_in ? $in : null);
@@ -702,14 +706,14 @@ class PayDayMath
             $grid['status'] = 'BJ';
             $grid['holiday'] = 'Before joining date';
 
-            return ['day_pay' => $dayPay, 'net' => 0.0, 'cutoff' => 0.0, 'cuts' => [], 'grid' => $grid];
+            return ['day_pay' => $dayPay, 'day_pay_dec' => $dayPayDec, 'net' => 0.0, 'net_dec' => '0', 'cutoff' => 0.0, 'cutoff_dec' => '0', 'effective_window' => $window, 'cuts' => [], 'grid' => $grid];
         }
 
         if ($monthly <= 0 && ! $attendanceOnly) {
             $grid['status'] = 'NS';
             $grid['holiday'] = 'No salary amount on this date';
 
-            return ['day_pay' => $dayPay, 'net' => 0.0, 'cutoff' => 0.0, 'cuts' => [], 'grid' => $grid];
+            return ['day_pay' => $dayPay, 'day_pay_dec' => $dayPayDec, 'net' => 0.0, 'net_dec' => '0', 'cutoff' => 0.0, 'cutoff_dec' => '0', 'effective_window' => $window, 'cuts' => [], 'grid' => $grid];
         }
 
         if ($kind === 'holiday') {
@@ -726,8 +730,12 @@ class PayDayMath
 
             return [
                 'day_pay' => $dayPay,
+                'day_pay_dec' => $dayPayDec,
                 'net' => $dayPay,
+                'net_dec' => $dayPayDec,
                 'cutoff' => 0.0,
+                'cutoff_dec' => '0',
+                'effective_window' => $window,
                 'cuts' => [[
                     'date' => $day->toDateString(),
                     'window' => $window['label'],
@@ -792,36 +800,47 @@ class PayDayMath
                 $missedWork = 0;
             }
 
-            $rate = $dayPay / $netShiftMinutes;
+            $rateDec = \App\Support\PayrollMath::decDiv($dayPayDec, (string) $netShiftMinutes);
             $cuts = [];
-            $workCutoff = 0.0;
+            $workCutoffDec = '0';
             if ($missedWork > 0) {
-                $workShare = $dayPay * ($netWorkMinutes / $netShiftMinutes);
-                $workCutoff = min($workShare, round($missedWork * $rate, 2));
-                $cuts[] = $this->cut($day, $window['label'], $in, $out, $missedWork, $workCutoff, 'half-day holiday work cutoff');
+                $workShareDec = \App\Support\PayrollMath::decMul($dayPayDec, \App\Support\PayrollMath::decDiv((string) $netWorkMinutes, (string) $netShiftMinutes));
+                $rawWorkCutDec = \App\Support\PayrollMath::decMul((string) $missedWork, $rateDec);
+                $workCutoffDec = bccomp($rawWorkCutDec, $workShareDec, 10) > 0 ? $workShareDec : $rawWorkCutDec;
+                $cuts[] = $this->cut($day, $window['label'], $in, $out, $missedWork, (float) $workCutoffDec, 'half-day holiday work cutoff');
             }
 
-            $holidayCutoff = 0.0;
+            $holidayCutoffDec = '0';
             if ($kind === 'half_day_holiday_cutoff' && $netHolidayMinutes > 0) {
-                $holidayCutoff = round($dayPay * ($netHolidayMinutes / $netShiftMinutes), 2);
-                $cuts[] = $this->cut($day, $window['label'], $in, $out, $netHolidayMinutes, $holidayCutoff, 'half-day holiday cutoff');
+                $holidayCutoffDec = \App\Support\PayrollMath::decMul($dayPayDec, \App\Support\PayrollMath::decDiv((string) $netHolidayMinutes, (string) $netShiftMinutes));
+                $cuts[] = $this->cut($day, $window['label'], $in, $out, $netHolidayMinutes, (float) $holidayCutoffDec, 'half-day holiday cutoff');
             }
 
-            $totalCutoff = min(round($dayPay, 2), round($workCutoff + $holidayCutoff, 2));
-            if ($cuts !== [] && ($workCutoff + $holidayCutoff) > $dayPay) {
-                $this->cap($cuts, $dayPay);
+            $rawTotalDec = \App\Support\PayrollMath::decAdd($workCutoffDec, $holidayCutoffDec);
+            $cappedToDay = bccomp($rawTotalDec, $dayPayDec, 10) > 0;
+            $totalCutoffDec = $cappedToDay ? $dayPayDec : $rawTotalDec;
+            if ($cuts !== [] && $cappedToDay) {
+                $this->cap($cuts, $dayPayDec);
+            }
+            $netHalfDec = \App\Support\PayrollMath::decSub($dayPayDec, $totalCutoffDec);
+            if (bccomp($netHalfDec, '0', 10) < 0) {
+                $netHalfDec = '0';
             }
 
             $hasClosedSession = $effectiveSessions->contains(fn (array $s) => $s['out'] !== null);
             $grid['late'] = $missedWork;
             $grid['status'] = ($hasClosedSession && $missedWork < $netWorkMinutes) ? 'P' : 'HD';
-            $grid['absence'] = $dayPay > 0 ? round($totalCutoff / $dayPay, 2) : 0.0;
-            $grid['pay'] = max(0.0, round($dayPay - $totalCutoff, 2));
+            $grid['absence'] = $dayPay > 0 ? \App\Support\PayrollMath::roundHalfUp(\App\Support\PayrollMath::decDiv($totalCutoffDec, $dayPayDec), 2) : 0.0;
+            $grid['pay'] = \App\Support\PayrollMath::roundHalfUp($netHalfDec, 2);
 
             return [
                 'day_pay' => $dayPay,
-                'net' => max(0.0, $dayPay - $totalCutoff),
-                'cutoff' => $totalCutoff,
+                'day_pay_dec' => $dayPayDec,
+                'net' => (float) $netHalfDec,
+                'net_dec' => $netHalfDec,
+                'cutoff' => (float) $totalCutoffDec,
+                'cutoff_dec' => $totalCutoffDec,
+                'effective_window' => $window,
                 'cuts' => $cuts,
                 'grid' => $grid,
             ];
@@ -834,8 +853,12 @@ class PayDayMath
 
             return [
                 'day_pay' => $dayPay,
+                'day_pay_dec' => $dayPayDec,
                 'net' => 0.0,
+                'net_dec' => '0',
                 'cutoff' => $dayPay,
+                'cutoff_dec' => $dayPayDec,
+                'effective_window' => $window,
                 'cuts' => [$this->cut($day, $window['label'], $in, $out, 0, $dayPay, $reason)],
                 'grid' => $grid,
             ];
@@ -849,8 +872,12 @@ class PayDayMath
 
             return [
                 'day_pay' => $dayPay,
+                'day_pay_dec' => $dayPayDec,
                 'net' => 0.0,
+                'net_dec' => '0',
                 'cutoff' => $dayPay,
+                'cutoff_dec' => $dayPayDec,
+                'effective_window' => $window,
                 'cuts' => [$this->cut($day, $grid['window'], $in, $out, 0, $dayPay, $reason)],
                 'grid' => $grid,
             ];
@@ -869,7 +896,7 @@ class PayDayMath
                 }
             }
 
-            return ['day_pay' => $dayPay, 'net' => $dayPay, 'cutoff' => 0.0, 'cuts' => [], 'grid' => $grid];
+            return ['day_pay' => $dayPay, 'day_pay_dec' => $dayPayDec, 'net' => $dayPay, 'net_dec' => $dayPayDec, 'cutoff' => 0.0, 'cutoff_dec' => '0', 'effective_window' => $window, 'cuts' => [], 'grid' => $grid];
         }
 
         if ($kind === 'paid_leave') {
@@ -877,7 +904,7 @@ class PayDayMath
             $grid['paid_leave'] = 1;
             $grid['pay'] = $dayPay;
 
-            return ['day_pay' => $dayPay, 'net' => $dayPay, 'cutoff' => 0.0, 'cuts' => [], 'grid' => $grid];
+            return ['day_pay' => $dayPay, 'day_pay_dec' => $dayPayDec, 'net' => $dayPay, 'net_dec' => $dayPayDec, 'cutoff' => 0.0, 'cutoff_dec' => '0', 'effective_window' => $window, 'cuts' => [], 'grid' => $grid];
         }
 
         if ($kind === 'unpaid_leave') {
@@ -887,8 +914,12 @@ class PayDayMath
 
             return [
                 'day_pay' => $dayPay,
+                'day_pay_dec' => $dayPayDec,
                 'net' => 0.0,
+                'net_dec' => '0',
                 'cutoff' => $dayPay,
+                'cutoff_dec' => $dayPayDec,
+                'effective_window' => $window,
                 'cuts' => [$this->cut($day, $window['label'], $in, $out, 0, $dayPay, 'absent')],
                 'grid' => $grid,
             ];
@@ -929,8 +960,12 @@ class PayDayMath
 
                 return [
                     'day_pay' => $dayPay,
+                    'day_pay_dec' => $dayPayDec,
                     'net' => 0.0,
+                    'net_dec' => '0',
                     'cutoff' => $dayPay,
+                    'cutoff_dec' => $dayPayDec,
+                    'effective_window' => $window,
                     'cuts' => [$this->cut($day, $window['label'], $in, $out, 0, $dayPay, 'absent')],
                     'grid' => $grid,
                 ];
@@ -979,38 +1014,48 @@ class PayDayMath
         $grid['status'] = 'P';
 
         $standard = max(1, (int) $window['standard_minutes']);
-        $rate = $dayPay / $standard;
+        $rateDec = \App\Support\PayrollMath::decDiv($dayPayDec, (string) $standard);
         $cuts = [];
-        $raw = 0.0;
+        $rawDec = '0';
         if ($late > 0) {
-            $amount = $late * $rate;
-            $raw += $amount;
-            $cuts[] = $this->cut($day, $window['label'], $in, $out, $late, $amount, 'late');
+            $amountDec = \App\Support\PayrollMath::decMul((string) $late, $rateDec);
+            $rawDec = \App\Support\PayrollMath::decAdd($rawDec, $amountDec);
+            $cuts[] = $this->cut($day, $window['label'], $in, $out, $late, (float) $amountDec, 'late');
         }
         if ($early > 0) {
-            $amount = $early * $rate;
-            $raw += $amount;
-            $cuts[] = $this->cut($day, $window['label'], $in, $out, $early, $amount, 'left early');
+            $amountDec = \App\Support\PayrollMath::decMul((string) $early, $rateDec);
+            $rawDec = \App\Support\PayrollMath::decAdd($rawDec, $amountDec);
+            $cuts[] = $this->cut($day, $window['label'], $in, $out, $early, (float) $amountDec, 'left early');
         }
         if ($gap > 0) {
-            $amount = $gap * $rate;
-            $raw += $amount;
-            $cuts[] = $this->cut($day, $window['label'], $in, $out, $gap, $amount, 'away between sessions');
+            $amountDec = \App\Support\PayrollMath::decMul((string) $gap, $rateDec);
+            $rawDec = \App\Support\PayrollMath::decAdd($rawDec, $amountDec);
+            $cuts[] = $this->cut($day, $window['label'], $in, $out, $gap, (float) $amountDec, 'away between sessions');
         }
         $grid['gap'] = $gap;
 
-        $cutoff = min($dayPay, $raw);
-        if ($raw > $dayPay && $cuts !== []) {
-            $this->cap($cuts, $dayPay);
-            $cutoff = $dayPay;
+        $capped = $cuts !== [] && bccomp($rawDec, $dayPayDec, 10) > 0;
+        $cutoffDec = $capped ? $dayPayDec : $rawDec;
+        if ($capped) {
+            $this->cap($cuts, $dayPayDec);
         }
 
-        $grid['pay'] = $dayPay - $cutoff;
+        $netDec = \App\Support\PayrollMath::decSub($dayPayDec, $cutoffDec);
+        if (bccomp($netDec, '0', 10) < 0) {
+            $netDec = '0';
+        }
+        $cutoff = (float) $cutoffDec;
+        $net = (float) $netDec;
+        $grid['pay'] = $net;
 
         return [
             'day_pay' => $dayPay,
-            'net' => $dayPay - $cutoff,
+            'day_pay_dec' => $dayPayDec,
+            'net' => $net,
+            'net_dec' => $netDec,
             'cutoff' => $cutoff,
+            'cutoff_dec' => $cutoffDec,
+            'effective_window' => $window,
             'cuts' => $cuts,
             'grid' => $grid,
         ];
@@ -1060,33 +1105,98 @@ class PayDayMath
     }
 
     /**
+     * Resolve effective shift window for a date, automatically using the department's or employee's
+     * configured Night window when a Day-profile employee has <=15m day overlap and >=4h night overlap
+     * with no explicit ShiftRoster override.
+     *
+     * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
+     * @return array{start: string, end: string, label: string, standard_minutes: int, overnight: bool}
+     */
+    private function effectiveWindow(Employee $employee, CarbonInterface $day, ?Shift $shift, Collection $sessions, string $kind): array
+    {
+        $window = $this->hours->windowFor($employee, $day, $shift);
+        if ($kind !== 'working' || $shift !== null || ($window['overnight'] ?? false) || $this->sundayOff($employee, $day) || $sessions->isEmpty()) {
+            return $window;
+        }
+
+        $nightWindow = $this->hours->configuredNightWindow($employee);
+        if (! $nightWindow) {
+            return $window;
+        }
+
+        $dayDate = Carbon::parse($day)->timezone('Asia/Kolkata')->toDateString();
+        $dayStart = Carbon::parse($dayDate.' '.$window['start'], 'Asia/Kolkata');
+        $dayEnd = Carbon::parse($dayDate.' '.$window['end'], 'Asia/Kolkata');
+        if ($dayEnd->lessThanOrEqualTo($dayStart)) {
+            $dayEnd->addDay();
+        }
+        $nightStart = Carbon::parse($dayDate.' '.$nightWindow['start'], 'Asia/Kolkata');
+        $nightEnd = Carbon::parse($dayDate.' '.$nightWindow['end'], 'Asia/Kolkata');
+        if ($nightEnd->lessThanOrEqualTo($nightStart)) {
+            $nightEnd->addDay();
+        }
+
+        $dayOverlap = 0;
+        $nightOverlap = 0;
+        foreach ($sessions as $session) {
+            $sIn = $session['in'];
+            $sOut = $session['out'] ?? null;
+            if (! $sIn instanceof Carbon || ! $sOut instanceof Carbon || $sOut->lessThanOrEqualTo($sIn)) {
+                continue;
+            }
+            $dFrom = $sIn->greaterThan($dayStart) ? $sIn : $dayStart;
+            $dTo = $sOut->lessThan($dayEnd) ? $sOut : $dayEnd;
+            if ($dTo->greaterThan($dFrom)) {
+                $dayOverlap += (int) round($dFrom->diffInMinutes($dTo, true));
+            }
+            $nFrom = $sIn->greaterThan($nightStart) ? $sIn : $nightStart;
+            $nTo = $sOut->lessThan($nightEnd) ? $sOut : $nightEnd;
+            if ($nTo->greaterThan($nFrom)) {
+                $nightOverlap += (int) round($nFrom->diffInMinutes($nTo, true));
+            }
+        }
+
+        return ($dayOverlap <= 15 && $nightOverlap >= 240) ? $nightWindow : $window;
+    }
+
+    /**
      * Extra time of one IN date: the time after the shift end, and any whole session before the shift starts.
      * Every session counts on the date of its IN. A night session after a day shift is all extra.
      *
      * @param  Collection<int, GatePass>  $passes
      * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>|null  $sessions
+     * @param  array{start: string, end: string, label: string, standard_minutes: int, overnight: bool}|null  $window
      * @return array{minutes: int, end: string, out: string, sessions: list<array{index: int, minutes: int}>}
      */
-    public function overtimeOn(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes, ?Collection $sessions = null, bool $paidOffDay = false): array
+    public function overtimeOn(Employee $employee, CarbonInterface $date, ?AttendanceDay $attendance, Collection $passes, ?Collection $sessions = null, bool $paidOffDay = false, ?array $window = null): array
     {
         $empty = ['minutes' => 0, 'end' => '', 'out' => '', 'sessions' => []];
         $day = Carbon::parse($date)->timezone('Asia/Kolkata')->startOfDay();
         $sessions ??= $this->sessions->forDay($employee, $day, $attendance);
+        $resolvedWindow = $window ?? $this->hours->windowFor($employee, $day);
         $rows = $paidOffDay
             ? $this->sessions->offDayExtraBySession($employee, $day, $sessions, $passes)
-            : $this->sessions->extraBySession($employee, $day, $sessions, $passes);
+            : $this->sessions->extraBySession($employee, $day, $sessions, $passes, $window);
         if ($rows === []) {
             return $empty;
         }
 
         $closed = $sessions->filter(fn (array $session) => $session['out'] !== null);
+        if ($closed->isEmpty()) {
+            return $empty;
+        }
         $lastOut = $closed->last()['out'];
+        $endStamp = Carbon::parse($day->toDateString().' '.$resolvedWindow['end'], 'Asia/Kolkata');
+        $startStamp = Carbon::parse($day->toDateString().' '.$resolvedWindow['start'], 'Asia/Kolkata');
+        if ($endStamp->lessThanOrEqualTo($startStamp)) {
+            $endStamp->addDay();
+        }
 
         return [
             'minutes' => (int) collect($rows)->sum('minutes'),
             'end' => $paidOffDay
                 ? ($closed->first()['in']->format('d M Y h:i A').' · '.($this->sundayOff($employee, $day) ? 'Sunday off' : 'Holiday'))
-                : $this->hours->fullShiftEnd($employee, $day)->format('d M Y h:i A'),
+                : ($window !== null ? $endStamp->format('d M Y h:i A') : $this->hours->fullShiftEnd($employee, $day)->format('d M Y h:i A')),
             'out' => $lastOut->format('d M Y h:i A'),
             'sessions' => $rows,
         ];
@@ -1392,9 +1502,6 @@ class PayDayMath
         })->implode(' · ');
     }
 
-    /**
-     * @param  Collection<int, EmployeeSalary>  $salaries
-     */
     /** The preloaded attendance window includes both sides of the selected sheet. */
     private function returnsAfterAbsentWeek(Carbon $sunday, Collection $attendance, Collection $leaves): bool
     {
@@ -1420,29 +1527,6 @@ class PayDayMath
         }
 
         return true;
-    }
-
-    /**
-     * @param  list<int>  $employeeIds
-     * @return Collection<int, string>
-     */
-    private function firstAttendanceDates(array $employeeIds): Collection
-    {
-        if ($employeeIds === []) {
-            return collect();
-        }
-
-        return AttendanceDay::query()
-            ->whereIn('employee_id', $employeeIds)
-            ->where(function ($query): void {
-                $query->where(fn ($q) => $q->whereNotNull('punch_in')->where('punch_in', '!=', ''))
-                    ->orWhere(fn ($q) => $q->whereNotNull('punch_out')->where('punch_out', '!=', ''))
-                    ->orWhere('minutes_worked', '>', 0);
-            })
-            ->selectRaw('employee_id, MIN(work_date) as first_date')
-            ->groupBy('employee_id')
-            ->pluck('first_date', 'employee_id')
-            ->map(fn ($date) => Carbon::parse($date)->toDateString());
     }
 
     /**
@@ -1498,7 +1582,7 @@ class PayDayMath
             'in' => $in,
             'out' => $out,
             'minutes' => $minutes,
-            'rupees' => round($rupees, 2),
+            'rupees' => \App\Support\PayrollMath::roundHalfUp($rupees, 2),
             'reason' => $reason,
         ];
     }
@@ -1506,17 +1590,17 @@ class PayDayMath
     /**
      * @param  list<array{rupees: float}>  $cuts
      */
-    private function cap(array &$cuts, float $dayPay): void
+    private function cap(array &$cuts, float|string $dayPay): void
     {
-        $left = round($dayPay, 2);
+        $left = \App\Support\PayrollMath::roundHalfUp($dayPay, 2);
         $last = count($cuts) - 1;
         foreach ($cuts as $index => &$cut) {
             if ($index === $last) {
-                $cut['rupees'] = max(0, $left);
+                $cut['rupees'] = max(0.0, \App\Support\PayrollMath::roundHalfUp($left, 2));
                 break;
             }
             $cut['rupees'] = min($cut['rupees'], $left);
-            $left = round($left - $cut['rupees'], 2);
+            $left = \App\Support\PayrollMath::roundHalfUp(\App\Support\PayrollMath::decSub($left, $cut['rupees']), 2);
         }
     }
 }

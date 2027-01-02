@@ -27,7 +27,9 @@
         <div class="card kp">
             <small>{{ __('Recovered') }}</small>
             <b>{{ $money($history['recovered']) }}</b>
-            <span>{{ __('Already deducted') }}</span>
+            <span>
+                {{ __('Posted from approved sheets') }}@if(($history['planned'] ?? 0) > 0) · {{ __('Planned (pending)') }}: {{ $money($history['planned']) }}@endif
+            </span>
         </div>
         <div class="card kp">
             <small>{{ __('Remaining') }}</small>
@@ -93,6 +95,12 @@
                                     {{ $recovery->sheet?->ends_on?->format('M Y') ?? $recovery->posted_at?->format('M Y') }}
                                     · {{ $money($recovery->amount) }}
                                     · {{ __('left') }} {{ $money($recovery->closing_balance) }}
+                                </small>
+                            @endforeach
+                            @foreach($advance->recoveries->where('status', 'planned')->filter(fn ($r) => $r->sheet?->status === 'pending' && (float) $r->amount > 0) as $plannedRec)
+                                <small class="ar-deduct is-planned">
+                                    {{ __('Planned on pending sheet') }} #{{ $plannedRec->salary_sheet_id }}
+                                    · {{ $money($plannedRec->amount) }}
                                 </small>
                             @endforeach
                         </td>

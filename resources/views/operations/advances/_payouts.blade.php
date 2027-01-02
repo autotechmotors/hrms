@@ -38,46 +38,51 @@
                     @endphp
                     <tr class="{{ $loop->first ? 'is-latest-sheet' : '' }}" data-sheet-row="{{ $sheet->id }}">
                         <td>
-                            <b>{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('d M Y') }}</b>
+                            <b class="ad-ellip" title="{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('d M Y') }}">{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('d M Y') }}</b>
                             <small
-                                class="ad-actor-dt">{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('h:i A') }}</small>
+                                class="ad-actor-dt ad-ellip" title="{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('h:i A') }}">{{ $sheet->generated_at?->timezone(config('app.timezone'))->format('h:i A') }}</small>
                         </td>
                         <td class="ad-actor-cell">
                             @if ($who)
-                                <b>{{ $who['name'] }} <span class="ad-id-chip">{{ $who['code'] }}</span></b>
-                                <small>{{ $who['at'] }}</small>
+                                <div class="ad-actor-row" title="{{ $who['name'] }} ({{ $who['code'] }})">
+                                    <b class="ad-ellip">{{ $who['name'] }}</b>
+                                    <span class="ad-id-chip">{{ $who['code'] }}</span>
+                                </div>
+                                <small class="ad-ellip" title="{{ $who['at'] }}">{{ $who['at'] }}</small>
                             @else
                                 —
                             @endif
                         </td>
                         <td>
-                            <b>{{ $sheet->from_on->format('d M Y') }} – {{ $sheet->to_on->format('d M Y') }}</b>
-                            <small class="ad-actor-dt">{{ $sheet->department?->name ?: __('All departments') }}</small>
+                            @php $deptLabel = $sheet->department?->name ?: __('All departments'); @endphp
+                            <b class="ad-ellip" title="{{ $sheet->from_on->format('d M Y') }} – {{ $sheet->to_on->format('d M Y') }}">{{ $sheet->from_on->format('d M Y') }} – {{ $sheet->to_on->format('d M Y') }}</b>
+                            <small class="ad-actor-dt ad-ellip" title="{{ $deptLabel }}">{{ $deptLabel }}</small>
                         </td>
                         <td>
                             @if ($approved && $approvedLast)
-                                <b>
-                                    {{ $approved->timezone(config('app.timezone'))->format('d M Y') }}
-                                    @if ($approved->toDateString() !== $approvedLast->toDateString())
-                                        – {{ $approvedLast->timezone(config('app.timezone'))->format('d M Y') }}
-                                    @endif
-                                </b>
+                                @php
+                                    $appDates = $approved->timezone(config('app.timezone'))->format('d M Y')
+                                        . ($approved->toDateString() !== $approvedLast->toDateString() ? ' – ' . $approvedLast->timezone(config('app.timezone'))->format('d M Y') : '');
+                                @endphp
+                                <b class="ad-ellip" title="{{ $appDates }}">{{ $appDates }}</b>
                             @else
                                 <b>—</b>
                             @endif
                             @if ($approvers->isNotEmpty())
-                                <small class="ad-actor-dt">{{ $approvers->implode(', ') }}</small>
+                                @php $approverLine = $approvers->implode(', '); @endphp
+                                <small class="ad-actor-dt ad-ellip" title="{{ $approverLine }}">{{ $approverLine }}</small>
                             @endif
                         </td>
                         <td class="ad-money">
-                            <b>{{ $money($totalAmount) }}</b>
-                            <small class="ad-bal-inline">
-                                {{ $totalAdvances }} {{ \Illuminate\Support\Str::plural('advance', $totalAdvances) }}
-                                · Kotak {{ (int) $sheet->kotak_count }} ({{ $money($sheet->kotak_amount) }})
-                                · Other {{ (int) $sheet->other_count }} ({{ $money($sheet->other_amount) }})
-                            </small>
+                            @php
+                                $splitLine = $totalAdvances . ' ' . \Illuminate\Support\Str::plural('advance', $totalAdvances)
+                                    . ' · Kotak ' . (int) $sheet->kotak_count . ' (' . $money($sheet->kotak_amount) . ')'
+                                    . ' · Other ' . (int) $sheet->other_count . ' (' . $money($sheet->other_amount) . ')';
+                            @endphp
+                            <b class="ad-ellip" title="{{ $money($totalAmount) }}">{{ $money($totalAmount) }}</b>
+                            <small class="ad-bal-inline ad-ellip" title="{{ $splitLine }}">{{ $splitLine }}</small>
                             @if ($sheet->missing_count)
-                                <small class="ad-over-inline">{{ $sheet->missing_count }}
+                                <small class="ad-over-inline ad-ellip" title="{{ $sheet->missing_count }} {{ __('missing bank') }}">{{ $sheet->missing_count }}
                                     {{ __('missing bank') }}</small>
                             @endif
                         </td>
@@ -115,6 +120,14 @@
                         <td colspan="6">
                             <div class="ad-subtable-wrap">
                                 <table class="ad-subtable">
+                                    <colgroup>
+                                        <col style="width: 19%">
+                                        <col style="width: 14%">
+                                        <col style="width: 26%">
+                                        <col style="width: 15%">
+                                        <col style="width: 15%">
+                                        <col style="width: 11%">
+                                    </colgroup>
                                     <thead>
                                         <tr>
                                             <th>{{ __('Employee') }}</th>
@@ -152,35 +165,31 @@
                                             @endphp
                                             <tr>
                                                 <td>
-                                                    <b>{{ $line->employee?->full_name ?? '—' }}</b>
-                                                    <small
-                                                        class="d-block ad-muted">{{ $line->employee?->employee_code }}
-                                                        @if ($line->employee?->department)
-                                                            · {{ $line->employee->department->name }}
-                                                        @endif
-                                                    </small>
+                                                    @php
+                                                        $subEmpSub = ($line->employee?->employee_code ?? '')
+                                                            . ($line->employee?->department ? ' · ' . $line->employee->department->name : '');
+                                                    @endphp
+                                                    <b class="ad-ellip" title="{{ $line->employee?->full_name ?? '—' }}">{{ $line->employee?->full_name ?? '—' }}</b>
+                                                    <small class="d-block ad-muted ad-ellip" title="{{ $subEmpSub }}">{{ $subEmpSub }}</small>
                                                 </td>
-                                                <td>{{ $line->advance?->title ?: __('Advance') }}</td>
+                                                <td><span class="ad-ellip" title="{{ $line->advance?->title ?: __('Advance') }}">{{ $line->advance?->title ?: __('Advance') }}</span></td>
                                                 <td>
                                                     <span class="b {{ $bucketClass }}">{{ $bucketLabel }}</span>
 
                                                     @if ($bank)
-                                                        <small class="d-block ad-muted">
-                                                            {{ \App\Support\BankName::orFromIfsc($bank->bank_name, $bank->ifsc) ?: 'Bank' }}
-                                                            · A/C: {{ $bank->account_number }}
-                                                            @if (filled($bank->ifsc))
-                                                                · IFSC: {{ $bank->ifsc }}
-                                                            @endif
-                                                            @if (filled($bank->branch_name))
-                                                                · Branch: {{ $bank->branch_name }}
-                                                            @endif
-                                                        </small>
+                                                        @php
+                                                            $bankInfo = (\App\Support\BankName::orFromIfsc($bank->bank_name, $bank->ifsc) ?: 'Bank')
+                                                                . ' · A/C: ' . $bank->account_number
+                                                                . (filled($bank->ifsc) ? ' · IFSC: ' . $bank->ifsc : '')
+                                                                . (filled($bank->branch_name) ? ' · Branch: ' . $bank->branch_name : '');
+                                                        @endphp
+                                                        <small class="d-block ad-muted ad-ellip" title="{{ $bankInfo }}">{{ $bankInfo }}</small>
                                                     @endif
                                                 </td>
                                                 <td>
                                                     @if ($requester)
-                                                        <span>{{ $requester['name'] }}</span>
-                                                        <small class="d-block ad-muted">{{ $requester['at'] }}</small>
+                                                        <span class="ad-ellip" title="{{ $requester['name'] }}">{{ $requester['name'] }}</span>
+                                                        <small class="d-block ad-muted ad-ellip" title="{{ $requester['at'] }}">{{ $requester['at'] }}</small>
                                                     @else
                                                         <span
                                                             class="ad-muted">{{ optional($line->requested_at)?->timezone(config('app.timezone'))->format('d M Y h:i A') ?? '—' }}</span>
@@ -188,8 +197,8 @@
                                                 </td>
                                                 <td>
                                                     @if ($decider)
-                                                        <b>{{ $decider['name'] }}</b>
-                                                        <small class="d-block ad-muted">{{ $decider['at'] }}</small>
+                                                        <b class="ad-ellip" title="{{ $decider['name'] }}">{{ $decider['name'] }}</b>
+                                                        <small class="d-block ad-muted ad-ellip" title="{{ $decider['at'] }}">{{ $decider['at'] }}</small>
                                                     @else
                                                         <span
                                                             class="ad-muted">{{ optional($line->decided_at)?->timezone(config('app.timezone'))->format('d M Y h:i A') ?? '—' }}</span>

@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AuditsChanges;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class EmployeeSalary extends Model
 {
+    use AuditsChanges;
+
     protected $fillable = ['employee_id', 'salary_structure_id', 'gross_monthly', 'effective_from'];
 
     protected function casts(): array

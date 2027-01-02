@@ -163,7 +163,9 @@
 .page-actions-bar > :only-child{grid-column:1 / -1}
 .page-actions-bar form{display:flex;min-width:0}
 .page-actions-bar.pass-bar-usable{grid-template-columns:1fr 48px}
+.page-actions-bar.pass-bar-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
 .page-actions-bar.pass-bar-decide{grid-template-columns:1fr;gap:12px}
+.pass-download-row{grid-column:1 / -1;display:grid;grid-template-columns:1fr 48px;gap:10px}
 .page-actions-bar.pass-bar-decide form:has(.pass-reject-note){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
 .pass-edit-ops{display:contents}
 .pass-edit-ops form{display:flex;min-width:0}

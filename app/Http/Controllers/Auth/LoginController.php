@@ -55,6 +55,7 @@ class LoginController extends Controller
 
     public function destroy(Request $request): RedirectResponse
     {
+        AuditLogger::record('logout', $request->user());
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();

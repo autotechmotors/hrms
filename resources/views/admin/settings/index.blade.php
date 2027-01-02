@@ -9,283 +9,160 @@
                 <div class="st-out-lock-bar"><span id="stBusyBar"></span></div>
             </div>
         </div>
-        <div class="ph">
-            <div>
-                <h1>{{ __('Settings') }}</h1>
-                <p>Company rules for the IN device suspend, and for when OUT closes. Super Admin and HR Admin are never auto-suspended.</p>
-            </div>
-            <div class="ac">
-                <button class="btn pr" type="submit" form="settingsForm" id="stSaveBtn">{{ __('Save settings') }}</button>
-            </div>
+        @php
+            $panels = [
+                'company' => ['building', 'Company profile', 'Company name and logo', 'Your company identity appears in the header, sign-in screen and installed app.'],
+                'inactive' => ['shield', 'IN attendance', 'Auto-block without in / out', 'Set how long an employee can go without a punch before IN access is suspended.'],
+                'holidays' => ['cal', 'Holidays & shifts', 'Holiday rules and shifts', 'Set the pay rule and default times for company holidays.'],
+                'out' => ['out', 'OUT access', 'OUT access', 'Choose when employees can use the OUT device.'],
+                'network' => ['cpu', 'Device network', 'Hikvision connections', 'Manage the public IP addresses used to reach your devices.'],
+            ];
+            $tools = [
+                'overdue' => ['users', 'Currently overdue'],
+                'passwords' => ['lock', 'Login passwords'],
+                'sessions' => ['clock', 'Worked time'],
+                'punches' => ['finger', 'Missing punches'],
+            ];
+            $activePanel = old('section', request()->hasAny(['overdue', 'page']) ? 'overdue' : 'company');
+        @endphp
+        <div class="ph st-heading">
+            <h1>{{ __('Settings') }}</h1>
+            <span class="st-zone"><x-i name="clock" :size="14" /> {{ config('app.timezone') }} · {{ now()->timezone(config('app.timezone'))->format('h:i A') }}</span>
         </div>
-
         @include('operations.errors')
-
-        <div class="st-grid">
-            <form id="settingsForm" class="card ef-sec rl-page" method="post" action="{{ route('settings.update') }}" enctype="multipart/form-data">
-                @csrf
-                @method('put')
-                <header>
-                    <div>
-                        <h3>{{ __('Company name and logo') }}</h3>
-                        <p>{{ __('Shown in the header, the browser tab, the sign-in card, and the installed app.') }}</p>
-                    </div>
-                </header>
-                <div class="cb">
-                    <div class="st-brand">
-                        <img class="brand-icon" src="{{ \App\Support\Brand::logoUrl() }}" alt="" width="56" height="56">
-                        <div class="st-brand-fields">
-                            <x-text-field
-                                name="company_name"
-                                :label="__('Company name')"
-                                :value="old('company_name', $company?->name)"
-                                required
-                                maxlength="120"
-                            />
-                            <label class="form-label" for="company_logo">{{ __('Logo') }}</label>
-                            <input class="form-control" id="company_logo" type="file" name="company_logo" accept="image/png,image/jpeg,image/webp">
-                            <p class="form-text">{{ __('PNG, JPG, or WebP. Up to 2 MB. A square picture fits best.') }}</p>
-                            @if(\App\Support\Brand::hasLogo())
-                                <label class="lv-check"><input type="checkbox" name="remove_logo" value="1"><span>{{ __('Remove logo and use the HRMS mark') }}</span></label>
-                            @endif
+        <div class="st-workspace">
+            <nav class="card st-nav" aria-label="{{ __('Settings sections') }}">
+                @foreach(['Configuration' => $panels, 'Review & tools' => $tools] as $group => $items)
+                    <div class="st-group">{{ __($group) }}</div>
+                    @foreach($items as $key => [$icon, $title])
+                        <button type="button" data-settings-link="{{ $key }}" aria-controls="st-{{ $key }}" aria-current="{{ $activePanel === $key ? 'true' : 'false' }}">
+                            <x-i :name="$icon" :size="17" /><span>{{ __($title) }}</span>
+                            @if($key === 'overdue' && $overdueTotal)<b>{{ $overdueTotal }}</b>@endif
+                            <x-i name="right" :size="14" />
+                        </button>
+                    @endforeach
+                @endforeach
+            </nav>
+            <select data-native class="form-control st-mobile-nav" aria-label="{{ __('Settings section') }}" id="stChoose">
+                @foreach(['Configuration' => $panels, 'Review & tools' => $tools] as $group => $items)
+                    <optgroup label="{{ __($group) }}">
+                        @foreach($items as $key => [$icon, $title])
+                            <option value="{{ $key }}" @selected($activePanel === $key)>{{ __($title) }}</option>
+                        @endforeach
+                    </optgroup>
+                @endforeach
+            </select>
+            <div class="st-content">
+                @foreach($panels as $key => [$icon, $title, $heading, $description])
+                    @php $formId = $key === 'company' ? 'settingsForm' : 'settingsForm-'.$key; @endphp
+                    <section id="st-{{ $key }}" data-settings-panel="{{ $key }}" @if($activePanel !== $key) hidden @endif>
+                        <div class="card ef-sec st-config">
+                            <header>
+                                <span class="st-symbol"><x-i :name="$icon" :size="21" /></span>
+                                <div><h3>{{ __($heading) }}</h3><p>{{ __($description) }}</p></div>
+                            </header>
+                            <form id="{{ $formId }}" data-settings-form class="cb rl-page" method="post" action="{{ route('settings.update') }}" enctype="multipart/form-data">
+                                @csrf
+                                @method('put')
+                                <input type="hidden" name="section" value="{{ $key }}">
+                                @include('admin.settings._'.$key)
+                            </form>
+                            <footer class="st-actions">
+                                <span role="status" aria-live="polite"></span>
+                                <button class="btn pr" type="submit" form="{{ $formId }}"><x-i name="check" /> {{ __('Save changes') }}</button>
+                            </footer>
                         </div>
-                    </div>
-                </div>
-                <header>
-                    <div>
-                        <h3>{{ __('Auto-block without in / out') }}</h3>
-                        <p>Anyone else with no punch for the set days is suspended on the IN device. An employee can have their own day count. A blank count uses this one.</p>
-                    </div>
-                </header>
-                <div class="cb">
-                    <x-flag-switch
-                        name="block_inactive_enabled"
-                        :label="__('Turn this rule on')"
-                        hint="Off means nobody is auto-suspended on the IN device."
-                        :checked="$setting->block_inactive_enabled"
-                    />
-                    <input type="hidden" name="holiday_sandwich_present" value="1">
-                    <x-flag-switch
-                        name="holiday_sandwich_enabled"
-                        :label="__('Holiday Sandwich Rule')"
-                        hint="When ON, if an employee is Absent on both the working day before and the working day after a holiday or weekly off block, the intervening holiday/off days are treated as unpaid cutoff."
-                        :checked="(bool) ($attendanceRule->holiday_sandwich_enabled ?? true)"
-                    />
-                    @php $holidayShiftWindows = $setting->holidayShiftWindows(); @endphp
-                    <div class="st-days" style="margin-top:16px">
-                        <label class="form-label">{{ __('Default holiday shift timings') }}</label>
-                        <div class="st-shift-grid">
-                            <div class="st-shift-box">
-                                <small>{{ __('Day shift (default 08:00 AM – 07:00 PM)') }}</small>
-                                <div class="st-shift-row">
-                                    <label>
-                                        <span>{{ __('Start time') }}</span>
-                                        <input class="form-control" type="time" name="holiday_day_start" value="{{ old('holiday_day_start', $holidayShiftWindows['day']['start']) }}" required>
-                                    </label>
-                                    <label>
-                                        <span>{{ __('End time') }}</span>
-                                        <input class="form-control" type="time" name="holiday_day_end" value="{{ old('holiday_day_end', $holidayShiftWindows['day']['end']) }}" required>
-                                    </label>
-                                </div>
-                            </div>
-                            <div class="st-shift-box">
-                                <small>{{ __('Night shift (default 08:00 PM – 07:00 AM)') }}</small>
-                                <div class="st-shift-row">
-                                    <label>
-                                        <span>{{ __('Start time') }}</span>
-                                        <input class="form-control" type="time" name="holiday_night_start" value="{{ old('holiday_night_start', $holidayShiftWindows['night']['start']) }}" required>
-                                    </label>
-                                    <label>
-                                        <span>{{ __('End time') }}</span>
-                                        <input class="form-control" type="time" name="holiday_night_end" value="{{ old('holiday_night_end', $holidayShiftWindows['night']['end']) }}" required>
-                                    </label>
-                                </div>
-                            </div>
-                        </div>
-                        <p class="form-text">{{ __('Used to auto-fill Day Shift and Night Shift start & end times when creating a Full Day or Half Day holiday. Half Day automatically fills the Start Time from these defaults and keeps both editable.') }}</p>
-                    </div>
-                    <div class="st-days">
-                        <x-text-field
-                            name="block_inactive_days"
-                            :label="__('Days without in / out')"
-                            type="number"
-                            :value="old('block_inactive_days', $setting->block_inactive_days)"
-                            required
-                        />
-                        <p class="form-text">Calendar days including today with no IN or OUT. This turns Off the IN toggle (`in_suspended`) and blocks the IN device. Turn IN back On on Employees to open it. The Blocked switch on that list stays separate.</p>
-                    </div>
-                    <ul class="st-notes">
-                        <li>Any IN or OUT in the selected number of days keeps IN open. For example, on 2 January, five days covers 29 December through 2 January. New employees get the saved number of days from joining. Reopening IN gives them that many full days after the reopening date. OUT is unchanged.</li>
-                        <li>Saving while the rule is on suspends everyone already over their limit. The scheduled job does the same once each day.</li>
-                        <li>Super Admin and HR Admin stay open on the IN device even when they have no punches.</li>
-                    </ul>
-                    <div class="st-days">
-                        <x-text-field
-                            name="out_inactive_minutes"
-                            :label="__('Minutes before out')"
-                            type="number"
-                            :value="old('out_inactive_minutes', $setting->out_inactive_minutes)"
-                            required
-                            min="0"
-                            max="240"
-                        />
-                        <p class="form-text">After the morning IN, that person stays blocked on the OUT device until this many minutes before the shift end. Shift end 6:00 and 5 minutes opens OUT at 5:55. An approved gate pass opens OUT this many minutes before the pass out time. A pass approved inside that window opens OUT at once. Company work still counts in pay. Personal work outside the break does not.</p>
-                    </div>
-                    @if($canManageOutLock)
-                        <div class="rl-rule" id="stOutLock">
-                            <span class="rl-k">{{ __('Pause OUT lock') }}</span>
-                            <label class="rl-switch" for="out_lock_paused-switch">
-                                <input type="checkbox" id="out_lock_paused-switch" value="1" @checked($setting->out_lock_paused) data-rl-switch data-on="{{ __('On') }}" data-off="{{ __('Off') }}">
-                                <span class="rl-ui"></span>
-                                <span class="rl-txt">{{ $setting->out_lock_paused ? __('On') : __('Off') }}</span>
-                            </label>
-                            <p>{{ __('On for a game or a test: an IN does not close the OUT door, so people can go in and out. Off asks whether the lock returns for every employee or for one employee ID. A person closed by hand stays closed.') }}</p>
-                            <div class="st-out-lock-list" id="stOutLockList" @if($outLockEnforced->isEmpty()) hidden @endif>
-                                <p>{{ __('OUT lock is on for these people. Everyone else stays paused.') }}</p>
-                                <ul>
-                                    @foreach($outLockEnforced as $person)
-                                        <li>
-                                            <span>{{ $person->employee_code }} — {{ $person->full_name }}</span>
-                                            <button class="btn sm" type="button" data-out-lock-restore="{{ $person->id }}">{{ __('Pause again') }}</button>
-                                        </li>
-                                    @endforeach
-                                </ul>
-                            </div>
-                        </div>
-                    @endif
-                    <div class="st-days" style="margin-top:16px">
-                        <label class="form-label">{{ __('Terminal public IPs (Multi-WAN)') }}</label>
-                        <input type="hidden" name="hikvision_public_ips_present" value="1">
-                        <div id="stPublicIps" style="display:grid;gap:8px;max-width:460px">
-                            @forelse($publicIps as $idx => $ip)
-                                <div class="st-ip-row" style="display:flex;gap:8px;align-items:center">
-                                    <input class="form-control" type="text" name="hikvision_public_ips[]" value="{{ $ip }}" placeholder="e.g. 103.84.105.236" inputmode="decimal" aria-label="{{ __('Public IP') }}">
-                                    @if($activePublicIp !== '' && $activePublicIp === $ip)
-                                        <span class="b ok">{{ __('Active') }}</span>
+                        @if($key === 'out' && $canManageOutLock)
+                            <section class="card st-stat" id="stOutLockStat">
+                                <small>OUT lock</small>
+                                <b class="{{ $setting->out_lock_paused && $outLockEnforced->isEmpty() ? '' : 'on' }}" id="stOutLockStatState">{{ $setting->out_lock_paused ? ($outLockEnforced->isEmpty() ? 'Paused' : 'Paused, with exceptions') : 'On' }}</b>
+                                <span id="stOutLockStatNote">{{ $setting->out_lock_paused ? ($outLockEnforced->isEmpty() ? 'IN does not close OUT. Turn this off to use the shift and gate pass again.' : 'Most people can go in and out. The listed employee IDs keep the OUT lock.') : 'After IN, OUT stays closed until the saved minutes or an approved gate pass.' }}</span>
+                            </section>
+                        @endif
+                    </section>
+                @endforeach
+                <div id="st-overdue" data-settings-panel="overdue" @if($activePanel !== 'overdue') hidden @endif>
+                    <section class="card ef-sec st-idle" id="stIdle" data-idle-count="{{ $overdueTotal }}">
+                        <header>
+                            <div>
+                                <h3>{{ __('Currently overdue') }}</h3>
+                                <p>
+                                    @if($setting->block_inactive_enabled)
+                                        Already past their day limit. Saving suspends them on the IN device. The daily job does the same.
+                                    @else
+                                        Turn the rule on and save to start suspending the IN device.
                                     @endif
-                                    <button class="btn sm" type="button" data-remove-ip aria-label="{{ __('Remove') }}">&times;</button>
-                                </div>
-                            @empty
-                                <div class="st-ip-row" style="display:flex;gap:8px;align-items:center">
-                                    <input class="form-control" type="text" name="hikvision_public_ips[]" value="" placeholder="e.g. 103.84.105.236" inputmode="decimal" aria-label="{{ __('Public IP') }}">
-                                    <button class="btn sm" type="button" data-remove-ip aria-label="{{ __('Remove') }}">&times;</button>
-                                </div>
-                            @endforelse
-                        </div>
-                        @if($errors->has('hikvision_public_ips.*') || $errors->has('hikvision_public_ips'))
-                            <p class="form-text" style="color:var(--danger, #dc2626)">{{ $errors->first('hikvision_public_ips.*') ?: $errors->first('hikvision_public_ips') }}</p>
-                        @endif
-                        <div style="margin-top:8px">
-                            <button class="btn sm" type="button" id="stAddPublicIp">+ {{ __('Add public IP') }}</button>
-                        </div>
-                        <p class="form-text">
-                            {{ __('Add all office WAN public IPs that forward ports 18080 (IN) / 18081 (OUT) to your face terminals. HRMS automatically tries every saved IP and fails over when your ISP switches.') }}
-                            @if($envPublicIp !== '')
-                                {{ __('Fallback .env IP:') }} <code>{{ $envPublicIp }}</code>
+                                </p>
+                            </div>
+                            <span class="b {{ $idle->total() === 0 ? 'ok' : 'wn' }}" id="stCount">{{ $idle->total() }}</span>
+                        </header>
+                        <div class="cb">
+                            @if($setting->block_inactive_enabled && $overdueTotal > 0)
+                                <p class="st-alert"><b>{{ $overdueTotal }} people</b> are past their day limit. Save suspends them on the IN device now. The daily job suspends anyone who crosses their limit later. Super Admin and HR Admin stay open.</p>
                             @endif
-                        </p>
-                    </div>
-                </div>
-            </form>
-
-            <aside class="st-side">
-                <section class="card st-stat">
-                    <small>Device clock</small>
-                    <b>{{ now()->timezone(config('app.timezone'))->format('h:i A') }}</b>
-                    <span>IN and OUT follow {{ config('app.timezone') }}. The minute job sets both clocks to this server time.</span>
-                </section>
-                <section class="card st-stat">
-                    <small>Rule</small>
-                    <b class="{{ $setting->block_inactive_enabled ? 'on' : '' }}">{{ $setting->block_inactive_enabled ? 'On' : 'Off' }}</b>
-                    <span>{{ $setting->block_inactive_days }} days without a punch</span>
-                </section>
-                @if($canManageOutLock)
-                <section class="card st-stat" id="stOutLockStat">
-                    <small>OUT lock</small>
-                    <b class="{{ $setting->out_lock_paused && $outLockEnforced->isEmpty() ? '' : 'on' }}" id="stOutLockStatState">{{ $setting->out_lock_paused ? ($outLockEnforced->isEmpty() ? 'Paused' : 'Paused, with exceptions') : 'On' }}</b>
-                    <span id="stOutLockStatNote">{{ $setting->out_lock_paused ? ($outLockEnforced->isEmpty() ? 'IN does not close OUT. Turn this off to use the shift and gate pass again.' : 'Most people can go in and out. The listed employee IDs keep the OUT lock.') : 'After IN, OUT stays closed until the saved minutes or an approved gate pass.' }}</span>
-                </section>
-                @endif
-                <section class="card st-stat">
-                    <small>Overdue now</small>
-                    <b>{{ $overdueTotal }}</b>
-                    <span>{{ $setting->block_inactive_enabled ? 'Suspended on the IN device on save, and once each day by the scheduled job.' : 'Shown for review. The rule is off.' }}</span>
-                </section>
-                <section class="card st-stat" id="stGenPasswordsCard">
-                    <small>{{ __('Missing login passwords') }}</small>
-                    <b id="stMissingPasswordsCount">{{ $missingPasswordsCount }}</b>
-                    <span>{{ __('Auto-generate ID logins & passwords for employees whose password is not generated yet. Existing passwords stay untouched.') }}</span>
-                    <div class="st-act" style="margin-top:12px">
-                        <button
-                            class="btn pr"
-                            type="button"
-                            id="stGenPasswordsBtn"
-                            data-url="{{ route('settings.generate-passwords') }}"
-                            @disabled($missingPasswordsCount === 0)
-                        >{{ $missingPasswordsCount > 0 ? __('Generate missing passwords') : __('All passwords generated') }}</button>
-                    </div>
-                </section>
-                <section class="card st-stat" id="stSessionsCard">
-                    <small>{{ __('Attendance & worked time') }}</small>
-                    <b>{{ __('Rebuild & fix worked time') }}</b>
-                    <span>{{ __('Checks all employees for each date in range, uses each visit\'s last OUT punch, fixes unclosed/gate-pass outings, and recalculates worked minutes and status. Punches are never deleted; manual clock edits stay.') }}</span>
-                    <div class="st-act" style="margin-top:12px;display:grid;gap:8px">
-                        <label for="stSessFrom" style="margin:0">{{ __('From') }}</label>
-                        <input id="stSessFrom" class="form-control" type="date" value="{{ now()->subMonthNoOverflow()->startOfMonth()->toDateString() }}" max="{{ now()->toDateString() }}">
-                        <label for="stSessTo" style="margin:0">{{ __('To') }}</label>
-                        <input id="stSessTo" class="form-control" type="date" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}">
-                        <label class="lv-check" style="margin-top:2px;font-size:12.5px">
-                            <input type="checkbox" id="stSessFillMissing" value="1" checked>
-                            <span>{{ __('Also fulfill missing days for active employees') }}</span>
-                        </label>
-                        <button class="btn pr" type="button" id="stSessionsBtn" data-url="{{ route('settings.rebuild-sessions') }}">{{ __('Rebuild & fix worked time') }}</button>
-                        <div class="st-sess-progress" id="stSessionsProgress" hidden>
-                            <div class="st-out-lock-bar"><span id="stSessionsBar"></span></div>
+                            <form id="stFind" class="st-find" method="get" action="{{ route('settings.edit') }}">
+                                <label for="stOverdue">Search overdue</label>
+                                <input id="stOverdue" class="form-control" type="search" name="overdue" value="{{ $overdueTerm }}" placeholder="{{ __('Name or employee code') }}" autocomplete="off">
+                            </form>
+                            @include('admin.settings._idle')
                         </div>
-                        <small id="stSessionsNote" class="text-muted" aria-live="polite"></small>
-                    </div>
-                </section>
-                <section class="card st-stat" id="stMissingPunchCard">
-                    <small>{{ __('Machine punches') }}</small>
-                    <b>{{ __('Sync missing from machines') }}</b>
-                    <span>{{ __('Reads IN and OUT terminals for each date. Saves or restores any face entry the machine has and HRMS is missing (including deleted dates and non-Thank-you face rows). Existing punches stay. Then rebuilds that day for every person who punched.') }}</span>
-                    <div class="st-act" style="margin-top:12px;display:grid;gap:8px">
-                        <label for="stMissFrom" style="margin:0">{{ __('From') }}</label>
-                        <input id="stMissFrom" class="form-control" type="date" value="{{ now()->subDays(7)->toDateString() }}" max="{{ now()->toDateString() }}">
-                        <label for="stMissTo" style="margin:0">{{ __('To') }}</label>
-                        <input id="stMissTo" class="form-control" type="date" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}">
-                        <button class="btn pr" type="button" id="stMissingPunchBtn" data-url="{{ route('settings.sync-missing-punches') }}">{{ __('Sync missing punches') }}</button>
-                        <small id="stMissingPunchNote" class="text-muted" aria-live="polite"></small>
-                    </div>
-                </section>
-            </aside>
-        </div>
-
-        <section class="card ef-sec st-idle" id="stIdle" data-idle-count="{{ $overdueTotal }}">
-            <header>
-                <div>
-                    <h3>{{ __('Currently overdue') }}</h3>
-                    <p>
-                        @if($setting->block_inactive_enabled)
-                            Already past their day limit. Saving suspends them on the IN device. The daily job does the same.
-                        @else
-                            Turn the rule on and save to start suspending the IN device.
-                        @endif
-                    </p>
+                    </section>
                 </div>
-                <span class="b {{ $idle->total() === 0 ? 'ok' : 'wn' }}" id="stCount">{{ $idle->total() }}</span>
-            </header>
-            <div class="cb">
-                @if($setting->block_inactive_enabled && $overdueTotal > 0)
-                    <p class="st-alert"><b>{{ $overdueTotal }} people</b> are past their day limit. Save suspends them on the IN device now. The daily job suspends anyone who crosses their limit later. Super Admin and HR Admin stay open.</p>
-                @endif
-                <form id="stFind" class="st-find" method="get" action="{{ route('settings.edit') }}">
-                    <label for="stOverdue">Search overdue</label>
-                    <input id="stOverdue" class="form-control" type="search" name="overdue" value="{{ $overdueTerm }}" placeholder="{{ __('Name or employee code') }}" autocomplete="off">
-                </form>
-                @include('admin.settings._idle')
+                <div id="st-passwords" data-settings-panel="passwords" hidden>
+                    <section class="card st-stat" id="stGenPasswordsCard">
+                        <small>{{ __('Missing login passwords') }}</small>
+                        <b id="stMissingPasswordsCount">{{ $missingPasswordsCount }}</b>
+                        <span>{{ __('Auto-generate ID logins & passwords for employees whose password is not generated yet. Existing passwords stay untouched.') }}</span>
+                        <div class="st-act" style="margin-top:12px">
+                            <button
+                                class="btn pr"
+                                type="button"
+                                id="stGenPasswordsBtn"
+                                data-url="{{ route('settings.generate-passwords') }}"
+                                @disabled($missingPasswordsCount === 0)
+                            >{{ $missingPasswordsCount > 0 ? __('Generate missing passwords') : __('All passwords generated') }}</button>
+                        </div>
+                    </section>
+                </div>
+                <div id="st-sessions" data-settings-panel="sessions" hidden>
+                    <section class="card st-stat" id="stSessionsCard">
+                        <small>{{ __('Attendance & worked time') }}</small>
+                        <b>{{ __('Rebuild & fix worked time') }}</b>
+                        <span>{{ __('Checks all employees for each date in range, uses each visit\'s last OUT punch, fixes unclosed/gate-pass outings, and recalculates worked minutes and status. Punches are never deleted; manual clock edits stay.') }}</span>
+                        <div class="st-act" style="margin-top:12px;display:grid;gap:8px">
+                            <label for="stSessFrom" style="margin:0">{{ __('From') }}</label>
+                            <input id="stSessFrom" class="form-control" type="date" value="{{ now()->subMonthNoOverflow()->startOfMonth()->toDateString() }}" max="{{ now()->toDateString() }}">
+                            <label for="stSessTo" style="margin:0">{{ __('To') }}</label>
+                            <input id="stSessTo" class="form-control" type="date" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}">
+                            <label class="lv-check" style="margin-top:2px;font-size:12.5px">
+                                <input type="checkbox" id="stSessFillMissing" value="1" checked>
+                                <span>{{ __('Also fulfill missing days for active employees') }}</span>
+                            </label>
+                            <button class="btn pr" type="button" id="stSessionsBtn" data-url="{{ route('settings.rebuild-sessions') }}">{{ __('Rebuild & fix worked time') }}</button>
+                            <div class="st-sess-progress" id="stSessionsProgress" hidden>
+                                <div class="st-out-lock-bar"><span id="stSessionsBar"></span></div>
+                            </div>
+                            <small id="stSessionsNote" class="text-muted" aria-live="polite"></small>
+                        </div>
+                    </section>
+                </div>
+                <div id="st-punches" data-settings-panel="punches" hidden>
+                    <section class="card st-stat" id="stMissingPunchCard">
+                        <small>{{ __('Machine punches') }}</small>
+                        <b>{{ __('Sync missing from machines') }}</b>
+                        <span>{{ __('Reads IN and OUT terminals for each date. Saves or restores any face entry the machine has and HRMS is missing (including deleted dates and non-Thank-you face rows). Existing punches stay. Then rebuilds that day for every person who punched.') }}</span>
+                        <div class="st-act" style="margin-top:12px;display:grid;gap:8px">
+                            <label for="stMissFrom" style="margin:0">{{ __('From') }}</label>
+                            <input id="stMissFrom" class="form-control" type="date" value="{{ now()->subDays(7)->toDateString() }}" max="{{ now()->toDateString() }}">
+                            <label for="stMissTo" style="margin:0">{{ __('To') }}</label>
+                            <input id="stMissTo" class="form-control" type="date" value="{{ now()->toDateString() }}" max="{{ now()->toDateString() }}">
+                            <button class="btn pr" type="button" id="stMissingPunchBtn" data-url="{{ route('settings.sync-missing-punches') }}">{{ __('Sync missing punches') }}</button>
+                            <small id="stMissingPunchNote" class="text-muted" aria-live="polite"></small>
+                        </div>
+                    </section>
+                </div>
             </div>
-        </section>
+        </div>
     </div>
 
     @if($canManageOutLock)
@@ -321,12 +198,42 @@
     @endif
 @endsection
 
+@push('styles')
+    @include('admin.settings._styles')
+@endpush
 @push('scripts')
     <script>
         (function () {
             const root = document.querySelector('.st-page');
-            const form = document.getElementById('settingsForm');
-            if (!root || !form) return;
+            if (!root) return;
+            const choose = root.querySelector('#stChoose');
+            const panels = root.querySelectorAll('[data-settings-panel]');
+            const links = root.querySelectorAll('[data-settings-link]');
+            function showSection(key) {
+                if (!Array.from(panels).some(panel => panel.dataset.settingsPanel === key)) return;
+                panels.forEach(panel => { panel.hidden = panel.dataset.settingsPanel !== key; });
+                links.forEach(link => link.setAttribute('aria-current', String(link.dataset.settingsLink === key)));
+                choose.value = key;
+            }
+            function navigate(key) {
+                showSection(key);
+                history.replaceState(null, '', '#' + key);
+            }
+            links.forEach(link => link.addEventListener('click', () => navigate(link.dataset.settingsLink)));
+            choose.addEventListener('change', () => navigate(choose.value));
+            showSection(location.hash.slice(1) || choose.value);
+            window.addEventListener('hashchange', () => showSection(location.hash.slice(1) || 'company'));
+            root.querySelectorAll('[data-settings-form]').forEach(panelForm => {
+                const mark = (event) => {
+                    if (event.target.id === 'out_lock_paused-switch') return;
+                    const status = panelForm.nextElementSibling.querySelector('[role=status]');
+                    status.classList.remove('is-saved');
+                    status.textContent = @json(__('Unsaved changes'));
+                    root.querySelector('[data-settings-link="' + panelForm.elements.section.value + '"]').classList.add('is-edited');
+                };
+                panelForm.addEventListener('input', mark);
+                panelForm.addEventListener('change', mark);
+            });
 
             let timer = null;
             let request = null;
@@ -353,7 +260,7 @@
                         }
                         const clean = new URL(target);
                         clean.searchParams.delete('partial');
-                        history.replaceState(null, '', clean.pathname + clean.search);
+                        history.replaceState(null, '', clean.pathname + clean.search + location.hash);
                     },
                     error(xhr) {
                         if (xhr.statusText === 'abort') return;
@@ -385,7 +292,7 @@
                 load(link.href, field ? field.value.trim() : '');
             });
 
-            const saveBtn = document.getElementById('stSaveBtn');
+            const saveButtons = root.querySelectorAll('.st-actions button');
             const busy = document.getElementById('stBusy');
             const busyTitle = document.getElementById('stBusyTitle');
             const busyNote = document.getElementById('stBusyNote');
@@ -396,12 +303,11 @@
                 if (busyTitle) busyTitle.textContent = title;
                 if (busyNote) busyNote.textContent = note;
                 if (busyBar) busyBar.style.width = total ? Math.round((done / total) * 100) + '%' : '12%';
-                if (saveBtn) saveBtn.disabled = true;
+                saveButtons.forEach(button => { button.disabled = true; });
             };
             const hideBusy = () => {
                 if (busy) busy.hidden = true;
-                if (saveBtn) saveBtn.disabled = false;
-                form.dataset.confirmed = '';
+                saveButtons.forEach(button => { button.disabled = false; });
             };
             const chunkIds = (ids, size) => {
                 const groups = [];
@@ -432,7 +338,7 @@
                 showBusy(title, '0 / ' + total + ' ' + @json(__('done')) + ', ' + total + ' ' + @json(__('remaining')), 0, total);
                 return next(0);
             };
-            const saveSettings = () => {
+            const saveSettings = (form) => {
                 if (!window.jQuery) {
                     form.submit();
                     return;
@@ -448,7 +354,11 @@
                 }).done((res) => {
                     const ids = res.door_ids || [];
                     const after = () => {
-                        if (res.company_name) {
+                        const status = form.nextElementSibling.querySelector('[role=status]');
+                        status.classList.add('is-saved');
+                        status.textContent = @json(__('Changes saved'));
+                        root.querySelector('[data-settings-link="' + form.elements.section.value + '"]').classList.remove('is-edited');
+                        if (res.company_name && form.elements.section.value === 'company') {
                             document.querySelectorAll('.brand-icon').forEach((img) => {
                                 if (res.logo_url) img.src = res.logo_url;
                             });
@@ -474,21 +384,22 @@
                 });
             };
 
-            form.addEventListener('submit', (event) => {
+            root.addEventListener('submit', (event) => {
+                const form = event.target;
+                if (!form.matches('[data-settings-form]')) return;
                 event.preventDefault();
-                const toggle = document.getElementById('block_inactive_enabled-switch');
-                if (toggle && toggle.checked && form.dataset.confirmed !== '1') {
+                const toggle = form.querySelector('#block_inactive_enabled-switch');
+                if (toggle && toggle.checked) {
                     window.askConfirm(
                         @json(__('Saving with the rule on blocks everyone already over the days you set. Super Admin and HR Admin stay active.')),
                         {label: @json(__('Save and block')), danger: true}
                     ).then((ok) => {
                         if (!ok) return;
-                        form.dataset.confirmed = '1';
-                        saveSettings();
+                        saveSettings(form);
                     });
                     return;
                 }
-                saveSettings();
+                saveSettings(form);
             });
 
             const genBtn = document.getElementById('stGenPasswordsBtn');
@@ -927,6 +838,7 @@
                 ipHost.addEventListener('click', (event) => {
                     const btn = event.target.closest('[data-remove-ip]');
                     if (!btn) return;
+                    ipHost.dispatchEvent(new Event('input', { bubbles: true }));
                     const rows = ipHost.querySelectorAll('.st-ip-row');
                     const row = btn.closest('.st-ip-row');
                     if (rows.length <= 1 && row) {

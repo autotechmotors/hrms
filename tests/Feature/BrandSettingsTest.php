@@ -12,6 +12,37 @@ class BrandSettingsTest extends TestCase
 {
     use BuildsOrganization, RefreshDatabase;
 
+    public function test_settings_sections_save_independently(): void
+    {
+        $this->seedAccess();
+        $org = $this->makeCompany('PAN');
+        $this->actingAsScoped($this->makeUser('super-admin', $org['company']));
+        $setting = \App\Models\CompanySetting::forCompany($org['company']->id);
+        $setting->update(['block_inactive_enabled' => true, 'block_inactive_days' => 8, 'out_inactive_minutes' => 12]);
+        $this->get(route('settings.edit'))->assertOk()->assertSee('data-settings-panel="holidays"', false);
+        $this->putJson(route('settings.update'), [
+            'section' => 'company', 'company_name' => 'Panel Test', 'block_inactive_days' => 3,
+        ])->assertOk()->assertJsonPath('door_ids', []);
+        $this->assertSame('Panel Test', $org['company']->fresh()->name);
+        $this->assertTrue((bool) $setting->fresh()->block_inactive_enabled);
+        $this->assertSame(8, (int) $setting->fresh()->block_inactive_days);
+        $this->putJson(route('settings.update'), [
+            'section' => 'holidays', 'holiday_sandwich_present' => 1, 'holiday_sandwich_enabled' => 1,
+            'holiday_day_start' => '08:30', 'holiday_day_end' => '19:00',
+            'holiday_night_start' => '20:00', 'holiday_night_end' => '07:00',
+        ])->assertOk();
+        $this->putJson(route('settings.update'), [
+            'section' => 'inactive', 'block_inactive_enabled' => false, 'block_inactive_days' => 5,
+        ])->assertOk();
+        $this->assertSame(5, (int) $setting->fresh()->block_inactive_days);
+        $this->assertSame(12, (int) $setting->fresh()->out_inactive_minutes);
+        $this->assertSame('08:30', $setting->fresh()->holidayShiftWindows()['day']['start']);
+        $this->putJson(route('settings.update'), ['section' => 'out'])->assertUnprocessable();
+        $this->putJson(route('settings.update'), ['section' => 'out', 'out_inactive_minutes' => 18])->assertOk();
+        $this->putJson(route('settings.update'), ['section' => 'network', 'hikvision_public_ips_present' => 1])->assertOk();
+        $this->assertSame(18, (int) $setting->fresh()->out_inactive_minutes);
+    }
+
     public function test_settings_company_name_and_logo_drive_the_header_and_tab(): void
     {
         $this->seedAccess();

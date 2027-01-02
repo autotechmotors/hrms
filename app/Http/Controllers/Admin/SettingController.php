@@ -147,59 +147,64 @@ class SettingController extends Controller
             ]);
         }
 
+        // Older clients submit the complete form. Each settings panel submits only its own values.
+        $section = $request->validate(['section' => ['sometimes', 'in:company,inactive,holidays,out,network']])['section'] ?? null;
+        $saveInactive = $section === null || $section === 'inactive';
+        $saveOut = $section === null || $section === 'out';
+        $saveHolidays = $section === null || $section === 'holidays';
+        $saveNetwork = $section === null || $section === 'network';
+
         $data = $request->validate([
             'block_inactive_enabled' => ['sometimes', 'boolean'],
-            'block_inactive_days' => ['required', 'integer', 'min:1', 'max:365'],
-            'out_inactive_minutes' => ['required', 'integer', 'min:0', 'max:240'],
+            'block_inactive_days' => [$saveInactive ? 'required' : 'sometimes', 'integer', 'min:1', 'max:365'],
+            'out_inactive_minutes' => [$saveOut ? 'required' : 'sometimes', 'integer', 'min:0', 'max:240'],
             'holiday_sandwich_enabled' => ['sometimes', 'boolean'],
-            'holiday_day_start' => ['sometimes', 'required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'holiday_day_end' => ['sometimes', 'required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'holiday_night_start' => ['sometimes', 'required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'holiday_night_end' => ['sometimes', 'required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'holiday_day_start' => [$section === 'holidays' ? 'required' : 'sometimes', 'date_format:H:i,H:i:s'],
+            'holiday_day_end' => [$section === 'holidays' ? 'required' : 'sometimes', 'date_format:H:i,H:i:s'],
+            'holiday_night_start' => [$section === 'holidays' ? 'required' : 'sometimes', 'date_format:H:i,H:i:s'],
+            'holiday_night_end' => [$section === 'holidays' ? 'required' : 'sometimes', 'date_format:H:i,H:i:s'],
             'hikvision_public_ips' => ['nullable', 'array', 'max:20'],
             'hikvision_public_ips.*' => ['nullable', 'string', 'max:64'],
         ]);
 
         $setting = CompanySetting::forCompany($this->companyId());
-        $publicIps = $this->validatedPublicIps(
+        $publicIps = $saveNetwork ? $this->validatedPublicIps(
             $request->has('hikvision_public_ips') || $request->boolean('hikvision_public_ips_present')
                 ? (array) ($data['hikvision_public_ips'] ?? [])
                 : $setting->publicIps()
-        );
+        ) : null;
 
-        $this->saveBrand($request);
+        if ($section === null || $section === 'company') {
+            $this->saveBrand($request);
+        }
 
-        $minutesChanged = (int) $setting->out_inactive_minutes !== (int) $data['out_inactive_minutes'];
+        $minutesChanged = $saveOut && (int) $setting->out_inactive_minutes !== (int) $data['out_inactive_minutes'];
 
-        $toTime = static function (?string $raw, string $fallback): string {
-            $str = trim((string) $raw);
-            if (preg_match('/^(\d{2}:\d{2})/', $str, $m)) {
-                return $m[1].':00';
+        $changes = [];
+        if ($saveInactive) {
+            $changes = [
+                'block_inactive_enabled' => $request->boolean('block_inactive_enabled'),
+                'block_inactive_days' => (int) $data['block_inactive_days'],
+            ];
+        }
+        if ($saveOut) {
+            $changes['out_inactive_minutes'] = (int) $data['out_inactive_minutes'];
+        }
+        if ($saveNetwork) {
+            $changes['hikvision_public_ips'] = $publicIps;
+        }
+        if ($saveHolidays) {
+            foreach (['holiday_day_start', 'holiday_day_end', 'holiday_night_start', 'holiday_night_end'] as $field) {
+                if (isset($data[$field])) {
+                    $changes[$field] = substr($data[$field], 0, 5).':00';
+                }
             }
+        }
+        if ($changes) {
+            $setting->update($changes);
+        }
 
-            return $fallback;
-        };
-
-        $setting->update([
-            'block_inactive_enabled' => $request->boolean('block_inactive_enabled'),
-            'block_inactive_days' => (int) $data['block_inactive_days'],
-            'out_inactive_minutes' => (int) $data['out_inactive_minutes'],
-            'hikvision_public_ips' => $publicIps,
-            'holiday_day_start' => array_key_exists('holiday_day_start', $data)
-                ? $toTime($data['holiday_day_start'], '08:00:00')
-                : ($setting->holiday_day_start ?: '08:00:00'),
-            'holiday_day_end' => array_key_exists('holiday_day_end', $data)
-                ? $toTime($data['holiday_day_end'], '19:00:00')
-                : ($setting->holiday_day_end ?: '19:00:00'),
-            'holiday_night_start' => array_key_exists('holiday_night_start', $data)
-                ? $toTime($data['holiday_night_start'], '20:00:00')
-                : ($setting->holiday_night_start ?: '20:00:00'),
-            'holiday_night_end' => array_key_exists('holiday_night_end', $data)
-                ? $toTime($data['holiday_night_end'], '07:00:00')
-                : ($setting->holiday_night_end ?: '07:00:00'),
-        ]);
-
-        if ($request->boolean('holiday_sandwich_present')) {
+        if ($saveHolidays && $request->boolean('holiday_sandwich_present')) {
             $rule = AttendanceRule::forCompany($setting->company_id);
             $rule->update([
                 'holiday_sandwich_enabled' => $request->boolean('holiday_sandwich_enabled'),
@@ -215,13 +220,17 @@ class SettingController extends Controller
             }
         }
 
-        $blocked = $setting->block_inactive_enabled
+        $blocked = $saveInactive && $setting->block_inactive_enabled
             ? $blocker->apply($setting->company_id)
             : 0;
 
         $message = $setting->block_inactive_enabled
             ? ($blocked ? "Settings saved. {$blocked} employee(s) suspended on the IN device." : 'Settings saved. No employees needed suspending.')
             : 'Settings saved. Auto-suspend is off.';
+
+        if (! $saveInactive) {
+            $message = __('Settings saved.');
+        }
 
         if ($request->expectsJson() || $request->ajax()) {
             return response()->json([

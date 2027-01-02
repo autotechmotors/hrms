@@ -141,6 +141,46 @@ class EmployeeRentTest extends TestCase
             ->assertSee('500');
     }
 
+    public function test_employee_edit_shows_last_saved_rent_even_when_backdated_across_years(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-02 12:00', 'Asia/Kolkata'));
+        $org = $this->makeCompany('RBACK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $employee = $this->makeEmployee($org, 'RB01');
+        $employee->update(['joining_date' => '2026-11-01']);
+        $service = app(\App\Services\Operations\EmployeeRentService::class);
+        $service->saveRevision($employee, 500, '2027-01', null, $hr->id);
+        $this->actingAsScoped($hr);
+
+        foreach ([500, 650] as $amount) {
+            $this->put(route('employees.update', $employee), [
+                'first_name' => $employee->first_name,
+                'last_name' => $employee->last_name,
+                'department_id' => $org['department']->id,
+                'employee_type_id' => $org['type']->id,
+                'employment_status_id' => $org['status']->id,
+                'joining_date' => '2026-11-01',
+                'salary_type' => 'hours',
+                'pay_changes' => ['rent' => http_build_query([
+                    'monthly_amount' => $amount,
+                    'effective_month' => '2026-12',
+                ])],
+            ])->assertSessionHasNoErrors();
+
+            $dec = $service->partitionForEmployees(collect([$employee]), Carbon::parse('2026-12-31'))[$employee->id];
+            $this->assertSame((float) $amount, $dec['current_rate']);
+            $jan = $service->historySummary($employee);
+            $this->assertSame('2027-01', $jan['current']->effective_month);
+            $this->assertSame(500.0, $jan['partition']['current_rate']);
+            $this->assertSame($amount + 500.0, $jan['partition']['total_pending']);
+
+            $this->get(route('employees.edit', $employee))->assertOk()
+                ->assertSee('name="effective_month" value="2026-12"', false)
+                ->assertSee('inputmode="decimal" value="'.$amount.'.00" placeholder="500.00"', false)
+                ->assertSeeInOrder(['Rent rate history', '(2026-12)', '(2027-01)']);
+        }
+    }
+
     public function test_absent_months_accrue_rent_and_semi_monthly_sheets_never_double_pay_or_lose_reversal(): void
     {
         $org = $this->makeCompany('RACC');

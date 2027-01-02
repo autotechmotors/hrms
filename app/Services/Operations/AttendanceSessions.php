@@ -223,10 +223,11 @@ class AttendanceSessions
                 continue;
             }
 
-            // Same-day face bounce shortly after OUT must not open a ghost visit.
-            // A new calendar day (or overnight out then morning in) may open immediately.
+            // Bounce shortly after OUT must not open a ghost visit:
+            // - on the same IN date for any door, OR
+            // - on a "both" terminal within 5 minutes of an overnight morning OUT.
             if ($lastClosedOut !== null
-                && $lastClosedInDate === $at->toDateString()
+                && ($lastClosedInDate === $at->toDateString() || ($onlyBoth && $lastClosedOut->toDateString() === $at->toDateString()))
                 && ($at->getTimestamp() - $lastClosedOut->getTimestamp()) < self::BOUNCE_AFTER_OUT_SECONDS) {
                 continue;
             }
@@ -876,14 +877,62 @@ class AttendanceSessions
      *
      * @param  Collection<int, array{in: Carbon, out: ?Carbon, minutes: int}>  $sessions
      * @param  Collection<int, \App\Models\GatePass>  $passes
-     * @return list<array{in: string, out: string, minutes: int}>  one row per session that has extra time
+     * @param  array{start: string, end: string, label?: string, standard_minutes?: int, overnight?: bool}|null  $window
+     * @return list<array{index: int, minutes: int}>  one row per session that has extra time
      */
-    public function extraBySession(Employee $employee, CarbonInterface $date, Collection $sessions, Collection $passes): array
+    public function extraBySession(Employee $employee, CarbonInterface $date, Collection $sessions, Collection $passes, ?array $window = null): array
     {
         $day = Carbon::parse($date)->timezone(self::ZONE)->startOfDay();
-        $window = $this->hours->windowFor($employee, $day);
-        $start = Carbon::parse($day->toDateString().' '.$window['start'], self::ZONE);
-        $finish = $this->hours->fullShiftEnd($employee, $day);
+        $resolvedWindow = $window ?? $this->hours->windowFor($employee, $day);
+        $start = Carbon::parse($day->toDateString().' '.$resolvedWindow['start'], self::ZONE);
+        if ($window !== null) {
+            $finish = Carbon::parse($day->toDateString().' '.$resolvedWindow['end'], self::ZONE);
+            if ($finish->lessThanOrEqualTo($start)) {
+                $finish->addDay();
+            }
+        } else {
+            $finish = $this->hours->fullShiftEnd($employee, $day);
+        }
+
+        $requiredShiftMinutes = max(0, (int) round($start->diffInMinutes($finish, true)));
+        $clocks = $this->hours->breakClocks($employee, $day);
+        $netWorkedMinutes = 0;
+        $hasClosedSession = false;
+
+        foreach ($sessions as $session) {
+            if ($session['out'] === null) {
+                continue;
+            }
+            $in = $session['in'];
+            $out = $session['out'];
+            if (! $in instanceof Carbon || ! $out instanceof Carbon || $out->lessThanOrEqualTo($in)) {
+                continue;
+            }
+            $hasClosedSession = true;
+            $sessionMinutes = max(0, (int) round($in->diffInMinutes($out, true)));
+            foreach ($passes as $pass) {
+                if ($pass->isOfficeWork() || $pass->no_cutoff || ! $pass->out_at || ! $pass->in_at) {
+                    continue;
+                }
+                $left = $pass->out_at->copy()->timezone(self::ZONE);
+                $back = $pass->in_at->copy()->timezone(self::ZONE);
+                if ($back->lessThanOrEqualTo($left)) {
+                    continue;
+                }
+                $from = $left->greaterThan($in) ? $left : $in;
+                $to = $back->lessThan($out) ? $back : $out;
+                if ($to->greaterThan($from)) {
+                    $sessionMinutes -= $this->hours->minutesOutsideBreak($from, $to, $clocks['start'], $clocks['end']);
+                }
+            }
+            $netWorkedMinutes += max(0, $sessionMinutes);
+        }
+
+        // No OT on missing-punch / zero-duration days, or when employee worked less than scheduled shift duration.
+        if (! $hasClosedSession || $netWorkedMinutes <= 0 || ($requiredShiftMinutes > 0 && $netWorkedMinutes < $requiredShiftMinutes)) {
+            return [];
+        }
+
         $rows = [];
         foreach ($sessions as $index => $session) {
             if ($session['out'] === null) {
@@ -891,6 +940,9 @@ class AttendanceSessions
             }
             $in = $session['in'];
             $out = $session['out'];
+            if (! $in instanceof Carbon || ! $out instanceof Carbon || $out->lessThanOrEqualTo($in)) {
+                continue;
+            }
             $minutes = 0;
 
             if ($in->lessThan($start)) {

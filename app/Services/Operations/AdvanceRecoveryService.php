@@ -425,14 +425,29 @@ class AdvanceRecoveryService
      */
     private function summarizeHistory(\Illuminate\Support\Collection $advances): array
     {
-        $received = round((float) $advances->whereIn('status', ['active', 'completed', 'closed'])->sum('amount'), 2);
-        $outstanding = round((float) $advances->where('status', 'active')->sum('balance'), 2);
-        $recovered = round($received - $outstanding - (float) $advances->where('status', 'closed')->sum('balance'), 2);
+        $received = \App\Support\PayrollMath::roundHalfUp((float) $advances->whereIn('status', ['active', 'completed', 'closed'])->sum('amount'), 2);
+        $outstanding = \App\Support\PayrollMath::roundHalfUp((float) $advances->where('status', 'active')->sum('balance'), 2);
+        $recovered = \App\Support\PayrollMath::roundHalfUp(
+            \App\Support\PayrollMath::decSub(
+                \App\Support\PayrollMath::decSub($received, $outstanding),
+                (float) $advances->where('status', 'closed')->sum('balance')
+            ),
+            2
+        );
+        $advanceIds = $advances->pluck('id')->filter()->all();
+        $planned = $advanceIds !== []
+            ? \App\Support\PayrollMath::roundHalfUp((float) AdvanceRecovery::query()
+                ->whereIn('advance_id', $advanceIds)
+                ->where('status', 'planned')
+                ->whereHas('sheet', fn ($query) => $query->where('status', 'pending'))
+                ->sum('amount'), 2)
+            : 0.0;
 
         return [
             'advances' => $advances,
             'received' => $received,
-            'recovered' => max(0, $recovered),
+            'recovered' => max(0.0, $recovered),
+            'planned' => max(0.0, $planned),
             'outstanding' => $outstanding,
             'taken' => $advances->whereIn('status', ['pending', 'active', 'completed', 'closed', 'rejected'])->count(),
             'completed' => $advances->where('status', 'completed')->count(),

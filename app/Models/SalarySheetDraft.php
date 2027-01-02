@@ -2,12 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AuditsChanges;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SalarySheetDraft extends Model
 {
+    use AuditsChanges;
+
     protected $fillable = [
         'company_id',
         'department_id',

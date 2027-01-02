@@ -2,12 +2,14 @@
     $rentDetail = $rentDetail ?? ['current' => null, 'upcoming' => null, 'history' => collect(), 'partition' => ['total_pending' => 0, 'pending_count' => 0, 'arrears_pending' => 0, 'current_month_pending' => 0, 'items' => [], 'all_months' => []], 'total_paid' => 0];
     $currentRent = $rentDetail['current'] ?? null;
     $nextRent = $rentDetail['upcoming'] ?? null;
-    $rentHistory = $rentDetail['history'] ?? collect();
+    // The last edit can predate the rate currently used for payroll.
+    $rentHistory = ($rentDetail['history'] ?? collect())->sortByDesc('id')->values();
+    $lastSavedRent = $rentHistory->first();
     $rentPartition = $rentDetail['partition'] ?? [];
     $rentPending = round((float) ($rentPartition['total_pending'] ?? 0), 2);
     $rentPendingCount = (int) ($rentPartition['pending_count'] ?? 0);
     $rentMonthsLedger = $rentPartition['all_months'] ?? [];
-    $defaultRentMonth = now('Asia/Kolkata')->format('Y-m');
+    $defaultRentMonth = $lastSavedRent?->effective_month ?? now('Asia/Kolkata')->format('Y-m');
     $canViewSalary = $canViewSalary ?? (auth()->user()?->hasAnyPermission(['salary.view', 'salary.manage']) ?? false);
     $canEditSalary = $canEditSalary ?? $canEdit ?? false;
     $canViewRent = $canViewRent ?? (($canEditRent ?? false) || (auth()->user()?->hasAnyPermission(['employee_rent.view', 'employee_rent.edit', 'salary.manage']) ?? false));
@@ -356,10 +358,13 @@
             @if($canEditRent)
                 <form method="post" action="{{ route('hours-pay.employees.rent', $employee) }}">
                     @csrf
+                    @if($lastSavedRent)
+                        <p class="ed-muted mb-2">{{ __('Last saved') }} · {{ $lastSavedRent->monthLabel() }} · ₹{{ number_format((float) $lastSavedRent->monthly_amount, 2) }}</p>
+                    @endif
                     <div class="hp-pay hp-rent-form">
                         <div>
                             <label class="form-label" for="rent_monthly_amount">{{ __('Monthly rent (₹)') }}</label>
-                            <input class="form-control" id="rent_monthly_amount" type="number" name="monthly_amount" min="0" step="0.01" inputmode="decimal" value="{{ $currentRent ? $currentRent->monthly_amount : '' }}" placeholder="500.00" required>
+                            <input class="form-control" id="rent_monthly_amount" type="number" name="monthly_amount" min="0" step="0.01" inputmode="decimal" value="{{ $lastSavedRent?->monthly_amount ?? '' }}" placeholder="500.00" required>
                         </div>
                         <div>
                             <label class="form-label" for="rent_effective_month">{{ __('Effective month') }}</label>

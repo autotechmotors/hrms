@@ -3,7 +3,14 @@
     (function ($) {
         if (!$) return;
         const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
-        const money = (value) => '₹' + Math.ceil(Math.round((Number(value) || 0) * 100) / 100).toLocaleString('en-IN');
+        const halfUpRupees = (value) => {
+    const num = Number(value) || 0;
+    const sign = num < 0 ? -1 : 1;
+    const twoDp = Math.round(Math.abs(num) * 100) / 100;
+    const whole = sign * Math.round(twoDp);
+    return whole === 0 ? 0 : whole;
+};
+const money = (value) => '₹' + halfUpRupees(value).toLocaleString('en-IN');
         const modalEl = document.getElementById('sgPunchModal');
         const form = document.getElementById('sgPunchForm');
         if (!modalEl || !form || !window.bootstrap) return;

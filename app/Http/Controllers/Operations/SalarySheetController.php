@@ -1018,8 +1018,7 @@ class SalarySheetController extends Controller implements HasMiddleware
 
         $approvedOverlaps = $this->monthly->approvedOverlapsForEmployees($companyId, $allowed, $start, $end);
         if ($approvedOverlaps !== []) {
-            $byId = $people->keyBy('id');
-            $details = [];
+                $details = [];
             foreach ($approvedOverlaps as $empId => $info) {
                 $person = $byId->get((int) $empId);
                 $label = $person ? ($person->full_name.' ('.$person->employee_code.')') : ('Employee #'.$empId);
@@ -1438,7 +1437,7 @@ class SalarySheetController extends Controller implements HasMiddleware
                 $skipped[] = ['code' => $row['code'], 'reason' => 'Salary exceeds the allowed amount.'];
                 continue;
             }
-            $person = $byCode->get($code) ?? $byId->get($row['code']);
+            $person = $byCode->get($code);
             if (! $person) {
                 $elsewhere = $companyPeople->get($code);
                 $reason = $elsewhere
@@ -1454,6 +1453,9 @@ class SalarySheetController extends Controller implements HasMiddleware
                 continue;
             }
 
+            if (isset($applied[(int) $person->id])) {
+                $skipped[] = ['code' => $person->employee_code, 'reason' => 'Duplicate employee. The last valid amount was saved.'];
+            }
             $applied[(int) $person->id] = [
                 'id' => (int) $person->id,
                 'code' => (string) $person->employee_code,

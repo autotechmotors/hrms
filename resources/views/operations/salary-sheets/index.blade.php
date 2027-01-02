@@ -520,12 +520,19 @@
         $('#sgPeople .sg-piece-amount.is-invalid').removeClass('is-invalid');
     }
 
+    function roundHalfUpCents(val) {
+        var num = Number(val) || 0;
+        if (Math.abs(num) < 1e-9) return 0;
+        var sign = num < 0 ? -1 : 1;
+        return sign * Math.round(Math.abs(num) * 100) / 100;
+    }
+
     function formatRupees(val) {
         return '₹' + Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
     function formatSignedRupees(val) {
-        var rounded = Math.round((Number(val) || 0) * 100) / 100;
+        var rounded = roundHalfUpCents(val);
         if (Math.abs(rounded) < 0.005) rounded = 0;
         var negative = rounded < 0;
         return {
@@ -1118,7 +1125,9 @@
         body.append('starts_on', starts);
         body.append('ends_on', ends);
         body.append('_token', $('meta[name="csrf-token"]').attr('content'));
-        setScopedLoader($('#sgPeople'), true, @json(__('Importing piece salaries...')));
+        const importForm = input.closest('form');
+        if (importForm) importForm.inert = true;
+        setScopedLoader($('#sgPeople'), true, @json(__('Saving imported piece salaries...')));
         $.ajax({
             url: @json(route('salary-sheets.piece-import')),
             method: 'POST',
@@ -1141,7 +1150,7 @@
                 if (pick.length && row.attr('data-approved-overlap') !== '1') {
                     pick.prop('disabled', false).prop('checked', true);
                 }
-                markDraftSaved(row, item);
+                markDraftSaved(row, { editor: item.editor, events: item.events });
             });
             paintCount();
             paintPieceTotal();
@@ -1157,6 +1166,7 @@
             var message = (xhr.responseJSON && (xhr.responseJSON.message || (xhr.responseJSON.errors && Object.values(xhr.responseJSON.errors)[0][0]))) || @json(__('Could not import this Excel file.'));
             window.toast(message, 'er');
         }).always(function () {
+            if (importForm) importForm.inert = false;
             input.value = '';
         });
     });

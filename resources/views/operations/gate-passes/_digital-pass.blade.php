@@ -27,7 +27,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link href="{{ asset('assets/css/pass.css') }}?v=11" rel="stylesheet">
+<link href="{{ asset('assets/css/pass.css') }}?v=12" rel="stylesheet">
 @endpush
 
 <div class="pass-screen">
@@ -138,12 +138,17 @@
     </div>
 
     @php
+        $canDownloadPass = $canDownloadPass ?? (auth()->user()?->isSuperAdmin() ?? false);
         $canEditPass = auth()->user()->canEditGatePass($gatePass);
         $canDeletePass = auth()->user()->canDeleteGatePass($gatePass);
         $canCancelPass = auth()->user()->canCancelGatePass($gatePass);
+        $canCutoffPass = ! $gatePass->isOfficeWork()
+            && ($gatePass->isApproved() || $gatePass->status === \App\Models\GatePass::STATUS_EXPIRED)
+            && $gatePass->employee
+            && auth()->user()->canDecideGatePassFor($gatePass->employee);
     @endphp
-    @if($canDecide || $canReject || $usable || $canEditPass || $canDeletePass || $canCancelPass)
-        <div class="page-actions-bar {{ ($canDecide || $canReject) ? 'pass-bar-decide' : 'pass-bar-usable' }}">
+    @if($canDecide || $canReject || $canDownloadPass || $canCutoffPass || $canEditPass || $canDeletePass || $canCancelPass)
+        <div class="page-actions-bar {{ ($canDecide || $canReject) ? 'pass-bar-decide' : 'pass-bar-actions' }}">
             @if($canDecide)
                 <button class="act-btn act-btn-success" type="button" data-bs-toggle="modal" data-bs-target="#gateApproveModal" data-mode="approve" data-action="{{ route('gate-passes.approve', $gatePass) }}" data-preview="{{ route('gate-passes.cutoff.preview', $gatePass) }}" data-personal="{{ $gatePass->isOfficeWork() ? 0 : 1 }}" data-name="{{ $employee?->full_name }}">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
@@ -160,14 +165,16 @@
                     </button>
                 </form>
             @endif
-            @if(! $canDecide && ! $canReject)
-                <button type="button" class="act-btn act-btn-primary" onclick="window.print()">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
-                    Download PDF
-                </button>
-                <button type="button" class="act-btn act-btn-light act-btn-icon" onclick="window.print()" aria-label="{{ __('Print') }}" title="Print">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V4h10v5M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/></svg>
-                </button>
+            @if($canDownloadPass)
+                <div class="pass-download-row">
+                    <button type="button" class="act-btn act-btn-primary" onclick="window.print()">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+                        Download PDF
+                    </button>
+                    <button type="button" class="act-btn act-btn-light act-btn-icon" onclick="window.print()" aria-label="{{ __('Print') }}" title="Print">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V4h10v5M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/></svg>
+                    </button>
+                </div>
             @endif
             @include('operations.gate-passes._actions', ['row' => $gatePass, 'canDecide' => false, 'live' => true, 'variant' => 'bar'])
         </div>

@@ -274,6 +274,7 @@ class GatePassController extends Controller
             'canReject' => $gatePass->isPending()
                 && $gatePass->employee
                 && $user->canRejectGatePassFor($gatePass->employee),
+            'canDownloadPass' => (bool) $user?->isSuperAdmin(),
         ]);
     }
 

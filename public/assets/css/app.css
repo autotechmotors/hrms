@@ -12658,8 +12658,191 @@ html[data-theme="dark"] .ad-scoped-loader {
 }
 
 .ad-title {
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ad-title-main {
+  font-weight: 550;
+}
+
+.ad-ellip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.ad-table {
+  overflow-x: hidden;
+}
+
+.ad-table table {
+  table-layout: fixed;
+  width: 100%;
+  font-size: 12.5px;
+}
+
+.ad-table th {
+  padding: 8px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-table td {
+  padding: 7px 6px;
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.ad-table .ad-col-chk,
+.ad-table .ad-check-col {
+  width: 30px;
+  padding-left: 6px;
+  padding-right: 4px;
+  text-align: center;
+}
+
+.ad-table .ad-col-title { width: 11%; }
+.ad-table .ad-col-amt { width: 9%; }
+.ad-table .ad-col-sal { width: 7.5%; }
+.ad-table .ad-col-req { width: 13%; }
+.ad-table .ad-col-app { width: 13%; }
+.ad-table .ad-col-mon { width: 6.5%; }
+.ad-table .ad-col-st { width: 7%; }
+.ad-table .ad-col-act { width: 13.5%; }
+
+.ad-table .who {
+  min-width: 0;
+  gap: 8px;
+}
+
+.ad-table .who > div {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ad-table .who img,
+.ad-table .who .av {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.ad-actor-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ad-actor-row b {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ad-actor-row .ad-id-chip {
+  flex: none;
+  margin-left: 0;
+}
+
+.ad-act-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.ad-table td.ad-act,
+.ad-table th.ad-act,
+.ad-payout-table td.ad-act {
+  width: auto;
   white-space: normal;
-  min-width: 140px
+  text-align: right;
+}
+
+.ad-table td .b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.ad-sheet-btns .btn.sm {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.ad-subtable-wrap {
+  overflow: hidden;
+}
+
+.ad-table td.ad-act .btn.sm {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  height: auto;
+  min-height: 26px;
+}
+
+.ad-table td.ad-act .ib {
+  width: 26px;
+  height: 26px;
+  margin-left: 0;
+}
+
+.ad-payout-body > .tw {
+  overflow-x: hidden;
+}
+
+.ad-payout-table {
+  table-layout: fixed;
+  width: 100%;
+  font-size: 12.5px;
+}
+
+.ad-payout-table th,
+.ad-payout-table td {
+  padding: 8px 6px;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.ad-payout-table th {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-payout-table th:nth-child(1),
+.ad-payout-table td:nth-child(1) { width: 10%; }
+.ad-payout-table th:nth-child(2),
+.ad-payout-table td:nth-child(2) { width: 16%; }
+.ad-payout-table th:nth-child(3),
+.ad-payout-table td:nth-child(3) { width: 17%; }
+.ad-payout-table th:nth-child(4),
+.ad-payout-table td:nth-child(4) { width: 18%; }
+.ad-payout-table th:nth-child(5),
+.ad-payout-table td:nth-child(5) { width: 18%; }
+.ad-payout-table th:nth-child(6),
+.ad-payout-table td:nth-child(6) { width: 21%; }
+
+.ad-payout-table td.ad-sheet-actions {
+  white-space: normal;
+}
+
+.ad-subtable {
+  table-layout: fixed;
+}
+
+.ad-subtable th,
+.ad-subtable td {
+  overflow: hidden;
 }
 
 .ad-money {
@@ -23059,7 +23242,6 @@ body:has(#dashFilters[open]) { overflow: hidden; }
   color: #fff;
 }
 
-#sgBulkDraft { white-space: nowrap; gap: 5px; }
 .sg-live-table .sg-check { width: 34px; text-align: center; }
 .sg-live-table .sg-emp-cell { gap: 4px; }
 .sg-live-table .sg-emp-name,

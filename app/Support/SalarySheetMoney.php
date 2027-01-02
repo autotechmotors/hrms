@@ -11,16 +11,19 @@ use Carbon\Carbon;
  */
 class SalarySheetMoney
 {
+    public static function round(float|int|string|null $value): int
+    {
+        return PayrollMath::roundRupees($value);
+    }
+
     public static function up(float|int|string|null $value): int
     {
-        $amount = round((float) $value, 2);
-
-        return $amount < 0 ? (int) floor($amount) : (int) ceil($amount);
+        return self::round($value);
     }
 
     public static function rupees(float|int|string|null $value): string
     {
-        return '₹'.number_format(self::up($value));
+        return '₹'.number_format(self::round($value));
     }
 
     public static function hours(int $minutes): string
@@ -203,8 +206,12 @@ class SalarySheetMoney
         if (! array_key_exists('day_pay', $cell)) {
             return '—';
         }
-        $net = self::up($cell['day_pay'] ?? 0) - self::up($cell['cut_rupees'] ?? 0) + self::up($cell['ot_rupees'] ?? 0);
+        $afterCut = array_key_exists('net', $cell)
+            ? PayrollMath::decStr($cell['net'])
+            : PayrollMath::decSub($cell['day_pay'] ?? 0, $cell['cut_rupees'] ?? 0);
+        $rawNet = PayrollMath::decAdd($afterCut, $cell['ot_rupees'] ?? 0);
+        $net = self::round($rawNet);
 
-        return $net !== 0 ? self::rupees($net) : '—';
+        return $net !== 0 ? self::rupees($rawNet) : '—';
     }
 }

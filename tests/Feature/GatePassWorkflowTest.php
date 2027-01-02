@@ -416,6 +416,40 @@ class GatePassWorkflowTest extends TestCase
         $this->assertFalse(app(\App\Services\Devices\FaceAccess::class)->allowsFace($later->fresh(), now()));
     }
 
+    public function test_download_and_print_buttons_show_only_for_super_admin(): void
+    {
+        [$org, $vipul, $dharmesh, $manish, $arif] = $this->tree();
+        $superAdmin = $this->makeUser('super-admin', $org['company']);
+        $hrAdmin = $this->makeUser('hr-admin', $org['company']);
+        $manager = $this->linkUser('manager', $manish);
+        $employee = $this->linkUser('employee', $arif);
+
+        $this->actingAsScoped($hrAdmin)
+            ->post(route('gate-passes.store'), $this->payload($arif->id))
+            ->assertRedirect();
+
+        $pass = GatePass::query()->latest('id')->firstOrFail();
+
+        $this->actingAsScoped($superAdmin)
+            ->get(route('gate-passes.show', $pass))
+            ->assertOk()
+            ->assertSee('Download PDF')
+            ->assertSee('window.print()', false);
+
+        foreach ([$hrAdmin, $manager, $employee] as $actor) {
+            $this->actingAsScoped($actor)
+                ->get(route('gate-passes.show', $pass))
+                ->assertOk()
+                ->assertDontSee('Download PDF')
+                ->assertDontSee('window.print()', false);
+        }
+
+        $this->actingAsScoped($employee)
+            ->get(route('gate-passes.show', $pass))
+            ->assertOk()
+            ->assertDontSee('page-actions-bar');
+    }
+
     /**
      * @return array{0: array<string, mixed>, 1: \App\Models\Employee, 2: \App\Models\Employee, 3: \App\Models\Employee, 4: \App\Models\Employee}
      */

@@ -683,12 +683,19 @@ class AttendanceSessionsTest extends TestCase
             ->assertStatus(422);
     }
 
-    public function test_salary_sheet_money_rounds_up_and_builds_three_column_summary(): void
+    public function test_salary_sheet_money_rounds_half_up_and_builds_three_column_summary(): void
     {
-        $this->assertSame(51, \App\Support\SalarySheetMoney::up(50.1));
-        $this->assertSame(69, \App\Support\SalarySheetMoney::up(68.10));
+        $this->assertSame(50, \App\Support\SalarySheetMoney::up(50.1));
+        $this->assertSame(68, \App\Support\SalarySheetMoney::up(68.10));
         $this->assertSame(968, \App\Support\SalarySheetMoney::up(967.74));
-        $this->assertSame('₹1,601', \App\Support\SalarySheetMoney::rupees(1600.36));
+        $this->assertSame('₹1,600', \App\Support\SalarySheetMoney::rupees(1600.36));
+        $this->assertSame(35, \App\Support\SalarySheetMoney::round(35.1));
+        $this->assertSame(35, \App\Support\SalarySheetMoney::round(35.4));
+        $this->assertSame(36, \App\Support\SalarySheetMoney::round(35.5));
+        $this->assertSame(36, \App\Support\SalarySheetMoney::round(35.9));
+        $this->assertSame(36, \App\Support\SalarySheetMoney::round(36.1));
+        $this->assertSame(37, \App\Support\SalarySheetMoney::round(36.5));
+        $this->assertSame(37, \App\Support\SalarySheetMoney::round(36.9));
 
         $employee = $this->makeEmployee($this->org, 'RND1');
         $this->pay($employee, 30000);

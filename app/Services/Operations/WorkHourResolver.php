@@ -420,7 +420,9 @@ class WorkHourResolver
             $standardStart = $this->clock($rateSource?->weekday_start ?? null, '09:00');
             $standardEnd = $this->clock($rateSource?->weekday_end ?? null, '18:00');
         }
-        $standard = $this->span($standardStart, $standardEnd);
+        $standard = ($shift === null && $rateSource?->hours_per_day !== null && (float) $rateSource->hours_per_day > 0)
+            ? max(1, (int) \App\Support\PayrollMath::roundHalfUp((float) $rateSource->hours_per_day * 60, 0))
+            : $this->span($standardStart, $standardEnd);
 
         if ($rosterNight) {
             $start = $this->clock($shift->starts_at, '21:00');
@@ -440,6 +442,30 @@ class WorkHourResolver
             $start = $this->clock($sunday ? ($source?->sunday_start ?? null) : ($source?->weekday_start ?? null), $sunday ? '08:00' : '09:00');
             $end = $this->clock($sunday ? ($source?->sunday_end ?? null) : ($source?->weekday_end ?? null), $sunday ? '13:00' : '18:00');
         }
+
+        return $this->window($start, $end, $standard);
+    }
+
+    /**
+     * Explicit weekday night window configured on the employee or department work hours,
+     * used only when detecting unrostered overnight rotation against a Day profile.
+     *
+     * @return array{start: string, end: string, label: string, standard_minutes: int, overnight: bool}|null
+     */
+    public function configuredNightWindow(Employee $employee): ?array
+    {
+        $employee->loadMissing(['workHour', 'department.workHour']);
+        $own = $employee->workHour;
+        $source = ($own && ! $own->uses_department) ? $own : $employee->department?->workHour;
+        if (! $source || ! $source->night_weekday_start || ! $source->night_weekday_end) {
+            return null;
+        }
+
+        $start = $this->clock($source->night_weekday_start, '21:00');
+        $end = $this->clock($source->night_weekday_end, '06:00');
+        $standard = ($source->hours_per_day !== null && (float) $source->hours_per_day > 0)
+            ? max(1, (int) \App\Support\PayrollMath::roundHalfUp((float) $source->hours_per_day * 60, 0))
+            : $this->span($start, $end);
 
         return $this->window($start, $end, $standard);
     }

@@ -156,7 +156,7 @@ class SalarySheetsWorkflowV2Test extends TestCase
         $scope = ['department_id' => $org['department']->id];
         $jan = $scope + ['starts_on' => '2027-01-01', 'ends_on' => '2027-01-02'];
         $dec = $scope + ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-31'];
-        $import = $this->postJson(route('salary-sheets.piece-import'), $jan + [
+        $this->postJson(route('salary-sheets.piece-import'), $jan + [
             'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('pay.csv', "Employee ID,Net Salary\nPCS1,8123.45\n"),
         ])->assertOk()->assertJsonPath('applied.0.amount', 8123.45);
         $this->assertTrue(\App\Models\SalarySheetDraft::query()
@@ -424,8 +424,12 @@ class SalarySheetsWorkflowV2Test extends TestCase
         $newHire->update(['salary_type' => 'hours', 'joining_date' => '2026-12-14']);
         $newHire->salaries()->create(['gross_monthly' => 31000, 'effective_from' => '2026-12-01']);
         $this->assertSame(0.0, $math->range($newHire, $sun, $sun)['earned']);
-        $batch = $math->rangesBatch(collect([$person]), Carbon::parse('2026-12-06'), $mon);
-        $this->assertSame(0.0, $batch[$person->id]['days']['2026-12-06']['net']);
+        $batch = $math->rangesBatch(collect([$person]), $sun, $mon);
+        $this->assertSame(0.0, $batch[$person->id]['days']['2026-12-13']['net']);
+        $this->assertStringContainsString('returned Monday', $batch[$person->id]['days']['2026-12-13']['holiday']);
+        // No Monday return on the 7th. The new rule must not cut this other Sunday.
+        $previous = Carbon::parse('2026-12-06');
+        $this->assertSame(1000.0, $math->range($person, $previous, $previous)['earned']);
         $this->assertSame(1000.0, $batch[$person->id]['earned']);
 
         // Absent across the whole past week Mon–Sat despite older Dec 02 work -> Dec 13 Sunday stays unpaid on Monday return.
