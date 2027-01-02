@@ -28,10 +28,12 @@ use App\Services\Operations\SalarySheetBuilder;
 use App\Services\Operations\SalarySheetExporter;
 use App\Support\PayAccess;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Collection as ModelCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -43,9 +45,21 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-class SalarySheetController extends Controller
+class SalarySheetController extends Controller implements HasMiddleware
 {
     use UsesWorkspace;
+
+    public static function middleware(): array
+    {
+        return [function (Request $request, \Closure $next) {
+            $user = $request->user();
+            // An unlinked manager has no reporting tree. Never fall back to company scope.
+            abort_if($user && $user->hasRole('manager') && ! $user->employee
+                && ! PayAccess::canSeeAllSalaryDepartments($user) && ! $user->hasRole('payroll-admin'), 403);
+
+            return $next($request);
+        }];
+    }
 
     public function __construct(
         private readonly SalarySheetBuilder $builder,
@@ -404,22 +418,25 @@ class SalarySheetController extends Controller
             ->with('status', $status);
     }
 
-    /**
-     * Save or update a persistent per-employee payroll draft (piece salary &/or advance deduction)
-     * before final confirmation, logging who saved what and when for full approver auditability.
-     */
+    /** Save the selected salaries and deductions together without approving payroll. */
     public function saveDraft(Request $request): JsonResponse
     {
         $this->authorizeAny('salary.draft', 'salary.manage', 'salary.decide');
-        abort_if(PayAccess::selfSalary($request->user()), 403);
+        $user = $request->user();
+        abort_if(PayAccess::selfSalary($user), 403);
 
+        $bulk = $request->routeIs('salary-sheets.drafts');
+        $prefix = $bulk ? 'rows.*.' : '';
+        $amount = ['nullable', 'numeric', 'min:0', 'max:99999999.99'];
         $data = $request->validate([
-            'employee_id' => ['required', 'integer'],
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
-            'piece_amount' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
-            'advance_deduction' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
-            'note' => ['nullable', 'string', 'max:255'],
+            'rows' => $bulk ? ['required', 'array', 'list', 'min:1'] : ['prohibited'],
+            'rows.*' => ['array:employee_id,piece_amount,advance_deduction,note'],
+            $prefix.'employee_id' => ['required', 'integer', 'distinct'],
+            $prefix.'piece_amount' => $amount,
+            $prefix.'advance_deduction' => $amount,
+            $prefix.'note' => ['nullable', 'string', 'max:255'],
         ]);
 
         [$start, $end] = $this->resolveRange($data['starts_on'], $data['ends_on']);
@@ -427,81 +444,93 @@ class SalarySheetController extends Controller
             return response()->json(['message' => 'Choose 31 days or fewer. One sheet covers up to 31 days.'], 422);
         }
 
-        $user = $request->user();
-        $employee = $this->salaryActiveEmployees($user)->find($data['employee_id']);
-        if (! $employee) {
-            return response()->json(['message' => 'Not available — you do not have access to this employee or department.'], 403);
-        }
+        $rows = collect($bulk ? $data['rows'] : [$data])->keyBy(fn (array $row) => (int) $row['employee_id']);
+        $ids = $rows->keys()->all();
+        $companyId = $this->companyId();
+        $drafts = DB::transaction(function () use ($companyId, $user, $rows, $ids, $start, $end) {
+            $employees = $this->salaryActiveEmployees($user)->whereKey($ids)
+                ->reorder('id')->lockForUpdate()->get()->keyBy('id');
+            abort_if($employees->count() !== count($ids), 403, 'Not available — you do not have access to this employee or department.');
+            if ($this->monthly->approvedOverlapsForEmployees($companyId, $ids, $start, $end) !== []) {
+                throw ValidationException::withMessages(['rows' => 'Salary is already approved for these dates and cannot be changed.']);
+            }
 
-        $companyId = (int) $employee->company_id;
-        $approved = $this->monthly->approvedOverlapsForEmployees($companyId, [(int) $employee->id], $start, $end);
-        if ($approved !== []) {
-            return response()->json(['message' => 'Salary is already approved for these dates and cannot be changed.'], 422);
-        }
+            $balances = Advance::query()->whereIn('employee_id', $ids)
+                ->where('status', 'active')->where('balance', '>', 0)
+                ->lockForUpdate()->get(['employee_id', 'balance'])->groupBy('employee_id');
+            $existing = SalarySheetDraft::query()
+                ->where('company_id', $companyId)->whereIn('employee_id', $ids)
+                ->whereDate('starts_on', $start)->whereDate('ends_on', $end)
+                ->lockForUpdate()->get()->keyBy('employee_id');
 
-        $activeAdvances = Advance::query()
-            ->where('employee_id', $employee->id)
-            ->where('status', 'active')
-            ->where('balance', '>', 0)
-            ->get(['id', 'balance']);
-        $maxPending = round((float) $activeAdvances->sum(fn (Advance $adv): float => max(0.0, (float) $adv->balance)), 2);
+            $saved = new ModelCollection;
+            foreach ($employees as $employee) {
+                $data = $rows->get($employee->id);
+                $row = $existing->get($employee->id);
+                $maxPending = round((float) $balances->get($employee->id)?->sum('balance'), 2);
+                $hasDeduction = isset($data['advance_deduction']);
+                $hasPiece = isset($data['piece_amount']);
+                if ((! $hasPiece && ! $hasDeduction) || ($hasPiece && ! $employee->isPieceSalary())) {
+                    throw ValidationException::withMessages(['rows' => 'Check the draft amounts for '.$employee->employee_code.'.']);
+                }
+                $newDeduction = $hasDeduction ? round(min((float) $data['advance_deduction'], $maxPending), 2) : null;
+                $newPiece = $hasPiece ? round((float) $data['piece_amount'], 2) : null;
+                $oldDeduction = $row?->advance_deduction !== null ? round((float) $row->advance_deduction, 2) : $maxPending;
+                $oldPiece = $row?->piece_amount !== null ? round((float) $row->piece_amount, 2) : null;
 
-        $hasDeduction = array_key_exists('advance_deduction', $data) && $data['advance_deduction'] !== null && $data['advance_deduction'] !== '';
-        $hasPiece = $employee->isPieceSalary() && array_key_exists('piece_amount', $data) && $data['piece_amount'] !== null && $data['piece_amount'] !== '';
-        $newDeduction = $hasDeduction ? round(min(max(0.0, (float) $data['advance_deduction']), $maxPending), 2) : null;
-        $newPiece = $hasPiece ? round(max(0.0, (float) $data['piece_amount']), 2) : null;
+                if (! $row) {
+                    $row = new SalarySheetDraft([
+                        'company_id' => $companyId,
+                        'department_id' => $employee->department_id,
+                        'employee_id' => $employee->id,
+                        'starts_on' => $start->toDateString(),
+                        'ends_on' => $end->toDateString(),
+                    ]);
+                }
 
-        $draft = DB::transaction(function () use ($companyId, $employee, $start, $end, $user, $hasDeduction, $newDeduction, $hasPiece, $newPiece, $maxPending, $data): SalarySheetDraft {
-            $row = SalarySheetDraft::query()
-                ->where('company_id', $companyId)
-                ->where('employee_id', $employee->id)
-                ->whereDate('starts_on', $start->toDateString())
-                ->whereDate('ends_on', $end->toDateString())
-                ->lockForUpdate()
-                ->first();
+                if ($hasDeduction) {
+                    $row->advance_deduction = $newDeduction;
+                }
+                if ($hasPiece) {
+                    $row->piece_amount = $newPiece;
+                }
+                $row->department_id = $employee->department_id;
+                $row->edited_by = $user->id;
+                $row->edited_at = now();
+                $row->save();
 
-            $oldDeduction = $row?->advance_deduction !== null ? round((float) $row->advance_deduction, 2) : $maxPending;
-            $oldPiece = $row?->piece_amount !== null ? round((float) $row->piece_amount, 2) : null;
-
-            if (! $row) {
-                $row = new SalarySheetDraft([
+                SalarySheetDraftEvent::query()->create([
+                    'salary_sheet_draft_id' => $row->id,
                     'company_id' => $companyId,
-                    'department_id' => $employee->department_id,
                     'employee_id' => $employee->id,
                     'starts_on' => $start->toDateString(),
                     'ends_on' => $end->toDateString(),
+                    'old_deduction' => $hasDeduction ? $oldDeduction : null,
+                    'new_deduction' => $hasDeduction ? $newDeduction : null,
+                    'old_piece_amount' => $hasPiece ? $oldPiece : null,
+                    'new_piece_amount' => $hasPiece ? $newPiece : null,
+                    'note' => isset($data['note']) && trim((string) $data['note']) !== '' ? trim((string) $data['note']) : 'Saved draft from salary sheet table',
+                    'edited_by' => $user->id,
+                    'created_at' => now(),
                 ]);
+                $saved->push($row);
             }
 
-            if ($hasDeduction) {
-                $row->advance_deduction = $newDeduction;
-            }
-            if ($hasPiece) {
-                $row->piece_amount = $newPiece;
-            }
-            $row->department_id = $employee->department_id;
-            $row->edited_by = $user->id;
-            $row->edited_at = now();
-            $row->save();
-
-            SalarySheetDraftEvent::query()->create([
-                'salary_sheet_draft_id' => $row->id,
-                'company_id' => $companyId,
-                'employee_id' => $employee->id,
-                'starts_on' => $start->toDateString(),
-                'ends_on' => $end->toDateString(),
-                'old_deduction' => $hasDeduction ? $oldDeduction : null,
-                'new_deduction' => $hasDeduction ? $newDeduction : null,
-                'old_piece_amount' => $hasPiece ? $oldPiece : null,
-                'new_piece_amount' => $hasPiece ? $newPiece : null,
-                'note' => isset($data['note']) && trim((string) $data['note']) !== '' ? trim((string) $data['note']) : 'Saved draft from salary sheet table',
-                'edited_by' => $user->id,
-                'created_at' => now(),
-            ]);
-
-            return $row->fresh(['editor.employee', 'events.editor.employee']);
+            return $saved;
         });
 
+        $drafts->load(['employee', 'editor.employee', 'events' => fn ($query) => $query->limit(10), 'events.editor.employee']);
+        $results = $drafts->map(fn (SalarySheetDraft $draft) => $this->draftResult($draft, $start, $end));
+
+        return response()->json($bulk ? [
+            'message' => 'Saved '.$results->count().' '.str('draft')->plural($results->count()).'.',
+            'drafts' => $results->values(),
+        ] : $results->first());
+    }
+
+    private function draftResult(SalarySheetDraft $draft, Carbon $start, Carbon $end): array
+    {
+        $employee = $draft->employee;
         $events = $draft->events->take(10)->map(function (SalarySheetDraftEvent $event): array {
             $actor = \App\Support\PayrollMath::actorSummary($event->editor, $event->created_at);
 
@@ -519,14 +548,14 @@ class SalarySheetController extends Controller
 
         $editorSummary = \App\Support\PayrollMath::actorSummary($draft->editor, $draft->edited_at);
 
-        return response()->json([
+        return [
             'message' => 'Draft saved for '.$employee->full_name.' ('.$start->format('d M').' – '.$end->format('d M Y').').',
             'employee_id' => (int) $employee->id,
             'advance_deduction' => $draft->advance_deduction !== null ? round((float) $draft->advance_deduction, 2) : null,
             'piece_amount' => $draft->piece_amount !== null ? round((float) $draft->piece_amount, 2) : null,
             'editor' => $editorSummary,
             'events' => $events,
-        ]);
+        ];
     }
 
     /**

@@ -17,6 +17,40 @@ class ShiftScheduleTest extends TestCase
 {
     use BuildsOrganization, RefreshDatabase;
 
+    public function test_calendar_edits_preserve_adjacent_months_and_reject_invalid_dates(): void
+    {
+        $this->seedAccess();
+        $this->travelTo(Carbon::parse('2027-01-02 12:00'));
+        $org = $this->makeCompany('CAL');
+        $employee = $this->makeEmployee($org, 'CAL1');
+        $this->actingAsScoped($this->makeUser('super-admin', $org['company']));
+        $route = route('employees.shifts.update', $employee);
+        $month = ['year' => 2027, 'month' => 1, 'month_only' => 1];
+        $schedule = app(ShiftSchedule::class);
+        $schedule->saveMonth($employee, 2026, 12, 'night', []);
+        $employee->load('shiftSpans');
+        $schedule->saveMonth($employee, 2027, 2, 'day', [], true);
+        $this->assertSame('day', $schedule->kindOn($employee, Carbon::parse('2027-02-01')));
+        $this->postJson($route, $month + ['continuous' => 'day'])->assertOk();
+        $schedule = app(ShiftSchedule::class);
+        $this->assertSame('day', $schedule->present($employee, 2027, 1)['continuous']);
+        $this->assertSame('night', $schedule->kindOn($employee, Carbon::parse('2026-12-31')));
+        $this->assertSame('day', $schedule->kindOn($employee, Carbon::parse('2027-02-28')));
+        $this->assertSame('night', $schedule->kindOn($employee, Carbon::parse('2027-03-01')));
+        $ranges = [
+            ['kind' => 'night', 'starts_on' => '2027-01-01', 'ends_on' => '2027-01-01'],
+            ['kind' => 'day', 'starts_on' => '2027-01-02', 'ends_on' => '2027-01-31'],
+        ];
+        $this->postJson($route, $month + ['ranges' => $ranges])->assertOk();
+        foreach (['', 'bad', '2026-12-32', '2027-01-02', '2027-02-01'] as $invalid) {
+            $ranges[0]['ends_on'] = $invalid;
+            $this->postJson($route, $month + ['ranges' => $ranges])->assertUnprocessable()->assertJsonValidationErrors('ranges');
+        }
+        $schedule = app(ShiftSchedule::class);
+        $this->assertSame('night', $schedule->kindOn($employee, Carbon::parse('2027-01-01')));
+        $this->assertSame('day', $schedule->kindOn($employee, Carbon::parse('2027-01-02')));
+    }
+
     public function test_a_month_must_be_filled_and_then_each_date_uses_that_clock(): void
     {
         $this->seedAccess();

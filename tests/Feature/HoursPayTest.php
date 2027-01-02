@@ -62,6 +62,9 @@ class HoursPayTest extends TestCase
         $this->assertTrue(
             EmployeeWorkHour::query()->where('employee_id', $employee->id)->where('uses_department', false)->exists()
         );
+        $this->postJson(route('hours-pay.employees.hours', $employee), [
+            'mode' => 'own', 'shift_kind' => 'day', 'night_weekday_start' => '25:70',
+        ] + $clocks)->assertUnprocessable()->assertJsonValidationErrors('night_weekday_start');
         $this->assertSame('8.00', DepartmentWorkHour::query()->where('department_id', $org['department']->id)->value('hours_per_day'));
     }
 

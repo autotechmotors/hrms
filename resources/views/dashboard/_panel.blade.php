@@ -31,33 +31,14 @@
     $endsToday = $rangeTo->isToday();
     $focusTitle = $endsToday ? __('Today') : $rangeTo->translatedFormat('j M Y');
     $rangeLabel = $rangeFrom->translatedFormat('j M').' – '.$rangeTo->translatedFormat('j M Y');
-    $presetFrom = [
-        'today' => today()->toDateString(),
-        '7' => today()->subDays(6)->toDateString(),
-        '30' => today()->subDays(29)->toDateString(),
-        'month' => today()->startOfMonth()->toDateString(),
-    ];
+    $showDepartments = ! $isSelfView && $filterDepartments->isNotEmpty();
+    $showFilters = $canToggleScope || $showDepartments;
 
     $gpSummary = $gateStats['summary'] ?? [];
     $lvSummary = $leaveStats['summary'] ?? [];
     $countedEmployees = max(0, (int) ($activeEmployees ?? 0));
 
-    $urlParams = array_filter([
-        'scope' => $canToggleScope ? $activeScope : null,
-        'department_id' => $selectedDepartmentId,
-    ]);
-    $timer = $selfTimer ?? [
-        'has_employee' => false,
-        'state' => 'clock',
-        'running' => false,
-        'worked_seconds' => 0,
-        'formatted' => $refreshedAt ?? now()->timezone('Asia/Kolkata')->format('h:i:s A'),
-        'status_label' => __('Live'),
-        'in_label' => null,
-        'out_label' => null,
-        'gate_pass_out_label' => null,
-        'date' => today('Asia/Kolkata')->toDateString(),
-    ];
+    $timer = $selfTimer;
     $timerMeta = '';
     if (! empty($timer['in_label'])) {
         $timerMeta = __('IN').' '.$timer['in_label'];
@@ -81,25 +62,27 @@
                         {{ __('Organization Overview') }} ({{ $countedEmployees }})
                     @endif
                 </span>
-                <span
-                    class="dp-live-pill is-{{ $timer['state'] }}"
-                    id="dashLivePill"
-                    data-has-employee="{{ $timer['has_employee'] ? '1' : '0' }}"
-                    data-running="{{ $timer['running'] ? '1' : '0' }}"
-                    data-worked="{{ (int) ($timer['worked_seconds'] ?? 0) }}"
-                    data-date="{{ $timer['date'] }}"
-                    data-state="{{ $timer['state'] }}"
-                    title="{{ $timer['has_employee'] ? __('Your live today check-in / check-out & gate pass timer') : __('Auto-refreshes live from attendance & requests') }}"
-                >
-                    <i class="dp-live-dot" aria-hidden="true"></i>
-                    <span class="dp-live-state" id="dashLiveState">{{ $timer['status_label'] }}</span>
-                    <small class="dp-live-clock" id="dashFresh">{{ $timer['formatted'] }}</small>
-                    @if($timerMeta !== '')
-                        <span class="dp-live-meta" id="dashLiveMeta">{{ $timerMeta }}</span>
-                    @else
-                        <span class="dp-live-meta" id="dashLiveMeta" hidden></span>
-                    @endif
-                </span>
+                @if($timer)
+                    <span
+                        class="dp-live-pill is-{{ $timer['state'] }}"
+                        id="dashLivePill"
+                        data-has-employee="{{ $timer['has_employee'] ? '1' : '0' }}"
+                        data-running="{{ $timer['running'] ? '1' : '0' }}"
+                        data-worked="{{ (int) ($timer['worked_seconds'] ?? 0) }}"
+                        data-date="{{ $timer['date'] }}"
+                        data-state="{{ $timer['state'] }}"
+                        title="{{ $timer['has_employee'] ? __('Your live today check-in / check-out & gate pass timer') : __('Auto-refreshes live from attendance & requests') }}"
+                    >
+                        <i class="dp-live-dot" aria-hidden="true"></i>
+                        <span class="dp-live-state" id="dashLiveState">{{ $timer['status_label'] }}</span>
+                        <small class="dp-live-clock" id="dashFresh">{{ $timer['formatted'] }}</small>
+                        @if($timerMeta !== '')
+                            <span class="dp-live-meta" id="dashLiveMeta">{{ $timerMeta }}</span>
+                        @else
+                            <span class="dp-live-meta" id="dashLiveMeta" hidden></span>
+                        @endif
+                    </span>
+                @endif
                 @if($isSelfView && ($selfEmployee->role || $selfEmployee->department))
                     <span class="dp-role-crumb">{{ $selfEmployee->role?->name ?? __('Employee') }} · {{ $selfEmployee->department?->name ?? '—' }}</span>
                 @endif
@@ -123,56 +106,76 @@
             </p>
         </div>
 
-        <form class="dash-range dp-toolbar" id="dashRange" method="get" action="{{ route('dashboard') }}">
-            @if($filterDepartments->count() > 1 && ! $isSelfView)
-                <select class="in dp-dept-select" name="department_id" id="dashDeptFilter" aria-label="{{ __('Department') }}">
-                    <option value="">{{ __('All departments') }} ({{ $filterDepartments->count() }})</option>
-                    @foreach($filterDepartments as $dept)
-                        <option value="{{ $dept->id }}" @selected((int) $selectedDepartmentId === (int) $dept->id)>{{ $dept->name }}</option>
-                    @endforeach
-                </select>
-            @endif
-
-            <div class="dash-presets" role="group" aria-label="{{ __('Date range') }}">
-                <a class="{{ $rangePreset === 'today' ? 'on' : '' }}" data-dash-preset data-from="{{ $presetFrom['today'] }}" data-to="{{ $presetFrom['today'] }}" href="{{ route('dashboard', $urlParams + ['from' => $presetFrom['today'], 'to' => $presetFrom['today']]) }}">{{ __('Today') }}</a>
-                <a class="{{ $rangePreset === '7' ? 'on' : '' }}" data-dash-preset data-from="{{ $presetFrom['7'] }}" data-to="{{ $presetFrom['today'] }}" href="{{ route('dashboard', $urlParams + ['from' => $presetFrom['7'], 'to' => $presetFrom['today']]) }}">{{ __('7 days') }}</a>
-                <a class="{{ $rangePreset === '30' ? 'on' : '' }}" data-dash-preset data-from="{{ $presetFrom['30'] }}" data-to="{{ $presetFrom['today'] }}" href="{{ route('dashboard', $urlParams + ['from' => $presetFrom['30'], 'to' => $presetFrom['today']]) }}">{{ __('30 days') }}</a>
-                <a class="{{ $rangePreset === 'month' ? 'on' : '' }}" data-dash-preset data-from="{{ $presetFrom['month'] }}" data-to="{{ $presetFrom['today'] }}" href="{{ route('dashboard', $urlParams + ['from' => $presetFrom['month'], 'to' => $presetFrom['today']]) }}">{{ __('Month') }}</a>
+        <div class="dash-range dp-toolbar" id="dashRange">
+            <input type="hidden" id="dashFrom" value="{{ $rangeFrom->toDateString() }}">
+            <input type="hidden" id="dashTo" value="{{ $rangeTo->toDateString() }}">
+            <input type="hidden" id="dashScopeInput" value="{{ $activeScope }}">
+            <input type="hidden" id="dashDeptFilter" value="{{ $selectedDepartmentId }}">
+            <div class="dp-date-field">
+                <x-i name="cal" :size="15" />
+                <input id="dashDates" type="text" readonly aria-label="{{ __('Date range') }}" value="{{ $rangeLabel }}">
             </div>
-            <input type="hidden" name="from" id="dashFrom" value="{{ $rangeFrom->toDateString() }}">
-            <input type="hidden" name="to" id="dashTo" value="{{ $rangeTo->toDateString() }}">
-            <input type="hidden" name="scope" id="dashScopeInput" value="{{ $activeScope }}">
-            <input id="dashDates" type="text" readonly aria-label="{{ __('Date range') }}" value="{{ $rangeFrom->toDateString() }} to {{ $rangeTo->toDateString() }}">
-
-            @if($canToggleScope)
-                <div class="dp-scope-switch" id="dashScopeSwitch" role="group" aria-label="{{ __('Dashboard view scope') }}">
-                    <button
-                        type="button"
-                        class="dp-sw-btn {{ $activeScope === 'self' ? 'on' : '' }}"
-                        data-dash-scope="self"
-                        aria-pressed="{{ $activeScope === 'self' ? 'true' : 'false' }}"
-                    >{{ __('Self') }}</button>
-                    <button
-                        type="button"
-                        class="dp-sw-btn {{ $activeScope === 'assigned' ? 'on' : '' }}"
-                        data-dash-scope="assigned"
-                        aria-pressed="{{ $activeScope === 'assigned' ? 'true' : 'false' }}"
-                    >{{ __('Assign Employees') }} <em>{{ $assignedCount }}</em></button>
-                </div>
+            @if($showFilters)
+                <button type="button" id="dashFilterOpen" class="btn dp-filter-btn {{ $selectedDepartmentId || ($canToggleScope && $isSelfView) ? 'is-active' : '' }}" aria-label="{{ __('Filters') }}" aria-haspopup="dialog" aria-controls="dashFilters">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>
+                    </svg>
+                </button>
             @endif
-        </form>
+            @if($pulse)
+                <a class="btn pr dp-open-att" href="{{ route('attendance.index', ['date' => $rangeTo->toDateString()]) }}" aria-label="{{ __('Open attendance') }}">
+                    <span>{{ __('Open') }}</span> {{ __('Attendance') }}
+                </a>
+            @endif
+        </div>
     </div>
 
-    @if($pulse && $endsToday && ($unmarkedToday > 0 || $absentToday > 0) && ! $isSelfView)
-        <div class="dash-read">
-            @if($absentToday > 0)
-                <span class="b er">{{ $absentToday }} {{ __('absent') }}</span>
+    @if($showFilters)
+        <dialog class="dp-sheet" id="dashFilters" aria-labelledby="dashFiltersTitle">
+            <form id="dashFilterForm">
+                <header>
+                    <h2 id="dashFiltersTitle">{{ __('Filters') }}</h2>
+                    <button type="button" class="ib" id="dashFilterClose" aria-label="{{ __('Close filters') }}"><x-i name="close" /></button>
+                </header>
+                @if($canToggleScope)
+                    <fieldset id="dashScopeSwitch">
+                        <legend>{{ __('Dashboard view') }}</legend>
+                        <div class="dp-scope-switch">
+                            @foreach(['self' => __('Self'), 'assigned' => __('Assign Employees').' ('.$assignedCount.')'] as $value => $label)
+                                <label class="dp-sw-btn">
+                                    <input type="radio" name="scope" value="{{ $value }}" @checked($activeScope === $value)>
+                                    {{ $label }}
+                                </label>
+                            @endforeach
+                        </div>
+                    </fieldset>
+                @endif
+                @if($showDepartments)
+                    <label class="dp-dept-field">{{ __('Department') }}
+                        <select class="in dp-dept-select" name="department_id" data-native>
+                            <option value="">{{ __('All departments') }} ({{ $filterDepartments->count() }})</option>
+                            @foreach($filterDepartments as $dept)
+                                <option value="{{ $dept->id }}" @selected((int) $selectedDepartmentId === (int) $dept->id)>{{ $dept->name }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                @endif
+                <footer>
+                    <button type="button" class="btn" id="dashFilterReset">{{ __('Reset') }}</button>
+                    <button type="submit" class="btn pr">{{ __('Apply filters') }}</button>
+                </footer>
+            </form>
+        </dialog>
+    @endif
+
+    @if($selectedDepartmentId || ($pulse && $endsToday && $unmarkedToday > 0 && ! $isSelfView))
+        <div class="dp-notices">
+            @if($selectedDepartmentId)
+                <button type="button" class="btn sm" data-dash-dept="">{{ $filterDepartments->firstWhere('id', $selectedDepartmentId)?->name }} <x-i name="close" :size="12" /></button>
             @endif
-            @if($unmarkedToday > 0)
+            @if($pulse && $endsToday && $unmarkedToday > 0 && ! $isSelfView)
                 <span class="b wn">{{ $unmarkedToday }} {{ __('not marked') }}</span>
             @endif
-            <span>{{ __('Open attendance to settle today before the day closes.') }}</span>
-            <a href="{{ route('attendance.index') }}">{{ __('Open attendance') }}</a>
         </div>
     @endif
 

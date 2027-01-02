@@ -28,6 +28,11 @@
                 <input type="checkbox" id="sgAll">
                 <span>{{ __('Select all') }}</span>
             </label>
+            @if($allowDraftEdit)
+                <button type="button" class="btn pr sm" id="sgBulkDraft" data-url="{{ route('salary-sheets.drafts') }}" disabled>
+                    {{ __('Bulk Save Draft') }} <span id="sgDraftCount"></span>
+                </button>
+            @endif
             <div class="sg-bar-meta">
                 <b id="sgCount">0 selected</b>
                 <span class="sg-badge-soft is-piece">{{ __('Piece pay total') }}: <b id="sgPieceTotal">₹{{ number_format($pieceTotalInit, 2) }}</b></span>
@@ -101,10 +106,11 @@
                     $draftEditor = $pv['draft_editor'] ?? null;
                     $draftEvents = (array) ($pv['draft_events'] ?? []);
 
-                    $oldAmount = old('piece_amounts.'.$person->id);
-                    $oldDeduct = old('advance_deductions.'.$person->id);
+                    $samePeriod = isset($starts, $ends) && old('starts_on') === $starts && old('ends_on') === $ends;
+                    $oldAmount = $samePeriod ? old('piece_amounts.'.$person->id) : null;
+                    $oldDeduct = $samePeriod ? old('advance_deductions.'.$person->id) : null;
                     $oldIds = collect(old('employee_ids', []))->map(fn ($id) => (int) $id);
-                    $hasOld = old('employee_ids') !== null;
+                    $hasOld = $samePeriod && old('employee_ids') !== null;
 
                     $pieceAmount = is_numeric($oldAmount)
                         ? (float) $oldAmount
@@ -171,11 +177,11 @@
                         @endif
                     </td>
                     <td class="sg-code-cell"><b>{{ $person->employee_code }}</b></td>
-                    <td>
+                    <td class="sg-person-cell">
                         <div class="sg-emp-cell">
-                            <span>{{ $person->full_name }}</span>
+                            <span class="sg-emp-name" title="{{ $person->full_name }}">{{ $person->full_name }}</span>
                             @if(($showDepartmentTag ?? false) && $person->department?->name)
-                                <span class="sg-dept-pill">{{ $person->department->name }}</span>
+                                <span class="sg-dept-pill" title="{{ $person->department->name }}">{{ $person->department->name }}</span>
                             @endif
                             @if($piece)
                                 <span class="sg-type-pill is-piece">{{ __('Piece') }}</span>
@@ -200,7 +206,7 @@
                             <span class="sg-chip is-h">{{ number_format(((int) ($att['attended_minutes'] ?? 0)) / 60, 1) }}h</span>
                         </div>
                     </td>
-                    <td class="sg-base-cell">
+                    <td class="sg-base-cell" data-heading="{{ __('Base Salary') }}">
                         @if($piece)
                             <div class="sg-piece-pay">
                                 <div class="sg-mini-field is-salary">
@@ -211,6 +217,8 @@
                                             type="number"
                                             step="0.01"
                                             min="0"
+                                            max="99999999.99"
+                                            aria-label="{{ __('Base salary for :name', ['name' => $person->full_name]) }}"
                                             name="piece_amounts[{{ $person->id }}]"
                                             value="{{ $pieceInputVal }}"
                                             placeholder="{{ __('Add salary ₹') }}"
@@ -240,10 +248,10 @@
                                 <small class="sg-pay-note">
                                     {{ __('Monthly') }}: ₹{{ number_format($monthly, 0) }}
                                     @if($otMinutes > 0 || $otPay > 0)
-                                        · <span class="sg-pos">{{ __('OT') }} +₹{{ number_format($otPay, 2) }} ({{ $otLabel }})</span>
+                                        <span class="sg-pos">{{ __('OT') }} +₹{{ number_format($otPay, 2) }} ({{ $otLabel }})</span>
                                     @endif
                                     @if($cutoff > 0)
-                                        · <span class="sg-neg">{{ __('Cut') }} -₹{{ number_format($cutoff, 0) }}</span>
+                                        <span class="sg-neg">{{ __('Cut') }} -₹{{ number_format($cutoff, 0) }}</span>
                                     @endif
                                 </small>
                             @else
@@ -251,7 +259,7 @@
                             @endif
                         @endif
                     </td>
-                    <td class="sg-rent-cell">
+                    <td class="sg-rent-cell" data-heading="{{ __('Rent (+)') }}">
                         @if($rentPending > 0)
                             <div class="sg-rent-box is-readonly">
                                 <div class="sg-rent-wrap">
@@ -298,7 +306,7 @@
                             <span class="sg-muted-zero">₹0.00</span>
                         @endif
                     </td>
-                    <td class="sg-adv-cell">
+                    <td class="sg-adv-cell" data-heading="{{ __('Advance') }}">
                         <div class="sg-adv-wrap">
                             @if($totalPending > 0)
                                 <span class="sg-adv-red">− ₹{{ number_format($totalPending, 2) }}</span>
@@ -361,7 +369,7 @@
                             <small class="sg-adv-split">{{ $adv['range_count'] }} {{ \Illuminate\Support\Str::plural('advance', (int) $adv['range_count']) }} {{ __('in dates') }}</small>
                         @endif
                     </td>
-                    <td class="sg-deduct-cell">
+                    <td class="sg-deduct-cell" data-heading="{{ __('Deduction') }}">
                         @if($totalPending > 0)
                             <div class="sg-deduct-box">
                                 <div class="sg-deduct-input-row">
@@ -371,6 +379,7 @@
                                         step="0.01"
                                         min="0"
                                         max="{{ number_format($totalPending, 2, '.', '') }}"
+                                        aria-label="{{ __('Deduction for :name', ['name' => $person->full_name]) }}"
                                         name="advance_deductions[{{ $person->id }}]"
                                         value="{{ number_format($activeDeduction, 2, '.', '') }}"
                                         autocomplete="off"
@@ -457,7 +466,7 @@
                             </div>
                         @endif
                     </td>
-                    <td class="sg-net-cell">
+                    <td class="sg-net-cell" data-heading="{{ __('Net Salary') }}">
                         <span class="sg-net-pill js-row-net {{ $netFormatted['is_negative'] ? 'is-neg' : 'is-pos' }}">
                             {{ $netFormatted['formatted'] }}
                         </span>
@@ -466,6 +475,7 @@
                         <button
                             type="button"
                             class="btn sm sg-view-btn"
+                            aria-label="{{ __('View :name', ['name' => $person->full_name]) }}"
                             data-url="{{ route('salary-sheets.open-employee') }}"
                             data-employee-id="{{ $person->id }}"
                             data-employee-name="{{ $person->full_name }}"
@@ -477,6 +487,6 @@
         </table>
     </div>
     <p class="sg-people-hint">
-        {{ __('Hours based') }} ({{ $hoursReady }} ready) start ticked. {{ __('Piece based') }} ({{ $pieceCount }}) can only be ticked once salary ₹ is added. Default deduction includes all unpaid active advances owed to the company; edit and click the pen icon to save a draft, or click View for daily attendance timings.
+        {{ __('Hours based') }} ({{ $hoursReady }} ready) start ticked. {{ __('Piece based') }} ({{ $pieceCount }}) can only be ticked once salary ₹ is added. The default deduction includes all unpaid active advances. Use the pen for one employee or Bulk Save Draft for selected visible rows with a piece salary or deduction.
     </p>
 @endif

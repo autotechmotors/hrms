@@ -48,7 +48,7 @@ class EmployeeShiftController extends Controller
         }
 
         $ranges = $request->input('ranges', []);
-        $this->schedule->saveMonth($employee, $year, $month, $continuous, is_array($ranges) ? $ranges : []);
+        $this->schedule->saveMonth($employee, $year, $month, $continuous, is_array($ranges) ? $ranges : [], $request->boolean('month_only'));
         app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($employee);
 
         return response()->json([

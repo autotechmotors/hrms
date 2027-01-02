@@ -430,14 +430,14 @@ class HoursPayController extends Controller
     private function windowInput(Request $request): array
     {
         $data = $request->validate([
-            'weekday_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'weekday_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_weekday_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_weekday_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'weekday_break_start' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'weekday_break_end' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_weekday_break_start' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_weekday_break_end' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'weekday_start' => ['required', 'date_format:H:i,H:i:s'],
+            'weekday_end' => ['required', 'date_format:H:i,H:i:s'],
+            'night_weekday_start' => ['required', 'date_format:H:i,H:i:s'],
+            'night_weekday_end' => ['required', 'date_format:H:i,H:i:s'],
+            'weekday_break_start' => ['nullable', 'date_format:H:i,H:i:s'],
+            'weekday_break_end' => ['nullable', 'date_format:H:i,H:i:s'],
+            'night_weekday_break_start' => ['nullable', 'date_format:H:i,H:i:s'],
+            'night_weekday_break_end' => ['nullable', 'date_format:H:i,H:i:s'],
         ], [
             'weekday_start.required' => 'Enter the day Monday to Saturday start.',
             'weekday_end.required' => 'Enter the day Monday to Saturday end.',
@@ -490,10 +490,10 @@ class HoursPayController extends Controller
         }
 
         $data = $request->validate([
-            'sunday_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'sunday_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'sunday_break_start' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'sunday_break_end' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'sunday_start' => ['required', 'date_format:H:i,H:i:s'],
+            'sunday_end' => ['required', 'date_format:H:i,H:i:s'],
+            'sunday_break_start' => ['nullable', 'date_format:H:i,H:i:s'],
+            'sunday_break_end' => ['nullable', 'date_format:H:i,H:i:s'],
         ], [
             'sunday_start.required' => 'Enter the day Sunday start.',
             'sunday_end.required' => 'Enter the day Sunday end.',
@@ -523,10 +523,10 @@ class HoursPayController extends Controller
         }
 
         $data = $request->validate([
-            'night_sunday_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_break_start' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_break_end' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'night_sunday_start' => ['required', 'date_format:H:i,H:i:s'],
+            'night_sunday_end' => ['required', 'date_format:H:i,H:i:s'],
+            'night_sunday_break_start' => ['nullable', 'date_format:H:i,H:i:s'],
+            'night_sunday_break_end' => ['nullable', 'date_format:H:i,H:i:s'],
         ], [
             'night_sunday_start.required' => 'Enter the Sunday night start.',
             'night_sunday_end.required' => 'Enter the Sunday night end.',
@@ -590,10 +590,10 @@ class HoursPayController extends Controller
         }
 
         $data = $request->validate([
-            'night_sunday_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_break_start' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'night_sunday_break_end' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'night_sunday_start' => ['required', 'date_format:H:i,H:i:s'],
+            'night_sunday_end' => ['required', 'date_format:H:i,H:i:s'],
+            'night_sunday_break_start' => ['nullable', 'date_format:H:i,H:i:s'],
+            'night_sunday_break_end' => ['nullable', 'date_format:H:i,H:i:s'],
         ], [
             'night_sunday_start.required' => 'Enter the Sunday night start.',
             'night_sunday_end.required' => 'Enter the Sunday night end.',
@@ -617,10 +617,10 @@ class HoursPayController extends Controller
     private function ownDaySundayTimes(Request $request, bool $on): array
     {
         $data = $request->validate([
-            'sunday_start' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'sunday_end' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'sunday_break_start' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
-            'sunday_break_end' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'sunday_start' => ['required', 'date_format:H:i,H:i:s'],
+            'sunday_end' => ['required', 'date_format:H:i,H:i:s'],
+            'sunday_break_start' => ['nullable', 'date_format:H:i,H:i:s'],
+            'sunday_break_end' => ['nullable', 'date_format:H:i,H:i:s'],
         ], [
             'sunday_start.required' => 'Enter the day Sunday start.',
             'sunday_end.required' => 'Enter the day Sunday end.',

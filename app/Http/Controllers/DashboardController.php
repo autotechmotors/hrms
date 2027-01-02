@@ -67,7 +67,7 @@ class DashboardController extends Controller
         }
 
         $refreshedAt = now()->timezone('Asia/Kolkata')->format('h:i:s A');
-        $selfTimer = $liveTimer->forEmployee($scopeInfo['self_employee']);
+        $selfTimer = $user->isSuperAdmin() ? null : $liveTimer->forEmployee($scopeInfo['self_employee']);
         $dashStamp = $this->dashboardStamp(
             $activeQuery,
             $from,
@@ -124,7 +124,6 @@ class DashboardController extends Controller
             'pulse' => $pulse,
             'rangeFrom' => $from,
             'rangeTo' => $to,
-            'rangePreset' => $this->preset($from, $to),
             'dashStamp' => $dashStamp,
             'refreshedAt' => $refreshedAt,
             'selfTimer' => $selfTimer,
@@ -234,7 +233,7 @@ class DashboardController extends Controller
     {
         $today = today();
         $to = $this->day(request('to')) ?? $today->copy();
-        $from = $this->day(request('from')) ?? $to->copy()->subDays(6);
+        $from = $this->day(request('from')) ?? $to->copy()->startOfMonth();
         if ($from->greaterThan($to)) {
             [$from, $to] = [$to->copy(), $from->copy()];
         }
@@ -262,24 +261,6 @@ class DashboardController extends Controller
         } catch (\Throwable) {
             return null;
         }
-    }
-
-    private function preset(Carbon $from, Carbon $to): string
-    {
-        if ($to->isToday() && $from->isToday()) {
-            return 'today';
-        }
-        if ($to->isToday() && $from->equalTo($to->copy()->subDays(6))) {
-            return '7';
-        }
-        if ($to->isToday() && $from->equalTo($to->copy()->subDays(29))) {
-            return '30';
-        }
-        if ($to->isToday() && $from->equalTo($to->copy()->startOfMonth())) {
-            return 'month';
-        }
-
-        return 'custom';
     }
 
     private function passesInRange(Builder $employeeIds, Carbon $from, Carbon $to): Builder

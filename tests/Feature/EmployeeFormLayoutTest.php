@@ -116,5 +116,15 @@ class EmployeeFormLayoutTest extends TestCase
         $this->assertSame('Asha', $employee->fresh()->first_name);
         $this->assertDatabaseHas('employee_work_hours', ['employee_id' => $employee->id, 'uses_department' => false, 'shift_kind' => 'night']);
         $this->assertDatabaseHas('employee_salaries', ['employee_id' => $employee->id, 'gross_monthly' => 18000]);
+
+        $this->get(route('employees.edit', $employee))->assertOk()->assertSee('name="month_only" value="1"', false);
+        $this->put(route('employees.update', $employee), $base + [
+            'pay_changes' => [
+                'shift' => [http_build_query(['year' => now()->year, 'month' => now()->month, 'month_only' => 1, 'continuous' => 'day'])],
+            ],
+        ])->assertSessionHasNoErrors();
+        $schedule = app(\App\Services\Operations\ShiftSchedule::class);
+        $this->assertSame('day', $schedule->kindOn($employee->fresh(), now()));
+        $this->assertSame('night', $schedule->kindOn($employee->fresh(), now()->startOfMonth()->addMonth()));
     }
 }

@@ -89,7 +89,7 @@
                             </span>
                         </label>
                     </div>
-                    <div class="hp-preview" data-dept-preview @if($mode === 'own') hidden @endif>
+                    <div class="hp-preview" data-dept-preview data-clocks="{{ json_encode($departmentWindows) }}" @if($mode === 'own') hidden @endif>
                         <article class="hp-board">
                             <header><h4>Day</h4><small>Department</small></header>
                             <p>Mon–Sat {{ $departmentWindows['weekday_start'] }}–{{ $departmentWindows['weekday_end'] }}</p>

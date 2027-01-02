@@ -146,6 +146,80 @@ class SalarySheetsWorkflowV2Test extends TestCase
             ->assertSee('CUT01');
     }
 
+    public function test_imported_piece_drafts_require_both_dates_to_match(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-02 12:00:00'));
+        $org = $this->makeCompany('RNG');
+        $employee = $this->makeEmployee($org, 'PCS1');
+        $employee->update(['salary_type' => 'piece', 'joining_date' => '2026-11-01']);
+        $this->actingAsScoped($this->makeUser('hr-admin', $org['company']));
+        $scope = ['department_id' => $org['department']->id];
+        $jan = $scope + ['starts_on' => '2027-01-01', 'ends_on' => '2027-01-02'];
+        $dec = $scope + ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-31'];
+        $import = $this->postJson(route('salary-sheets.piece-import'), $jan + [
+            'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('pay.csv', "Employee ID,Net Salary\nPCS1,8123.45\n"),
+        ])->assertOk();
+        $this->postJson(route('salary-sheets.drafts'), $jan + [
+            'rows' => [['employee_id' => $employee->id, 'piece_amount' => $import->json('applied.0.amount')]],
+        ])->assertOk();
+        foreach ([$dec, ['ends_on' => '2027-01-01'] + $jan, ['starts_on' => '2027-01-02'] + $jan] as $period) {
+            $this->get(route('salary-sheets.people', $period))->assertOk()->assertSee('PCS1')->assertDontSee('8123.45');
+        }
+        $this->postJson(route('salary-sheets.drafts'), $dec + [
+            'rows' => [['employee_id' => $employee->id, 'piece_amount' => 4500]],
+        ])->assertOk();
+        $this->get(route('salary-sheets.people', $dec))->assertOk()->assertSee('value="4500.00"', false)->assertDontSee('8123.45');
+        $this->get(route('salary-sheets.people', $jan))->assertOk()->assertSee('value="8123.45"', false)->assertDontSee('4500.00');
+    }
+
+    public function test_selected_drafts_save_imported_piece_pay_and_deductions_atomically(): void
+    {
+        $org = $this->makeCompany('BULK');
+        $hr = $this->makeUser('hr-admin', $org['company']);
+        $piece = $this->makeEmployee($org, 'PCS1');
+        $piece->update(['salary_type' => 'piece', 'first_name' => 'A very long employee name for testing']);
+        $hours = $this->makeEmployee($org, 'HRS2');
+        $hours->salaries()->create(['gross_monthly' => 18000, 'effective_from' => '2026-10-01']);
+        $other = $this->makeEmployee($org, 'PCS3');
+        $other->update(['salary_type' => 'piece']);
+        foreach ([$piece, $hours] as $person) {
+            Advance::create([
+                'employee_id' => $person->id, 'created_by' => $hr->id, 'title' => 'Advance',
+                'amount' => 2500, 'emi' => 2500, 'balance' => 2500, 'starts_on' => '2026-12-05', 'status' => 'active',
+            ]);
+        }
+
+        $period = ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-31'];
+        $params = $period + ['department_id' => $org['department']->id];
+        $this->actingAsScoped($hr)->get(route('salary-sheets.index', $params))
+            ->assertOk()->assertSee('Bulk Save Draft')->assertSee('sg-emp-name');
+        $import = $this->postJson(route('salary-sheets.piece-import'), $params + [
+            'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('pay.csv', "Employee ID,Net Salary\nPCS1,8123.45\nPCS3,7000\n"),
+        ])->assertOk()->assertJsonCount(2, 'applied');
+        $rows = [
+            ['employee_id' => $piece->id, 'piece_amount' => $import->json('applied.0.amount'), 'advance_deduction' => 500],
+            ['employee_id' => $hours->id, 'advance_deduction' => 0],
+        ];
+        $this->postJson(route('salary-sheets.drafts'), $period + ['rows' => $rows])
+            ->assertOk()->assertJsonCount(2, 'drafts')->assertJsonPath('drafts.0.events.0.new_piece_amount', 8123.45);
+        $this->assertDatabaseHas('salary_sheet_drafts', ['employee_id' => $piece->id, 'piece_amount' => 8123.45, 'advance_deduction' => 500]);
+        $this->assertDatabaseHas('salary_sheet_drafts', ['employee_id' => $hours->id, 'piece_amount' => null, 'advance_deduction' => 0]);
+        $this->assertDatabaseMissing('salary_sheet_drafts', ['employee_id' => $other->id]);
+        $this->assertDatabaseCount('salary_sheets', 0);
+        $this->get(route('salary-sheets.people', $params))->assertOk()->assertSee('value="8123.45"', false);
+
+        $this->actingAsScoped($this->makeUser('manager', $org['company']))
+            ->postJson(route('salary-sheets.drafts'), $period + ['rows' => $rows])->assertForbidden();
+        $this->actingAsScoped($hr);
+        $rows[0]['piece_amount'] = 9999;
+        $rows[1]['piece_amount'] = 1200;
+        $this->postJson(route('salary-sheets.drafts'), $period + ['rows' => $rows])->assertUnprocessable();
+        $this->assertDatabaseHas('salary_sheet_drafts', ['employee_id' => $piece->id, 'piece_amount' => 8123.45]);
+        $this->assertDatabaseCount('salary_sheet_draft_events', 2);
+        $rows[1]['employee_id'] = 9999999;
+        $this->postJson(route('salary-sheets.drafts'), $period + ['rows' => $rows])->assertForbidden();
+    }
+
     public function test_open_later_dated_advance_read_only_rent_merged_ot_and_draft_pen_save_workflow(): void
     {
         $org = $this->makeCompany('DRF');
@@ -286,6 +360,11 @@ class SalarySheetsWorkflowV2Test extends TestCase
 
         $sheet = SalarySheet::query()->latest('id')->firstOrFail();
         $this->assertSame('approved', $sheet->status);
+        $this->actingAsScoped($mgrUser->fresh())->postJson(route('salary-sheets.drafts'), [
+            'starts_on' => '2026-12-01',
+            'ends_on' => '2026-12-15',
+            'rows' => [['employee_id' => $pieceEmp->id, 'piece_amount' => 9000]],
+        ])->assertUnprocessable()->assertJsonValidationErrors('rows');
         $workerLine = $sheet->lines()->where('employee_id', $worker->id)->firstOrFail();
         $pieceLine = $sheet->lines()->where('employee_id', $pieceEmp->id)->firstOrFail();
 

@@ -25,12 +25,17 @@
             dateFormat: 'Y-m-d',
             altInput: true,
             altFormat: 'd M Y',
-            conjunction: ' – ',
+            locale: { rangeSeparator: ' – ' },
             altInputClass: 'in form-control',
             allowInput: false,
             disableMobile: true,
             maxDate: 'today',
-            static: true,
+            onReady: function (_, __, picker) {
+                picker.altInput.setAttribute('aria-label', input.getAttribute('aria-label'));
+            },
+            onClose: function (dates, _, picker) {
+                if (dates.length !== 2) picker.setDate([from.value, to.value], false);
+            },
             defaultDate: [from.value, to.value],
             onChange: function (selected, value, instance) {
                 if (selected.length !== 2) return;
@@ -160,6 +165,15 @@
         paintLivePill(payload.formatted || fallbackClock);
     }
 
+    function replacePanel(html) {
+        const picker = document.getElementById('dashDates')?._flatpickr;
+        if (picker) picker.destroy();
+        $('#dashPanel').replaceWith(html);
+        bindPicker();
+        readTimerFromPill();
+        paintLivePill();
+    }
+
     function loadDash(overrides) {
         const url = buildDashUrl(overrides);
 
@@ -172,23 +186,22 @@
             url: url.toString(),
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).done(function (html) {
-            $('#dashPanel').replaceWith(html);
+            replacePanel(html);
             const clean = new URL(url);
             clean.searchParams.delete('partial');
             history.replaceState(null, '', clean.pathname + clean.search);
-            bindPicker();
-            readTimerFromPill();
-            paintLivePill();
         }).fail(function (xhr) {
             if (xhr.statusText === 'abort') return;
             if (panel) panel.classList.remove('is-loading');
+            const picker = document.getElementById('dashDates')?._flatpickr;
+            if (picker) picker.setDate([$('#dashFrom').val(), $('#dashTo').val()], false);
             if (window.toast) window.toast(@json(__('Could not load this view.')), 'er');
         });
     }
 
     function pollLiveDash() {
         if (document.hidden || (req && req.readyState !== 4) || (pollReq && pollReq.readyState !== 4)) return;
-        if (document.querySelector('.flatpickr-calendar.open')) return;
+        if (document.querySelector('.flatpickr-calendar.open, #dashFilters[open]')) return;
 
         const url = buildDashUrl();
         url.searchParams.set('since', currentStamp());
@@ -198,37 +211,46 @@
             dataType: 'json',
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).done(function (res) {
-            if (!res) return;
+            if (!res || document.querySelector('.flatpickr-calendar.open, #dashFilters[open]')) return;
             if (res.unchanged) {
                 applyServerTimer(res.self_timer, res.refreshed_at);
                 return;
             }
             if (res.html) {
-                $('#dashPanel').replaceWith(res.html);
-                bindPicker();
-                readTimerFromPill();
-                if (res.self_timer) applyServerTimer(res.self_timer, res.refreshed_at);
-                else paintLivePill();
+                replacePanel(res.html);
             }
         });
     }
 
-    $(document).on('click', '#dashPanel [data-dash-preset]', function (event) {
-        event.preventDefault();
-        const link = event.currentTarget;
-        loadDash({ from: link.dataset.from, to: link.dataset.to });
+    $(document).on('click', '#dashFilterOpen', function () {
+        const sheet = document.getElementById('dashFilters');
+        sheet.querySelector('form').reset();
+        sheet.querySelector('[type=submit]').disabled = false;
+        sheet.showModal();
     });
-
-    $(document).on('click', '#dashPanel [data-dash-scope]', function (event) {
-        event.preventDefault();
-        const targetScope = $(this).data('dash-scope');
-        const current = $('#dashScopeInput').val();
-        if (!targetScope || targetScope === current) return;
-        loadDash({ scope: targetScope, department_id: '' });
+    $(document).on('click', '#dashFilterClose', function () {
+        this.closest('dialog').close();
     });
-
-    $(document).on('change', '#dashDeptFilter', function () {
-        loadDash({ department_id: String($(this).val() || '') });
+    $(document).on('click', '#dashFilters', function (event) {
+        if (event.target === this) this.close();
+    });
+    $(document).on('click', '#dashFilterReset', function () {
+        const form = this.form;
+        if (form.elements.scope) form.elements.scope.value = 'assigned';
+        if (form.elements.department_id) form.elements.department_id.value = '';
+    });
+    $(document).on('submit', '#dashFilterForm', function (event) {
+        event.preventDefault();
+        const scope = this.elements.scope?.value || $('#dashScopeInput').val();
+        const department = scope === 'self' ? '' : (this.elements.department_id?.value || '');
+        this.closest('dialog').close();
+        loadDash({ scope: scope, department_id: department });
+    });
+    $(document).on('keydown', '[data-dash-dept][role="button"]', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            this.click();
+        }
     });
 
     $(document).on('click', '#dashPanel [data-dash-dept]', function () {
@@ -246,11 +268,11 @@
     bindPicker();
     readTimerFromPill();
     paintLivePill();
-    setInterval(function () {
-        if (timerState.hasEmployee && timerState.running) {
-            paintLivePill();
-        }
-    }, 1000);
+    if (document.getElementById('dashLivePill')) {
+        setInterval(function () {
+            if (timerState.hasEmployee && timerState.running) paintLivePill();
+        }, 1000);
+    }
     setInterval(pollLiveDash, 5000);
 })(jQuery);
 </script>

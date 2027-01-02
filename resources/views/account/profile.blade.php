@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', $canEditProfile ? __('My profile') : __('View profile'))
+@section('title', __('Profile'))
 @section('content')
     @php
         $bits = preg_split('/\s+/', trim($employee?->full_name ?: $account->name)) ?: [];
@@ -10,30 +10,18 @@
     @endphp
 
     <div class="pf-page">
-        <div class="ph">
-            <div>
-                <x-back :href="route('more')" :label="__('More')" />
-                <h1>{{ $canEditProfile ? __('My profile') : __('Profile overview') }}</h1>
-                <p>{{ $canEditProfile ? __('View your profile and update permitted contact details. Employee ID, photo, and password stay locked.') : __('Read-only profile summary based on your role permissions.') }}</p>
-            </div>
-            @if($employee && auth()->user()->hasPermission('employees.view'))
-                <div class="ac">
-                    <a class="btn" href="{{ route('employees.show', $employee) }}">{{ __('Full employee sheet') }}</a>
-                </div>
-            @endif
-        </div>
-
         @include('operations.errors')
 
         <section class="card pf-hero">
             <div class="pf-hero-top">
+                <x-back :href="route('more')" :label="__('Back')" />
                 <div class="pf-av-wrap">
                     @if($employee)
                         <x-employee-avatar :employee="$employee" :size="72" class="pf-av" />
                     @else
                         <span class="av pf-av">{{ $initials }}</span>
                     @endif
-                    <span class="pf-av-lock" title="{{ __('Profile photo is locked') }}">
+                    <span class="visually-hidden" title="{{ __('Profile photo is locked') }}">
                         <x-i name="lock" :size="11" /> {{ __('Photo locked') }}
                     </span>
                 </div>
@@ -50,104 +38,97 @@
                     <h2>{{ $employee?->full_name ?: $account->name }}</h2>
                     <p>
                         @if($employee)
-                            {{ $employee->department?->name ?? __('No department') }}
-                            @if($employee->employeeType) · {{ $employee->employeeType->name }} @endif
-                            @if($employee->manager) · {{ __('Parent') }}: {{ $employee->manager->full_name }} @endif
+                            {{ collect([$employee->employeeType?->name, $employee->manager ? __('Parent').' · '.$employee->manager->full_name : null])->filter()->join(' · ') }}
                         @else
                             {{ $account->email }}
                         @endif
                     </p>
                 </div>
-            </div>
-
-            <div class="pf-locks">
-                <div class="pf-lock-item">
-                    <span><x-i name="lock" :size="13" /> {{ __('Employee ID') }}</span>
-                    <b>{{ $employee?->employee_code ?: '—' }}</b>
-                    <small>{{ __('Locked') }}</small>
-                </div>
-                <div class="pf-lock-item">
-                    <span><x-i name="lock" :size="13" /> {{ __('Profile image') }}</span>
-                    <b>{{ $employee?->photograph_path ? __('On file') : __('System avatar') }}</b>
-                    <small>{{ __('View only') }}</small>
-                </div>
-                <div class="pf-lock-item">
-                    <span><x-i name="lock" :size="13" /> {{ __('Password') }}</span>
-                    <b>••••••</b>
-                    <small>{{ __('Protected · Managed by HR') }}</small>
-                </div>
-                @if($employee)
-                    <div class="pf-lock-item">
-                        <span><x-i name="cal" :size="13" /> {{ __('Joining & Pay') }}</span>
-                        <b>{{ $employee->joining_date?->format('d M Y') ?? '—' }}</b>
-                        <small>{{ $employee->salaryTypeLabel() }}</small>
-                    </div>
+                @if($employee && $account->hasPermission('employees.view'))
+                    <a class="ib pf-sheet-link" href="{{ route('employees.show', $employee) }}" title="{{ __('Full employee sheet') }}" aria-label="{{ __('Full employee sheet') }}"><x-i name="file" :size="16" /></a>
                 @endif
             </div>
+
+            @if($employee)
+                <div class="pf-facts">
+                    <div><span>{{ __('Department') }}</span><b>{{ $employee->department?->name ?: '—' }}</b></div>
+                    <div><span>{{ __('Role') }}</span><b>{{ $employee->role?->name ?: $roleLabel }}</b></div>
+                    <div><span>{{ __('Date of birth') }}</span><b>{{ $employee->date_of_birth?->format('d M Y') ?: '—' }}</b></div>
+                    <div><span>{{ __('Joining date') }}</span><b>{{ $employee->joining_date?->format('d M Y') ?: '—' }}</b></div>
+                </div>
+            @endif
         </section>
 
-        <div class="pf-grid">
+        <div class="pf-grid {{ ! $employee ? 'pf-single' : '' }}">
             <div class="pf-main">
-                <section class="card ef-sec">
+                <section class="card pf-section">
                     <header>
-                        <div>
-                            <h3>{{ __('Personal & contact details') }}</h3>
-                            <p>{{ $canEditProfile ? __('Update your phone, email, or address below.') : __('Your role does not permit editing personal details.') }}</p>
-                        </div>
-                        <span class="b {{ $canEditProfile ? 'ok' : '' }}">{{ $canEditProfile ? __('Editable') : __('View only') }}</span>
-                    </header>
-
-                    <div class="cb">
+                        <h3>{{ __('Contact details') }}</h3>
                         @if($canEditProfile)
-                            <form method="post" action="{{ route('profile.update') }}" class="pf-form">
-                                @csrf
-                                @method('put')
-                                @if($employee)
-                                    <div class="g c2">
-                                        <x-text-field name="email" :label="__('Email')" type="email" :value="old('email', $employee->email ?? $account->email)" />
-                                        <x-text-field name="phone" :label="__('Phone')" :value="old('phone', $employee->phone ?? '')" />
-                                        <x-text-field name="alternate_phone" :label="__('Alternate phone')" :value="old('alternate_phone', $employee->alternate_phone ?? '')" />
-                                        <x-text-field name="postal_code" :label="__('Postal code')" :value="old('postal_code', $employee->postal_code ?? '')" />
-                                    </div>
-                                    <div class="mt-2">
-                                        <x-text-field name="address" :label="__('Address')" :value="old('address', $employee->address ?? '')" />
-                                    </div>
-                                    <div class="g c2">
-                                        <x-text-field name="city" :label="__('City')" :value="old('city', $employee->city ?? '')" />
-                                        <x-text-field name="state" :label="__('State')" :value="old('state', $employee->state ?? '')" />
-                                    </div>
-                                @else
-                                    <div class="g c2">
-                                        <x-text-field name="name" :label="__('Name')" :value="old('name', $account->name)" required />
-                                        <x-text-field name="email" :label="__('Email')" type="email" :value="old('email', $account->email)" required />
-                                    </div>
-                                @endif
-                                <div class="more-save mt-3">
-                                    <a class="btn" href="{{ route('more') }}">{{ __('Back') }}</a>
-                                    <button class="btn pr" type="submit">{{ __('Save details') }}</button>
-                                </div>
-                            </form>
+                            <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#pfContact"><x-i name="pen" :size="14" /> {{ __('Edit') }}</button>
                         @else
-                            <div class="ed-kv">
-                                @if($employee)
-                                    <div><span>{{ __('Full name') }}</span><b>{{ $employee->full_name }}</b></div>
-                                    <div><span>{{ __('Email') }}</span><b>{{ $employee->email ?? $account->email ?? '—' }}</b></div>
-                                    <div><span>{{ __('Phone') }}</span><b>{{ $employee->phone ?: '—' }}</b></div>
-                                    <div><span>{{ __('Alternate phone') }}</span><b>{{ $employee->alternate_phone ?: '—' }}</b></div>
-                                    <div><span>{{ __('Address') }}</span><b>{{ $employee->address ?: '—' }}</b></div>
-                                    <div><span>{{ __('City / State') }}</span><b>{{ collect([$employee->city, $employee->state, $employee->postal_code])->filter()->join(', ') ?: '—' }}</b></div>
-                                @else
-                                    <div><span>{{ __('Name') }}</span><b>{{ $account->name }}</b></div>
-                                    <div><span>{{ __('Email') }}</span><b>{{ $account->email }}</b></div>
-                                @endif
-                            </div>
+                            <span class="b">{{ __('View only') }}</span>
+                        @endif
+                    </header>
+                    <div class="cb pf-facts">
+                        <div class="pf-wide"><span>{{ __('Email') }}</span><b>{{ $employee?->email ?: $account->email }}</b></div>
+                        @if($employee)
+                            <div><span>{{ __('Phone') }}</span><b>{{ $employee->phone ?: '—' }}</b></div>
+                            <div><span>{{ __('Alternate phone') }}</span><b>{{ $employee->alternate_phone ?: '—' }}</b></div>
+                            <div class="pf-wide"><span>{{ __('Address') }}</span><b>{{ $employee->address ?: '—' }}</b></div>
+                            <div><span>{{ __('City') }}</span><b>{{ $employee->city ?: '—' }}</b></div>
+                            <div><span>{{ __('State') }}</span><b>{{ $employee->state ?: '—' }}</b></div>
+                            <div><span>{{ __('Postal code') }}</span><b>{{ $employee->postal_code ?: '—' }}</b></div>
                         @endif
                     </div>
                 </section>
+
+                @if($employee)
+                    <section class="card pf-section">
+                        <header><h3>{{ __('Salary & rent') }}</h3><span class="b">{{ $employee->salaryTypeLabel() }}</span></header>
+                        <div class="cb pf-facts pf-pay">
+                            <div>
+                                <span>{{ __('Monthly salary') }}</span>
+                                @if($salary = $employee->currentSalary)
+                                    <b>₹{{ number_format((float) $salary->gross_monthly, 2) }}</b>
+                                    <small>{{ __('From') }} {{ $salary->effective_from->format('d M Y') }}</small>
+                                @else
+                                    <b>{{ __('Not set') }}</b>
+                                @endif
+                            </div>
+                            <div>
+                                <span>{{ __('Monthly rent') }}</span>
+                                @if($rent = $employee->currentRent)
+                                    <b>₹{{ number_format((float) $rent->monthly_amount, 2) }}</b>
+                                    <small>{{ __('From') }} {{ $rent->effective_from?->format('d M Y') ?: $rent->monthLabel() }}</small>
+                                @else
+                                    <b>{{ __('Not set') }}</b>
+                                @endif
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="card pf-section">
+                        <header><h3>{{ __('Login details') }}</h3><span class="b">{{ __('Managed by HR') }}</span></header>
+                        <div class="cb pf-facts">
+                            <div><span>{{ __('Employee ID') }}</span><b>{{ $employee->employee_code }}</b></div>
+                            <div>
+                                <span>{{ __('Password') }}</span>
+                                <div class="pf-secret">
+                                    <b id="pfPassword">{{ $employee->getRawOriginal('generated_password') ? '••••••••' : __('Not available') }}</b>
+                                    @if($employee->getRawOriginal('generated_password') && $account->hasAnyPermission(['profile.view', 'profile.edit']))
+                                        <button class="ib" type="button" id="pfReveal" aria-label="{{ __('Show password') }}" aria-pressed="false"><x-i name="eye" :size="15" /></button>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                @endif
             </div>
 
-            @if($hasBankSection || $hasDocSection)
+            @if($employee)
                 <aside class="pf-side">
+                    @include('account._schedule')
                     @if($hasBankSection)
                         <section class="card ef-sec" id="pfBank">
                             <header>
@@ -155,14 +136,15 @@
                                     <h3>{{ __('Bank details') }}</h3>
                                     <p>{{ ($canAddBank || $canEditBank) ? __('Payout account for salary transfer') : __('View-only payout account') }}</p>
                                 </div>
-                                @if($activeBank && $canEditBank)
-                                    <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#pfBankModal">
-                                        <x-i name="pen" :size="14" /> {{ __('Edit') }}
-                                    </button>
-                                @elseif(! $activeBank && ($canAddBank || $canEditBank))
-                                    <button class="btn sm pr" type="button" data-bs-toggle="modal" data-bs-target="#pfBankModal">
-                                        <x-i name="plus" :size="14" /> {{ __('Add') }}
-                                    </button>
+                                @if($showBankForm)
+                                    <div class="pf-actions">
+                                        @if($activeBank)
+                                            <button class="btn sm" type="button" data-bs-toggle="modal" data-bs-target="#pfBankModal">{{ __('Edit') }}</button>
+                                        @endif
+                                        @if(! $activeBank || $canAddBank)
+                                            <button class="btn sm pr" type="button" data-bs-toggle="modal" data-bs-target="#pfBankModal" data-new-bank>{{ __('Add') }}</button>
+                                        @endif
+                                    </div>
                                 @endif
                             </header>
                             <div class="cb">
@@ -227,7 +209,6 @@
                             <header>
                                 <div>
                                     <h3>{{ __('Documents') }}</h3>
-                                    <p>{{ __('Uploaded files are view-only and cannot be edited.') }}</p>
                                 </div>
                                 @if($canAddDocuments)
                                     <button class="btn sm pr" type="button" data-bs-toggle="modal" data-bs-target="#pfDocModal">
@@ -272,6 +253,11 @@
                                                         ><x-i name="eye" :size="14" /></button>
                                                         <a class="ib" href="{{ route('employees.documents.download', [$employee, $doc]) }}" title="{{ __('Download') }}"><x-i name="dl" :size="14" /></a>
                                                     @endif
+                                                    @if($canEditDocuments)
+                                                        <button class="ib" type="button" data-bs-toggle="modal" data-bs-target="#pfDocModal"
+                                                            data-update="{{ route('profile.documents.update', $doc) }}" data-title="{{ $doc->title }}"
+                                                            aria-label="{{ __('Edit document') }}" title="{{ __('Edit document') }}"><x-i name="pen" :size="14" /></button>
+                                                    @endif
                                                     @if($canDeleteDocuments)
                                                         <form method="post" action="{{ route('employees.documents.destroy', [$employee, $doc]) }}" data-confirm="{{ __('Delete this document?') }}">
                                                             @csrf @method('delete')
@@ -292,6 +278,48 @@
             @endif
         </div>
     </div>
+
+    @if($canEditProfile)
+        <div class="modal fade" id="pfContact" tabindex="-1" aria-label="{{ __('Edit contact details') }}">
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title">{{ __('Edit contact details') }}</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
+                    </div>
+                    <div class="modal-body">
+                        <form method="post" action="{{ route('profile.update') }}" class="pf-form">
+                            @csrf
+                            @method('put')
+                            @if($employee)
+                                <div class="g c2">
+                                    <x-text-field name="email" :label="__('Email')" type="email" :value="old('email', $employee->email ?? $account->email)" />
+                                    <x-text-field name="phone" :label="__('Phone')" :value="old('phone', $employee->phone ?? '')" />
+                                    <x-text-field name="alternate_phone" :label="__('Alternate phone')" :value="old('alternate_phone', $employee->alternate_phone ?? '')" />
+                                    <x-text-field name="postal_code" :label="__('Postal code')" :value="old('postal_code', $employee->postal_code ?? '')" />
+                                </div>
+                                <div class="mt-2">
+                                    <x-text-field name="address" :label="__('Address')" :value="old('address', $employee->address ?? '')" />
+                                </div>
+                                <div class="g c2">
+                                    <x-text-field name="city" :label="__('City')" :value="old('city', $employee->city ?? '')" />
+                                    <x-text-field name="state" :label="__('State')" :value="old('state', $employee->state ?? '')" />
+                                </div>
+                            @else
+                                <div class="g c2">
+                                    <x-text-field name="name" :label="__('Name')" :value="old('name', $account->name)" required />
+                                    <x-text-field name="email" :label="__('Email')" type="email" :value="old('email', $account->email)" required />
+                                </div>
+                            @endif
+                            <div class="more-save mt-3">
+                                <button class="btn pr" type="submit">{{ __('Save details') }}</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
 
     @if($employee && $canViewBank)
         <div class="modal fade" id="pfBankViewModal" tabindex="-1" aria-hidden="true">
@@ -321,7 +349,7 @@
 
     @if($showBankForm)
         <div class="modal fade" id="pfBankModal" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
                 <form class="modal-content" method="post" action="{{ route('employees.bank-accounts.store', $employee) }}">
                     @csrf
                     <div class="modal-header">
@@ -358,9 +386,9 @@
                         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('Close') }}"></button>
                     </div>
                     <div class="modal-body">
-                        <p class="ef-hint">{{ __('Documents can only be added and viewed. Uploaded files cannot be edited.') }}</p>
                         <x-text-field name="title" :label="__('Title')" required placeholder="{{ __('e.g. Aadhaar Card / PAN Card') }}" />
                         <x-text-field name="document" :label="__('File')" type="file" required />
+                        <small class="text-muted" id="pfKeepFile" hidden>{{ __('Leave blank to keep the existing file.') }}</small>
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn" data-bs-dismiss="modal">{{ __('Cancel') }}</button>
@@ -397,6 +425,77 @@
 @push('scripts')
 <script>
 (function () {
+    const reveal = document.getElementById('pfReveal');
+    if (reveal) {
+        const output = document.getElementById('pfPassword');
+        let hideTimer;
+        let pending;
+        function hidePassword() {
+            pending?.abort();
+            clearTimeout(hideTimer);
+            output.textContent = '••••••••';
+            reveal.setAttribute('aria-pressed', 'false');
+            reveal.setAttribute('aria-label', @json(__('Show password')));
+        }
+        reveal.addEventListener('click', async function () {
+            if (reveal.getAttribute('aria-pressed') === 'true') return hidePassword();
+            pending = new AbortController();
+            reveal.disabled = true;
+            try {
+                const response = await fetch(@json(route('profile.login-password')), {
+                    method: 'POST', cache: 'no-store', signal: pending.signal,
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': @json(csrf_token()) }
+                });
+                if (!response.ok) throw new Error();
+                const data = await response.json();
+                if (document.hidden || pending.signal.aborted) return;
+                output.textContent = data.password;
+                reveal.setAttribute('aria-pressed', 'true');
+                reveal.setAttribute('aria-label', @json(__('Hide password')));
+                hideTimer = setTimeout(hidePassword, 15000);
+            } catch (error) {
+                if (error.name !== 'AbortError') output.textContent = @json(__('Unavailable'));
+            } finally {
+                reveal.disabled = false;
+            }
+        });
+        window.addEventListener('pagehide', hidePassword);
+        document.addEventListener('visibilitychange', () => { if (document.hidden) hidePassword(); });
+    }
+
+    document.getElementById('pfBankModal')?.addEventListener('show.bs.modal', function (event) {
+        const form = this.querySelector('form');
+        const add = event.relatedTarget?.hasAttribute('data-new-bank');
+        form.reset();
+        if (add) {
+            ['account_number', 'bank_name', 'ifsc', 'branch_name'].forEach(key => form.elements[key].value = '');
+            form.elements.beneficiary_name.value = @json($employee?->full_name);
+        }
+        const date = form.elements.effective_from;
+        const value = add ? @json(today()->toDateString()) : date.defaultValue;
+        if (date._flatpickr) date._flatpickr.setDate(value);
+        else date.value = value;
+        this.querySelector('.modal-title').textContent = add ? @json(__('Add bank account')) : @json(__('Edit bank account'));
+        this.querySelector('[type=submit]').textContent = add ? @json(__('Save account')) : @json(__('Save changes'));
+    });
+
+    document.getElementById('pfDocModal')?.addEventListener('show.bs.modal', function (event) {
+        const form = this.querySelector('form');
+        const button = event.relatedTarget;
+        const update = button?.dataset.update;
+        form.reset();
+        form.dataset.store ||= form.action;
+        form.action = update || form.dataset.store;
+        form.querySelector('[name="_method"]')?.remove();
+        if (update) form.insertAdjacentHTML('beforeend', '<input type="hidden" name="_method" value="PUT">');
+        form.elements.title.value = button?.dataset.title || '';
+        form.elements.document.required = !update;
+        form.querySelector('label[for=document] .text-danger')?.toggleAttribute('hidden', !!update);
+        document.getElementById('pfKeepFile').hidden = !update;
+        this.querySelector('.modal-title').textContent = update ? @json(__('Edit document')) : @json(__('Add document'));
+        this.querySelector('[type=submit]').textContent = update ? @json(__('Save changes')) : @json(__('Upload'));
+    });
+
     const bankModal = document.getElementById('pfBankViewModal');
     if (bankModal) {
         bankModal.addEventListener('show.bs.modal', function (event) {

@@ -59,7 +59,7 @@ class ShiftSchedule
     /**
      * @param  list<array<string, mixed>>  $ranges
      */
-    public function saveMonth(Employee $employee, int $year, int $month, ?string $continuous, array $ranges): void
+    public function saveMonth(Employee $employee, int $year, int $month, ?string $continuous, array $ranges, bool $monthOnly = false): void
     {
         $start = Carbon::create($year, $month, 1)->startOfDay();
         $end = $start->copy()->endOfMonth()->startOfDay();
@@ -71,9 +71,16 @@ class ShiftSchedule
             ]);
         }
 
+        // Calendar edits have a fixed end. Legacy ongoing assignments still use clearFrom.
+        if ($monthOnly && $continuous !== null) {
+            $ranges = [['kind' => $continuous, 'starts_on' => $start->toDateString(), 'ends_on' => $end->toDateString()]];
+            $continuous = null;
+        }
         $clean = $continuous === null ? $this->rangesFor($ranges, $start, $end, $label) : [];
 
-        DB::transaction(function () use ($employee, $start, $end, $continuous, $clean): void {
+        DB::transaction(function () use ($employee, $start, $end, $continuous, $clean, $monthOnly): void {
+            Employee::query()->whereKey($employee->id)->lockForUpdate()->firstOrFail();
+            $this->forget($employee);
             if ($continuous !== null) {
                 $this->clearFrom($employee, $start);
                 EmployeeShiftSpan::query()->create([
@@ -96,7 +103,9 @@ class ShiftSchedule
 
             $this->forget($employee);
             $employee->unsetRelation('workHour');
-            $this->syncKind($employee, $this->kindOn($employee, now()));
+            if (! $monthOnly) {
+                $this->syncKind($employee, $this->kindOn($employee, now()));
+            }
         });
     }
 
@@ -138,14 +147,8 @@ class ShiftSchedule
             $cursor->addDay();
         }
 
-        $openEnded = $this->spans($employee)->first(function (EmployeeShiftSpan $span) use ($start, $end) {
-            return $span->ends_on === null
-                && $span->starts_on->copy()->startOfDay()->lte($start)
-                && $this->covers($span, $start, $end);
-        });
-
-        if ($openEnded && $this->onlyKind($kinds, $openEnded->kind)) {
-            $continuous = $openEnded->kind;
+        if ($saved && count(array_unique($kinds)) === 1) {
+            $continuous = reset($kinds);
         } elseif (! $saved) {
             $continuous = $fallback;
         } else {
@@ -183,36 +186,6 @@ class ShiftSchedule
             'ranges' => $ranges,
             'cells' => $cells,
         ];
-    }
-
-    /**
-     * @param  array<string, ?string>  $kinds
-     */
-    private function onlyKind(array $kinds, string $kind): bool
-    {
-        foreach ($kinds as $value) {
-            if ($value !== $kind) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private function covers(EmployeeShiftSpan $span, Carbon $start, Carbon $end): bool
-    {
-        $cursor = $start->copy();
-        while ($cursor->lte($end)) {
-            $on = $cursor->copy()->startOfDay();
-            $spanStart = $span->starts_on->copy()->startOfDay();
-            $spanEnd = $span->ends_on?->copy()->startOfDay();
-            if ($spanStart->gt($on) || ($spanEnd !== null && $spanEnd->lt($on))) {
-                return false;
-            }
-            $cursor->addDay();
-        }
-
-        return true;
     }
 
     /**
@@ -278,17 +251,19 @@ class ShiftSchedule
             $kind = $range['kind'] ?? null;
             $fromRaw = $range['starts_on'] ?? null;
             $toRaw = $range['ends_on'] ?? null;
-            if ($fromRaw === null || $fromRaw === '' || $toRaw === null || $toRaw === '') {
+            if (($fromRaw === null || $fromRaw === '') && ($toRaw === null || $toRaw === '')) {
                 continue;
             }
-            if (! in_array($kind, ['day', 'night'], true)) {
+            if (! in_array($kind, ['day', 'night'], true)
+                || ! is_string($fromRaw) || ! Carbon::canBeCreatedFromFormat($fromRaw, 'Y-m-d')
+                || ! is_string($toRaw) || ! Carbon::canBeCreatedFromFormat($toRaw, 'Y-m-d')) {
                 throw ValidationException::withMessages([
                     'ranges' => 'Each row needs Day or Night, a start date, and an end date.',
                 ]);
             }
             $from = Carbon::parse($fromRaw)->startOfDay();
             $to = Carbon::parse($toRaw)->startOfDay();
-            if ($from->lt($start) || $to->gt($end)) {
+            if ($from->toDateString() !== $fromRaw || $to->toDateString() !== $toRaw || $from->lt($start) || $to->gt($end)) {
                 throw ValidationException::withMessages([
                     'ranges' => 'Keep the dates inside '.$label.'.',
                 ]);
@@ -421,6 +396,7 @@ class ShiftSchedule
 
     private function forget(Employee $employee): void
     {
+        $employee->unsetRelation('shiftSpans');
         unset($this->cache[$employee->id]);
     }
 }

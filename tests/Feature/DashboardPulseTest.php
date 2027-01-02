@@ -17,7 +17,31 @@ class DashboardPulseTest extends TestCase
 {
     use BuildsOrganization, RefreshDatabase;
 
-    public function test_home_shows_today_and_the_week_for_people_in_scope(): void
+    public function test_super_admin_has_month_to_date_filters_without_a_personal_timer(): void
+    {
+        $this->seedAccess();
+        $org = $this->makeCompany('ADMIN');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        $this->makeEmployee($org, 'OWNER')->update(['user_id' => $admin->id]);
+        $this->makeEmployee($org, 'COLLEAGUE');
+        $this->travelTo(now()->setDate(2027, 1, 18));
+
+        $this->actingAsScoped($admin->fresh())->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('id="dashFrom" value="2027-01-01"', false)
+            ->assertSee('id="dashTo" value="2027-01-18"', false)
+            ->assertSee('id="dashFilters"', false)
+            ->assertSee('id="dashFilterOpen"', false)
+            ->assertDontSee('id="dashLivePill"', false)
+            ->assertDontSee('data-dash-preset', false);
+
+        $this->getJson(route('dashboard', ['partial' => 1, 'since' => 'stale']))
+            ->assertOk()
+            ->assertJsonPath('self_timer', null)
+            ->assertDontSee('dashLivePill');
+    }
+
+    public function test_home_shows_today_and_the_current_month_for_people_in_scope(): void
     {
         $this->seedAccess();
         $org = $this->makeCompany('HOME');
@@ -40,7 +64,8 @@ class DashboardPulseTest extends TestCase
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Today')
-            ->assertSee('7 days')
+            ->assertDontSee('data-dash-preset', false)
+            ->assertSee('id="dashLivePill"', false)
             ->assertSee('Present')
             ->assertSee('Absent')
             ->assertSee('Leave')
@@ -98,7 +123,7 @@ class DashboardPulseTest extends TestCase
             ->assertSee('Gate Pass')
             ->assertSee('Attendance mix')
             ->assertSee('Leave &amp; Gate Pass Analysis', false)
-            ->assertSee('1 <em class="dp-kpi-den">/ 7</em>', false)
+            ->assertSee('1 <em class="dp-kpi-den">/ '.today()->day.'</em>', false)
             ->assertDontSee('id="dashScopeSwitch"', false)
             ->assertDontSee('Assign Employees')
             ->assertDontSee('dp-chart-card', false)
@@ -202,6 +227,13 @@ class DashboardPulseTest extends TestCase
             ->assertDontSee('dp-chart-card', false)
             ->assertDontSee('Employees in Scope')
             ->assertDontSee('Recent activity');
+        $this->getJson(route('dashboard', [
+            'partial' => 1,
+            'since' => 'stale',
+            'department_id' => $secondDept->id,
+        ]))->assertOk()
+            ->assertSee('Bonding')
+            ->assertDontSee('OUT1');
         $this->assertSame(0, preg_match('/\d+\s*%/', strip_tags($teamPage->getContent())));
 
         // AJAX partial switch to Self shows strictly Manager's personal 4-card + mix/leave-gp view without legacy sections.

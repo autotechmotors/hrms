@@ -17,8 +17,8 @@
 
     @if($canGenerate)
         @php
-            $startVal = old('starts_on', $starts);
-            $endVal = old('ends_on', $ends);
+            $startVal = $starts;
+            $endVal = $ends;
             $deptOldRaw = old('department_ids', old('department_id') ? [old('department_id')] : $selectedValues);
             $deptOldList = collect(is_array($deptOldRaw) ? $deptOldRaw : [$deptOldRaw])
                 ->map(fn ($v) => strtolower(trim((string) $v)))
@@ -144,6 +144,10 @@
     var monthOptionsBaseUrl = @json(url('salary-sheets/months'));
     var current = null;
     var peopleReq = null;
+    function sheetPeriod() {
+        return $('#sgStartsOn').val() + '/' + $('#sgEndsOn').val();
+    }
+    var renderedPeriod = sheetPeriod();
     var activeMonth = null;
     var monthOptReq = null;
     var monthRecReq = null;
@@ -348,6 +352,7 @@
             var textOk = q === '' || hay.toLowerCase().indexOf(q) !== -1;
             row.hidden = !(typeOk && textOk);
         }
+        paintCount();
     }
 
     function daysBetween(a, b) {
@@ -379,7 +384,14 @@
             showClientError('Choose 31 days or fewer. One sheet covers up to 31 days.');
             return;
         }
-        var drafts = preserveDrafts ? snapshotPieceDrafts() : null;
+        var period = sheetPeriod();
+        var find = $.trim($('#sgFind').val() || '');
+        var drafts = preserveDrafts && renderedPeriod === period ? snapshotPieceDrafts() : null;
+        if (renderedPeriod !== period) {
+            $('#sgPeople').empty();
+            paintCount();
+            paintPieceTotal();
+        }
         if (peopleReq && peopleReq.readyState !== 4) {
             peopleReq.abort();
         }
@@ -389,21 +401,25 @@
             starts_on: starts,
             ends_on: ends,
             type: activeTypeFilter,
-            find: $.trim($('#sgFind').val() || '')
+            find: find
         });
         peopleReq = req;
         req.done(function (html) {
             if (req !== peopleReq) return;
             setScopedLoader($('#sgPeople'), false);
             $('#sgPeople').html(html);
-            if (preserveDrafts) restorePieceDrafts(drafts);
+            renderedPeriod = period;
+            restorePieceDrafts(drafts);
             applyPeopleFilter();
-            paintCount();
             paintPieceTotal();
             restoreScrollMoment();
         }).fail(function (_xhr, status) {
-            if (status === 'abort') return;
+            if (status === 'abort' || req !== peopleReq) return;
             setScopedLoader($('#sgPeople'), false);
+            if (renderedPeriod !== period || !$('#sgPeople').children().length) {
+                $('<button type="button" class="btn">').text('Could not load salaries. Retry')
+                    .on('click', function () { loadPeople(false); }).appendTo($('#sgPeople').empty());
+            }
         });
     }
 
@@ -460,21 +476,23 @@
             allowInput: false,
             disableMobile: true,
             showMonths: window.innerWidth >= 900 ? 2 : 1,
-            onChange: function (selectedDates) {
+            onChange: function (selectedDates, _str, instance) {
                 if (selectedDates.length !== 2) return;
                 var s = window.flatpickr.formatDate(selectedDates[0], 'Y-m-d');
                 var e = window.flatpickr.formatDate(selectedDates[1], 'Y-m-d');
                 if (maxPayDate && e > maxPayDate) {
                     e = maxPayDate;
                 }
-                startEl.value = s;
-                endEl.value = e;
                 if (daysBetween(s, e) > 30) {
+                    instance.setDate([startEl.value, endEl.value], false);
                     showClientError('Choose 31 days or fewer. One sheet covers up to 31 days.');
                     return;
                 }
                 hideClientError();
-                loadPeople(true);
+                if (s === startEl.value && e === endEl.value) return;
+                startEl.value = s;
+                endEl.value = e;
+                loadPeople(false);
             },
             onClose: function (selectedDates, _str, instance) {
                 if (selectedDates.length === 1) {
@@ -575,9 +593,12 @@
     }
 
     function paintCount() {
-        var boxes = $('#sgPeople .sg-pick:not(:disabled)');
+        var boxes = $('#sgPeople .sg-pick-row:not([hidden]) .sg-pick:enabled');
+        var draftCount = selectedDraftRows().length;
+        $('#sgDraftCount').text(draftCount ? '(' + draftCount + ')' : '');
+        $('#sgBulkDraft').prop('disabled', !draftCount);
         var on = boxes.filter(':checked').length;
-        $('#sgCount').text(on + ' selected');
+        $('#sgCount').text($('#sgPeople .sg-pick:enabled:checked').length + ' selected');
         var all = document.getElementById('sgAll');
         if (!all) return;
         all.checked = boxes.length > 0 && on === boxes.length;
@@ -588,7 +609,7 @@
         var on = this.checked;
         $('#sgPeople .sg-pick').each(function () {
             var box = $(this);
-            if (!on) {
+            if (!on || this.closest('tr').hidden) {
                 box.prop('checked', false);
                 return;
             }
@@ -676,6 +697,7 @@
     }
 
     function sendConfirmRequest(reviewOk) {
+        var period = sheetPeriod();
         var btn = $('#sgConfirmApproveBtn');
         var prevHtml = btn.data('prev-html') || btn.html();
         btn.data('prev-html', prevHtml).prop('disabled', true).text(@json(__('Confirming...')));
@@ -688,12 +710,12 @@
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
             data: collectConfirmPayload(reviewOk)
         }).done(function (res) {
+            if (period !== sheetPeriod()) return;
             hideClientError();
             setScopedLoader($('#sgPeople'), false);
             if (res.people_html) {
                 $('#sgPeople').html(res.people_html);
                 applyPeopleFilter();
-                paintCount();
                 paintPieceTotal();
             }
             if (res.monthly_html) {
@@ -703,11 +725,12 @@
                 window.toast(res.message, 'ok');
             }
         }).fail(function (xhr) {
+            if (period !== sheetPeriod()) return;
             setScopedLoader($('#sgPeople'), false);
             var payload = xhr.responseJSON || {};
             if (payload.review && !reviewOk) {
                 window.askConfirm(payload.message, { label: @json(__('Confirm anyway')) }).then(function (ok) {
-                    if (ok) sendConfirmRequest(true);
+                    if (ok && period === sheetPeriod()) sendConfirmRequest(true);
                 });
                 return;
             }
@@ -770,7 +793,7 @@
         var askText = checked.length + ' selected ' + (checked.length === 1 ? 'employee' : 'employees')
             + ' (' + starts + ' – ' + ends + '). Confirm & approve salary directly and post advance deductions?';
         window.askConfirm(askText, { label: @json(__('Confirm & Approve')) }).then(function (ok) {
-            if (!ok) return;
+            if (!ok || sheetPeriod() !== starts + '/' + ends) return;
             sendConfirmRequest(false);
         });
     });
@@ -918,6 +941,86 @@
         return html;
     }
 
+    function selectedDraftRows() {
+        return $('#sgPeople .sg-pick-row:not([hidden]) .sg-pick:enabled:checked')
+            .closest('.sg-pick-row').filter(function () {
+                return Array.from(this.querySelectorAll('.sg-mini-in:enabled')).some(function (input) {
+                    return input.value !== '';
+                });
+            });
+    }
+
+    function markDraftSaved(row, result) {
+        var cell = row.find('.sg-emp-cell');
+        if (!cell.find('.sg-draft-tag').length) {
+            $('<span class="sg-draft-tag"></span>').text(@json(__('Draft'))).appendTo(cell);
+        }
+        row.find('.sg-draft-info-btn').prop('hidden', false).find('.sg-draft-tipbox')
+            .html(renderDraftAuditTipHtml(row.attr('data-label'), result.editor, result.events));
+        if (result.advance_deduction != null) {
+            row.find('.sg-deduct-in').val(Number(result.advance_deduction).toFixed(2)).removeAttr('data-deduct-dirty');
+        }
+    }
+
+    $(document).on('click', '#sgBulkDraft', async function () {
+        const button = this;
+        const start = $('#sgStartsOn').val();
+        const end = $('#sgEndsOn').val();
+        if (!start || !end || end < start || daysBetween(start, end) > 30) {
+            showClientError(@json(__('Choose a valid date range of up to 31 days.')));
+            return;
+        }
+        const selected = selectedDraftRows().get();
+        if (!selected.length || button.disabled) return;
+        const rows = [];
+        const byId = new Map();
+        for (const row of selected) {
+            const piece = row.querySelector('.sg-piece-amount:enabled');
+            const deduction = row.querySelector('.sg-deduct-in:enabled');
+            for (const input of [piece, deduction]) {
+                if (input && !input.reportValidity()) return;
+            }
+            const id = row.dataset.employeeId;
+            rows.push({
+                employee_id: id,
+                piece_amount: piece?.value || null,
+                advance_deduction: deduction?.value || null
+            });
+            byId.set(id, row);
+        }
+        const message = 'Save ' + rows.length + (rows.length === 1 ? ' draft' : ' drafts') + ' for ' + start + ' – ' + end
+            + '? Piece salaries and advance deductions will be saved without approving payroll.';
+        if (!await window.askConfirm(message, { label: @json(__('Save drafts')) })) return;
+        if (!button.isConnected || button.disabled) return;
+        const people = document.getElementById('sgPeople');
+        hideClientError();
+        button.disabled = true;
+        const form = people.closest('form');
+        form.inert = true;
+        setScopedLoader($(people), true, @json(__('Saving drafts...')));
+        try {
+            const response = await $.ajax({
+                url: button.dataset.url,
+                method: 'POST',
+                contentType: 'application/json',
+                dataType: 'json',
+                headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
+                data: JSON.stringify({ starts_on: start, ends_on: end, rows: rows })
+            });
+            response.drafts.forEach(function (result) {
+                markDraftSaved($(byId.get(String(result.employee_id))), result);
+            });
+            paintPieceTotal();
+            window.toast(response.message, 'ok');
+        } catch (xhr) {
+            showClientError(xhr.responseJSON?.message || @json(__('Could not save drafts.')));
+        } finally {
+            form.inert = false;
+            if (button.isConnected) setScopedLoader($(people), false);
+            paintCount();
+        }
+    });
+
     $(document).on('click', '.sg-save-draft-btn', function () {
         var btn = $(this);
         var row = btn.closest('.sg-pick-row');
@@ -965,15 +1068,8 @@
                     piece_amount: pieceVal !== null && !isNaN(pieceVal) ? pieceVal.toFixed(2) : null
                 }
             }).done(function (res) {
-                var empCell = row.find('.sg-emp-cell');
-                if (empCell.length && !empCell.find('.sg-draft-tag').length) {
-                    $('<span class="sg-draft-tag"></span>').text(@json(__('Draft'))).appendTo(empCell);
-                }
-                var tipBtn = row.find('.sg-draft-info-btn');
-                if (tipBtn.length) {
-                    tipBtn.prop('hidden', false);
-                    tipBtn.find('.sg-draft-tipbox').html(renderDraftAuditTipHtml(label, res.editor, res.events));
-                }
+                markDraftSaved(row, res);
+                paintPieceTotal();
                 if (window.toast && res.message) {
                     window.toast(res.message, 'ok');
                 }
@@ -1097,11 +1193,14 @@
             contentType: false,
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
         }).done(function (payload) {
+            if (!input.isConnected) return;
             setScopedLoader($('#sgPeople'), false);
             (payload.applied || []).forEach(function (row) {
                 var field = $('#sgPeople').find('input.sg-piece-amount[name="piece_amounts[' + row.id + ']"]');
-                if (!field.length) return;
-                field.val(Number(row.amount).toFixed(2)).trigger('input');
+                if (!field.length || field.prop('disabled')) return;
+                field.val(Number(row.amount).toFixed(2));
+                field.closest('.sg-pick-row').removeClass('is-missing-pay').find('.sg-pick').prop('disabled', false).prop('checked', true);
+                field.removeClass('is-invalid');
             });
             paintCount();
             paintPieceTotal();
@@ -1112,6 +1211,7 @@
                 }).join(' · '), 'wn', 6500);
             }
         }).fail(function (xhr) {
+            if (!input.isConnected) return;
             setScopedLoader($('#sgPeople'), false);
             var message = (xhr.responseJSON && (xhr.responseJSON.message || (xhr.responseJSON.errors && Object.values(xhr.responseJSON.errors)[0][0]))) || @json(__('Could not import this Excel file.'));
             window.toast(message, 'er');
@@ -1265,47 +1365,6 @@
         });
     });
 
-    var pinned = false;
-    var infoBtn = document.getElementById('sgInfo');
-    var infoPop = document.getElementById('sgPop');
-    var infoWrap = document.getElementById('sgHelp');
-    function showInfo() {
-        infoPop.hidden = false;
-        infoBtn.classList.add('is-open');
-    }
-    function hideInfo() {
-        if (pinned) return;
-        infoPop.hidden = true;
-        infoBtn.classList.remove('is-open');
-        infoBtn.setAttribute('aria-expanded', 'false');
-    }
-    infoWrap.addEventListener('mouseenter', showInfo);
-    infoWrap.addEventListener('mouseleave', hideInfo);
-    infoBtn.addEventListener('click', function (event) {
-        event.preventDefault();
-        event.stopPropagation();
-        pinned = !pinned;
-        if (pinned) {
-            showInfo();
-            infoBtn.setAttribute('aria-expanded', 'true');
-            return;
-        }
-        infoPop.hidden = true;
-        infoBtn.classList.remove('is-open');
-        infoBtn.setAttribute('aria-expanded', 'false');
-    });
-    infoPop.addEventListener('click', function (event) { event.stopPropagation(); });
-    document.addEventListener('click', function () {
-        if (!pinned) return;
-        pinned = false;
-        hideInfo();
-    });
-    document.addEventListener('keydown', function (event) {
-        if (event.key !== 'Escape' || infoPop.hidden) return;
-        pinned = false;
-        hideInfo();
-    });
-
     $('#sgHistory').on('click', '.pgn a', function (event) {
         event.preventDefault();
         var page = new URL(this.href, window.location.origin).searchParams.get('page') || 1;
@@ -1313,7 +1372,6 @@
     });
 
     applyPeopleFilter();
-    paintCount();
     paintPieceTotal();
     syncBrowserUrl(currentHistoryPage);
     restoreScrollMoment();

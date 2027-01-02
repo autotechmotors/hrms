@@ -57,6 +57,7 @@
         @if($canAssignShift)
             <form id="empShiftForm" method="post" action="{{ route('employees.shifts.update', $employee) }}">
                 @csrf
+                <input type="hidden" name="month_only" value="1">
                 <input type="hidden" name="year" value="{{ $shift['year'] }}">
                 <input type="hidden" name="month" value="{{ $shift['month'] }}">
                 <input type="hidden" name="continuous" value="{{ $shift['continuous'] ?? '' }}" data-continuous-value>
@@ -65,7 +66,7 @@
                         <div class="ss-top">
                             <div>
                                 <b>Day</b>
-                                <small>Mon–Sat {{ $clocks['day_start'] }}–{{ $clocks['day_end'] }} · Sunday {{ $clocks['day_sunday_start'] }}–{{ $clocks['day_sunday_end'] }}</small>
+                                <small>Mon–Sat {{ $clocks['day_start'] }}–{{ $clocks['day_end'] }} · Sunday {{ $clocks['day_works_sunday'] ? $clocks['day_sunday_start'].'–'.$clocks['day_sunday_end'] : 'Off' }}</small>
                             </div>
                             <label class="et-switch">
                                 <input type="checkbox" data-kind-on="day" @checked($dayOn)>
@@ -82,7 +83,7 @@
                         <div class="ss-top">
                             <div>
                                 <b>Night</b>
-                                <small>Mon–Sat {{ $clocks['night_start'] }}–{{ $clocks['night_end'] }} · Sunday {{ $clocks['night_sunday_start'] }}–{{ $clocks['night_sunday_end'] }}</small>
+                                <small>Mon–Sat {{ $clocks['night_start'] }}–{{ $clocks['night_end'] }} · Sunday {{ ($employee->workHour?->works_sunday ?? $clocks['night_works_sunday']) ? $clocks['night_sunday_start'].'–'.$clocks['night_sunday_end'] : 'Off' }}</small>
                             </div>
                             <label class="et-switch">
                                 <input type="checkbox" data-kind-on="night" @checked($nightOn)>
@@ -138,7 +139,7 @@
                     <button class="btn" type="button" data-range-add @if($dayAll || $nightAll) hidden @endif>Add dates</button>
                     <button class="btn pr" type="submit" data-shift-save>Save this month</button>
                 </div>
-                <p class="ss-hint">All days starts on the first of this month and continues until a later month is saved. Or add ranges that cover every date once. A date already used on the other row stays hidden.</p>
+                <p class="ss-hint">Choose All days for this month only, or assign each date once. To move dates, shorten or remove their current range first.</p>
             </form>
         @else
             <p class="ss-hint">You can view this shift. Super Admin, HR Admin, or the parent assigns it.</p>
@@ -234,7 +235,8 @@
             const to = row.querySelector('[data-to]');
             const initial = [];
             if (from.value) initial.push(from.value);
-            if (to.value && to.value !== from.value) initial.push(to.value);
+            if (to.value) initial.push(to.value);
+            let taken = shiftTaken(host, row);
             flatpickr(input, {
                 mode: 'range',
                 dateFormat: 'Y-m-d',
@@ -257,6 +259,8 @@
                     instance.calendarContainer.classList.add('ss-cal');
                 },
                 onOpen: function (selected, value, instance) {
+                    taken = shiftTaken(host, row);
+                    instance.redraw();
                     instance.calendarContainer.classList.add('ss-cal');
                 },
                 onMonthChange: function (selected, value, instance) {
@@ -266,11 +270,11 @@
                     placeShiftCalendar(instance);
                 },
                 disable: [function (date) {
-                    return !!shiftTaken(host, row)[shiftKey(date)];
+                    return !!taken[shiftKey(date)];
                 }],
                 onDayCreate: function (dObj, dStr, instance, dayElem) {
                     const date = dayElem.dateObj;
-                    if (!date || !shiftTaken(host, row)[shiftKey(date)]) return;
+                    if (!date || !taken[shiftKey(date)]) return;
                     dayElem.classList.add('flatpickr-disabled', 'ss-used');
                     dayElem.style.visibility = 'hidden';
                     dayElem.setAttribute('aria-hidden', 'true');
@@ -279,7 +283,7 @@
                     if (selectedDates.length === 2) {
                         const start = instance.formatDate(selectedDates[0], 'Y-m-d');
                         const end = instance.formatDate(selectedDates[1], 'Y-m-d');
-                        const taken = shiftTaken(host, row);
+                        taken = shiftTaken(host, row);
                         if (Object.keys(shiftSpan(start, end)).some(function (day) { return taken[day]; })) {
                             instance.clear();
                             from.value = '';
@@ -320,18 +324,8 @@
         root.querySelector('[data-shift-card="night"]').classList.toggle('is-off', !nightOn.checked);
         root.querySelector('[data-kind-label="day"]').textContent = dayOn.checked ? 'On' : 'Off';
         root.querySelector('[data-kind-label="night"]').textContent = nightOn.checked ? 'On' : 'Off';
-        dayAll.disabled = !dayOn.checked;
-        nightAll.disabled = !nightOn.checked;
-        root.querySelector('[data-shift-card="day"]').querySelectorAll('[data-kind-on], [data-all]').forEach(function (input) {
-            input.disabled = nightAll.checked;
-        });
-        root.querySelector('[data-shift-card="night"]').querySelectorAll('[data-kind-on], [data-all]').forEach(function (input) {
-            input.disabled = dayAll.checked;
-        });
-        if (dayOn.checked && !nightAll.checked) dayOn.disabled = false;
-        if (nightOn.checked && !dayAll.checked) nightOn.disabled = false;
         ranges.hidden = continuous !== '';
-        root.querySelectorAll('[data-range] select, [data-range] button').forEach(function (input) {
+        root.querySelectorAll('[data-range] select, [data-range] button, [data-range] [data-from], [data-range] [data-to]').forEach(function (input) {
             input.disabled = continuous !== '';
         });
 
@@ -395,7 +389,10 @@
         const dayAll = root.querySelector('[data-all="day"]');
         const nightAll = root.querySelector('[data-all="night"]');
         if (!dayOn || !event.target.matches('[data-kind-on], [data-all], [data-from], [data-to], [data-range-kind]')) return;
-        if (!dayOn.checked && !nightOn.checked) {
+        if (event.target.matches('[data-kind-on]') && event.target.checked) {
+            dayAll.checked = false;
+            nightAll.checked = false;
+        } else if (!dayOn.checked && !nightOn.checked) {
             event.target.checked = true;
             window.toast('Turn Day or Night on. Both cannot be off.', 'er');
         } else if (event.target.matches('[data-kind-on="day"]') && !dayOn.checked) {
@@ -425,19 +422,23 @@
         const nav = event.target.closest('[data-shift-nav]');
         if (nav) {
             const root = nav.closest('#empShift');
-            if (!root) return;
+            if (!root || root.inert) return;
+            root.inert = true;
             $.ajax({
                 url: root.dataset.load,
                 method: 'GET',
                 data: { year: nav.dataset.year, month: nav.dataset.month, partial: 1 },
                 headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
             }).done(function (body) {
+                if (!root.isConnected) return;
                 window.closeShiftCalendars(root);
                 root.outerHTML = body.html;
                 const next = document.getElementById('empShift');
                 window.bindShiftDates(next);
                 window.paintEmpShift(next);
+                next.dispatchEvent(new Event('shiftloaded', { bubbles: true }));
             }).fail(function () {
+                root.inert = false;
                 window.toast('Could not open that month', 'er');
             });
             return;
@@ -491,6 +492,8 @@
         event.preventDefault();
         const root = form.closest('#empShift');
         const button = form.querySelector('[data-shift-save]');
+        if (root.inert) return;
+        root.inert = true;
         if (button) button.disabled = true;
         $.ajax({
             url: form.action,
@@ -503,12 +506,14 @@
             const next = document.getElementById('empShift');
             window.bindShiftDates(next);
             window.paintEmpShift(next);
+            next.dispatchEvent(new Event('shiftloaded', { bubbles: true }));
             window.toast(body.message);
         }).fail(function (xhr) {
             const errors = xhr.responseJSON && xhr.responseJSON.errors;
             const message = errors ? Object.values(errors)[0][0] : 'Could not save this shift';
             window.toast(message, 'er');
-            if (button) button.disabled = false;
+            root.inert = false;
+            window.paintEmpShift(root);
         });
     });
 

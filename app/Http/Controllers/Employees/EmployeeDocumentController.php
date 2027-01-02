@@ -27,7 +27,7 @@ class EmployeeDocumentController extends Controller
             'title' => $request->string('title')->toString(),
             'file_path' => $path,
             'original_name' => $file->getClientOriginalName(),
-            'mime' => $file->getClientMimeType(),
+            'mime' => $file->getMimeType(),
             'size' => $file->getSize(),
             'uploaded_by' => $request->user()->id,
         ]);
@@ -37,6 +37,38 @@ class EmployeeDocumentController extends Controller
         }
 
         return back()->with('success', 'Document uploaded.');
+    }
+
+    public function updateOwn(EmployeeDocumentRequest $request, EmployeeDocument $document): RedirectResponse
+    {
+        $changes = ['title' => $request->validated('title')];
+        $oldPath = $document->file_path;
+        $file = $request->file('document');
+        if ($file) {
+            $path = $file->store('employee-documents/'.$document->employee_id, 'local');
+            abort_unless($path, 500);
+            $changes += [
+                'file_path' => $path,
+                'original_name' => $file->getClientOriginalName(),
+                'mime' => $file->getMimeType(),
+                'size' => $file->getSize(),
+                'uploaded_by' => $request->user()->id,
+            ];
+        }
+
+        try {
+            $document->update($changes);
+        } catch (\Throwable $error) {
+            if ($file) {
+                Storage::disk('local')->delete($path);
+            }
+            throw $error;
+        }
+        if ($file && $oldPath !== $path) {
+            Storage::disk('local')->delete($oldPath);
+        }
+
+        return back()->with('success', 'Document updated.');
     }
 
     public function view(Employee $employee, EmployeeDocument $document): StreamedResponse|Response

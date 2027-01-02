@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Employees\ProfileSchedule;
 use App\Support\Navigation;
 use App\Support\PayAccess;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -26,7 +29,7 @@ class AccountController extends Controller
         ]);
     }
 
-    public function edit(Request $request): View
+    public function edit(Request $request, ProfileSchedule $schedule): View
     {
         $user = $request->user();
         abort_unless($user->hasAnyPermission(['profile.view', 'profile.edit', 'employees.view']), 403);
@@ -40,8 +43,10 @@ class AccountController extends Controller
                 'employmentStatus',
                 'manager',
                 'documents',
-                'bankAccounts',
+                'bankAccounts' => fn ($query) => $query->orderByDesc('is_active')->orderByDesc('effective_from'),
                 'activeBankAccount',
+                'currentSalary',
+                'currentRent',
             ])
             ->first();
 
@@ -56,19 +61,40 @@ class AccountController extends Controller
             $employee->activeBankAccount?->makeVisible('account_number');
         }
 
+        $canViewDocuments = $employee && PayAccess::canViewDocuments($user, $employee);
+        $canAddDocuments = $employee && PayAccess::canAddDocuments($user, $employee);
+        $request->validate(['month' => ['nullable', 'date_format:Y-m']]);
+        $month = $request->filled('month')
+            ? Carbon::createFromFormat('!Y-m', $request->input('month'))
+            : today()->startOfMonth();
+
         return view('account.profile', [
+            'schedule' => $employee ? $schedule->month($employee, $month) : null,
+            'canEditDocuments' => $canViewDocuments && $canAddDocuments && $user->hasPermission('profile.edit'),
             'account' => $user,
             'employee' => $employee,
             'roleLabel' => $user->roles->pluck('name')->filter()->unique()->join(', ') ?: ($employee?->role?->name ?: 'Staff'),
             'canEditProfile' => $user->hasPermission('profile.edit'),
-            'canViewDocuments' => $employee ? PayAccess::canViewDocuments($user, $employee) : false,
-            'canAddDocuments' => $employee ? PayAccess::canAddDocuments($user, $employee) : false,
+            'canViewDocuments' => $canViewDocuments,
+            'canAddDocuments' => $canAddDocuments,
             'canDeleteDocuments' => $employee ? PayAccess::canDeleteDocuments($user, $employee) : false,
             'canViewBank' => $canViewBank,
             'canAddBank' => $employee ? PayAccess::canAddBank($user, $employee) : false,
             'canEditBank' => $employee ? PayAccess::canEditBank($user, $employee) : false,
             'activeBank' => $employee?->activeBankAccount,
         ]);
+    }
+
+    public function loginPassword(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->hasAnyPermission(['profile.view', 'profile.edit']), 403);
+        $employee = $user->employee()->firstOrFail();
+        $password = $employee->generated_password;
+        // A later password reset may have invalidated the generated credential.
+        abort_unless(filled($password) && password_verify($password, $user->password), 404);
+
+        return response()->json(['password' => $password])->header('Cache-Control', 'private, no-store');
     }
 
     public function update(Request $request): RedirectResponse

@@ -85,11 +85,30 @@
         });
     }
 
+    function updateShiftClocks() {
+        const preview = root.querySelector('[data-dept-preview]');
+        if (!preview) return;
+        const custom = root.querySelector('input[name="mode"]:checked')?.value === 'own';
+        const department = JSON.parse(preview.dataset.clocks);
+        const clock = name => (custom ? root.querySelector('[data-own-hours] input[name="' + name + '"]')?.value : department[name]) || '…';
+        for (const kind of ['day', 'night']) {
+            const label = root.querySelector('[data-shift-card="' + kind + '"] small');
+            if (!label) continue;
+            const prefix = kind === 'night' ? 'night_' : '';
+            const pair = day => clock(prefix + day + '_start') + '–' + clock(prefix + day + '_end');
+            const sunday = root.querySelector('[data-' + kind + '-sunday]:enabled')?.checked;
+            label.textContent = 'Mon–Sat ' + pair('weekday') + ' · Sunday ' + (sunday ? pair('sunday') : 'Off');
+        }
+    }
+
+    root.addEventListener('shiftloaded', updateShiftClocks);
+
     function bind(scope) {
         if (window.HRMS && typeof window.HRMS.initTimePickers === 'function') {
             window.HRMS.initTimePickers(scope);
         }
         paintMode(scope);
+        updateShiftClocks();
         pickDates(scope);
     }
 
@@ -102,6 +121,7 @@
             }
             paintMode(root);
         }
+        updateShiftClocks();
     });
 
     root.addEventListener('submit', function (event) {

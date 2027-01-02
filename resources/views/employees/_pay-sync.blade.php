@@ -179,7 +179,7 @@
         if (sendSalary && !salary.checkValidity()) return fail(salary);
         if (sendRent && !rent.checkValidity()) return fail(rent);
         const open = Object.values(shifts).find((month) => !month.valid);
-        if (open) return fail(shiftForm(), @json(__('Fill every date in Day and night before saving.')));
+        if (open) return fail(shiftForm(), monthKey(open.query) + ' · ' + @json(__('Fill every date in Day and night before saving.')));
 
         if (sendHours) add('pay_changes[hours]', serialize(hours));
         Object.values(shifts).forEach((month) => add('pay_changes[shift][]', month.query));
@@ -222,12 +222,7 @@
                 shifts[monthKey(query)] = { query, valid: true };
             });
             adoptShift();
-            new MutationObserver(() => {
-                const form = shiftForm();
-                if (form && (!currentShift || currentShift.form !== form)) {
-                    window.setTimeout(() => { adoptShift(); paint(); }, 0);
-                }
-            }).observe(root, { childList: true, subtree: true });
+            root.addEventListener('shiftloaded', () => { adoptShift(); paint(); });
             if (Object.keys(old).length) paint();
         }, 0);
     });
