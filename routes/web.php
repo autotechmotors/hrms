@@ -127,6 +127,7 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
         Route::get('/', [GatePassController::class, 'index'])->name('index');
         Route::get('create', [GatePassController::class, 'create'])->name('create');
         Route::post('/', [GatePassController::class, 'store'])->name('store');
+        Route::post('bulk-cutoff', [GatePassController::class, 'bulkCutoff'])->name('bulk-cutoff');
         Route::get('settings', [GatePassController::class, 'settings'])->name('settings');
         Route::put('settings', [GatePassController::class, 'updateSettings'])->name('settings.update');
         Route::get('{gatePass}/edit', [GatePassController::class, 'edit'])->name('edit');

@@ -91,8 +91,166 @@
     }
 
     const phone = function () { return window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches; };
+    const bulkCutoffUrl = @json(route('gate-passes.bulk-cutoff'));
+    const csrfToken = $('meta[name="csrf-token"]').attr('content') || '';
     let timer = null;
     let listRequest = null;
+    let appendRequest = null;
+    let mobileObserver = null;
+
+    function activeCheckboxScope() {
+        return phone() ? '#gpBlocksList .gp-pick-row:enabled' : '.gp-table .gp-pick-row:enabled';
+    }
+
+    function selectedGatePassIds() {
+        const seen = new Set();
+        document.querySelectorAll(activeCheckboxScope()).forEach(function (box) {
+            if (box.checked && box.value) seen.add(box.value);
+        });
+        return Array.from(seen);
+    }
+
+    function updateBulkUi() {
+        const pickPage = document.getElementById('gpPickPage');
+        const pickAll = document.getElementById('gpPickAll');
+        const countEl = document.getElementById('gpBulkCount');
+        const btnKeep = document.getElementById('gpBulkNoCutoff');
+        const btnCut = document.getElementById('gpBulkCutoff');
+        if (!countEl || !btnKeep || !btnCut) return;
+
+        const board = document.getElementById('gpBoard');
+        const total = parseInt(board ? (board.getAttribute('data-gp-total') || '0') : '0', 10) || 0;
+        const boxes = Array.from(document.querySelectorAll(activeCheckboxScope()));
+        const checkedBoxes = boxes.filter(function (b) { return b.checked; });
+        const selectAllMode = !!(pickAll && pickAll.checked);
+
+        if (pickPage) {
+            pickPage.checked = boxes.length > 0 && checkedBoxes.length === boxes.length;
+            pickPage.indeterminate = checkedBoxes.length > 0 && checkedBoxes.length < boxes.length;
+        }
+
+        const n = selectAllMode ? total : checkedBoxes.length;
+        countEl.textContent = selectAllMode
+            ? (@json(__('All matching')) + ' (' + total + ')')
+            : (n + ' ' + @json(__('selected')));
+        btnKeep.disabled = n === 0;
+        btnCut.disabled = n === 0;
+    }
+
+    function bindDateRangePicker() {
+        const rangeEl = document.getElementById('gpDateRange');
+        const startEl = document.getElementById('gpStartsOn');
+        const endEl = document.getElementById('gpEndsOn');
+        if (!rangeEl || !startEl || !endEl || typeof window.flatpickr !== 'function') return;
+        if (rangeEl._flatpickr) {
+            rangeEl._flatpickr.destroy();
+        }
+        const defaults = [startEl.value, endEl.value].filter(Boolean);
+        window.flatpickr(rangeEl, {
+            mode: 'range',
+            dateFormat: 'Y-m-d',
+            altInput: true,
+            altFormat: 'd M Y',
+            altInputClass: 'in gp-range-in',
+            defaultDate: defaults,
+            locale: { rangeSeparator: ' – ' },
+            allowInput: false,
+            disableMobile: true,
+            showMonths: window.innerWidth >= 900 ? 2 : 1,
+            onChange: function (selectedDates) {
+                if (selectedDates.length !== 2) return;
+                startEl.value = window.flatpickr.formatDate(selectedDates[0], 'Y-m-d');
+                endEl.value = window.flatpickr.formatDate(selectedDates[1], 'Y-m-d');
+                if (!phone()) {
+                    refreshBoard();
+                }
+            },
+            onClose: function (selectedDates, _str, instance) {
+                if (selectedDates.length === 1) {
+                    const one = window.flatpickr.formatDate(selectedDates[0], 'Y-m-d');
+                    startEl.value = one;
+                    endEl.value = one;
+                    instance.setDate([selectedDates[0], selectedDates[0]], true);
+                } else if (selectedDates.length === 0 && startEl.value && endEl.value) {
+                    instance.setDate([startEl.value, endEl.value], false);
+                }
+            }
+        });
+    }
+
+    function setBoardLoading(on) {
+        const board = document.getElementById('gpBoard');
+        if (!board) return;
+        board.classList.toggle('is-loading', on);
+        let overlay = board.querySelector('.sg-scoped-loader');
+        if (on) {
+            if (!overlay) {
+                overlay = document.createElement('div');
+                overlay.className = 'sg-scoped-loader';
+                overlay.innerHTML = '<div class="sg-spinner" aria-hidden="true"></div><span>' + @json(__('Loading gate passes...')) + '</span>';
+                board.appendChild(overlay);
+            }
+        } else if (overlay) {
+            overlay.remove();
+        }
+    }
+
+    function setupMobileInfiniteScroll() {
+        if (mobileObserver) {
+            mobileObserver.disconnect();
+            mobileObserver = null;
+        }
+        const loader = document.getElementById('gpMobileLoader');
+        if (!loader || !phone() || loader.getAttribute('data-has-more') !== '1') return;
+
+        if ('IntersectionObserver' in window) {
+            mobileObserver = new IntersectionObserver(function (entries) {
+                if (entries.some(function (entry) { return entry.isIntersecting; })) {
+                    loadMoreMobile();
+                }
+            }, { rootMargin: '160px' });
+            mobileObserver.observe(loader);
+        }
+    }
+
+    function loadMoreMobile() {
+        const loader = document.getElementById('gpMobileLoader');
+        const list = document.getElementById('gpBlocksList');
+        if (!loader || !list || !phone() || loader.getAttribute('data-has-more') !== '1' || appendRequest) return;
+        const nextPage = loader.getAttribute('data-next-page');
+        if (!nextPage) return;
+
+        const url = boardUrl({ page: nextPage, append: '1' });
+        loader.classList.add('is-fetching');
+        appendRequest = $.ajax({
+            url: url.toString(),
+            dataType: 'json',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' }
+        }).done(function (res) {
+            if (res && res.html) {
+                list.insertAdjacentHTML('beforeend', res.html);
+            }
+            const hasMore = !!(res && res.has_more);
+            const next = hasMore ? String((res.page || parseInt(nextPage, 10)) + 1) : '';
+            loader.setAttribute('data-has-more', hasMore ? '1' : '0');
+            loader.setAttribute('data-next-page', next);
+            const loadedCards = list.querySelectorAll('.gp-card').length;
+            const total = res && typeof res.total === 'number' ? res.total : loadedCards;
+            if (hasMore) {
+                loader.innerHTML = '<span class="gp-spinner" aria-hidden="true"></span><span>' + @json(__('Scroll to load more')) + ' (' + loadedCards + ' / ' + total + ')</span>';
+            } else {
+                loader.innerHTML = '<span>' + @json(__('Showing all')) + ' ' + total + ' ' + @json(__('passes')) + '</span>';
+            }
+            const pickAll = document.getElementById('gpPickAll');
+            if (pickAll && pickAll.checked) {
+                list.querySelectorAll('.gp-pick-row:enabled').forEach(function (box) { box.checked = true; });
+            }
+            updateBulkUi();
+        }).always(function () {
+            loader.classList.remove('is-fetching');
+            appendRequest = null;
+        });
+    }
 
     function boardUrl(extra) {
         const form = document.getElementById('gatePassFilters');
@@ -100,10 +258,9 @@
         if (form) {
             const data = new FormData(form);
             data.forEach(function (value, key) {
-                if (value !== '') url.searchParams.set(key, value);
+                if (value !== '') url.searchParams.set(key, String(value));
                 else url.searchParams.delete(key);
             });
-            if (!form.querySelector('[name="today"]')?.checked) url.searchParams.delete('today');
         }
         if (extra) {
             Object.keys(extra).forEach(function (key) {
@@ -119,8 +276,13 @@
         const host = document.getElementById('gpBoard');
         if (!host) return;
         if (listRequest) listRequest.abort();
+        if (appendRequest) {
+            appendRequest.abort();
+            appendRequest = null;
+        }
         const url = extra && extra.href ? new URL(extra.href, window.location.origin) : boardUrl(extra);
         url.searchParams.set('partial', '1');
+        setBoardLoading(true);
         listRequest = $.ajax({
             url: url.toString(),
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
@@ -131,19 +293,32 @@
             if (parsed) host.replaceWith(document.importNode(parsed, true));
             const clean = new URL(url.toString());
             clean.searchParams.delete('partial');
+            clean.searchParams.delete('append');
             history.replaceState({}, '', clean.pathname + clean.search);
             const count = document.querySelector('.gp-page .ph p');
             const meta = document.querySelector('#gpBoard .lv-meta');
             if (count && meta) count.textContent = meta.textContent.replace(/\s+pass(es)?$/, '') + ' passes in your scope';
             if (window.HRMS && window.HRMS.initSelect2) window.HRMS.initSelect2(document.getElementById('gpBoard'));
+            bindDateRangePicker();
             placeSheet();
+            updateBulkUi();
+            setupMobileInfiniteScroll();
         }).fail(function (xhr) {
+            setBoardLoading(false);
             if (xhr.statusText === 'abort') return;
             if (window.toast) window.toast('Could not load Gate Passes.', 'er');
         });
     }
 
     window.gpRefreshBoard = refreshBoard;
+
+    $(document).on('click', '[data-gp-scope-btn]', function () {
+        const nextScope = this.getAttribute('data-gp-scope-btn');
+        const input = document.getElementById('gpScopeInput');
+        if (!input || !nextScope || input.value === nextScope) return;
+        input.value = nextScope;
+        refreshBoard();
+    });
 
     $(document).on('submit', '#gatePassFilters', function (event) {
         event.preventDefault();
@@ -160,7 +335,80 @@
     });
     $(document).on('click', '[data-gp-filter]', function (event) {
         event.preventDefault();
+        setSheet(false);
         refreshBoard({ href: this.href });
+    });
+
+    $(document).on('change', '#gpPickPage', function () {
+        const on = this.checked;
+        if (!on) {
+            const pickAll = document.getElementById('gpPickAll');
+            if (pickAll) pickAll.checked = false;
+        }
+        document.querySelectorAll('.gp-pick-row:enabled').forEach(function (box) { box.checked = on; });
+        updateBulkUi();
+    });
+
+    $(document).on('change', '#gpPickAll', function () {
+        const on = this.checked;
+        document.querySelectorAll('.gp-pick-row:enabled').forEach(function (box) { box.checked = on; });
+        updateBulkUi();
+    });
+
+    $(document).on('change', '.gp-pick-row', function () {
+        const id = this.value;
+        const on = this.checked;
+        document.querySelectorAll('.gp-pick-row[value="' + id + '"]:enabled').forEach(function (box) { box.checked = on; });
+        if (!on) {
+            const pickAll = document.getElementById('gpPickAll');
+            if (pickAll) pickAll.checked = false;
+        }
+        updateBulkUi();
+    });
+
+    $(document).on('click', '[data-bulk-cutoff]', function () {
+        const btn = this;
+        const noCutoff = btn.getAttribute('data-bulk-cutoff') === '1';
+        const pickAll = document.getElementById('gpPickAll');
+        const selectAll = !!(pickAll && pickAll.checked);
+        const ids = selectedGatePassIds();
+        if (!selectAll && !ids.length) return;
+
+        const board = document.getElementById('gpBoard');
+        const total = parseInt(board ? (board.getAttribute('data-gp-total') || '0') : '0', 10) || 0;
+        const countText = selectAll ? (total + ' matching passes') : (ids.length + ' selected ' + (ids.length === 1 ? 'pass' : 'passes'));
+        const actionLabel = noCutoff ? @json(__('Set No cutoff')) : @json(__('Set Cutoff'));
+        const msg = noCutoff
+            ? ('Mark ' + countText + ' as No cutoff (working hours kept)?')
+            : ('Mark ' + countText + ' as Cutoff (time outside break cut)?');
+
+        window.askConfirm(msg, { label: actionLabel }).then(function (ok) {
+            if (!ok) return;
+            const form = document.getElementById('gatePassFilters');
+            const payload = { _token: csrfToken, no_cutoff: noCutoff ? 1 : 0, select_all: selectAll ? 1 : 0 };
+            if (selectAll && form) {
+                new FormData(form).forEach(function (value, key) {
+                    if (value !== '') payload[key] = String(value);
+                });
+            } else {
+                payload.ids = ids;
+            }
+            setBoardLoading(true);
+            $.ajax({
+                url: bulkCutoffUrl,
+                method: 'POST',
+                data: payload,
+                dataType: 'json',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' }
+            }).done(function (res) {
+                if (window.toast && res.message) window.toast(res.message, 'ok');
+                refreshBoard();
+            }).fail(function (xhr) {
+                setBoardLoading(false);
+                const err = (xhr.responseJSON && xhr.responseJSON.message) || @json(__('Could not update cutoff.'));
+                if (window.toast) window.toast(err, 'er');
+            });
+        });
     });
 
     function placeSheet() {
@@ -189,10 +437,16 @@
         $('#elFilterOpen').attr('aria-expanded', open ? 'true' : 'false');
     }
 
+    bindDateRangePicker();
     placeSheet();
+    updateBulkUi();
+    setupMobileInfiniteScroll();
     $(document).on('click', '#elFilterOpen', function () { setSheet(true); });
     $(document).on('click', '#elFilterClose, #elFilterBg', function () { setSheet(false); });
-    window.addEventListener('resize', placeSheet);
+    window.addEventListener('resize', function () {
+        placeSheet();
+        setupMobileInfiniteScroll();
+    });
 })(jQuery);
 </script>
 @endpush

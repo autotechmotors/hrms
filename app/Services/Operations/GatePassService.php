@@ -119,6 +119,57 @@ class GatePassService
         return $pass->fresh(['employee.department', 'decider']);
     }
 
+    /**
+     * Bulk update `no_cutoff` across eligible approved/expired personal gate passes and recalculate attendance once per employee-day.
+     *
+     * @param  \Illuminate\Support\Collection<int, GatePass>  $passes
+     * @return array{updated: int, skipped: int}
+     */
+    public function bulkSetCutoff(\Illuminate\Support\Collection $passes, User $actor, bool $noCutoff): array
+    {
+        $eligible = collect();
+        $skipped = 0;
+
+        foreach ($passes as $pass) {
+            if (
+                ! $pass->employee
+                || ! $actor->canDecideGatePassFor($pass->employee)
+                || $pass->isOfficeWork()
+                || ! in_array($pass->status, [GatePass::STATUS_APPROVED, GatePass::STATUS_EXPIRED], true)
+            ) {
+                $skipped++;
+
+                continue;
+            }
+            $eligible->push($pass);
+        }
+
+        if ($eligible->isEmpty()) {
+            return ['updated' => 0, 'skipped' => $skipped];
+        }
+
+        $ids = $eligible->pluck('id')->all();
+        DB::transaction(function () use ($ids, $noCutoff): void {
+            GatePass::query()->whereIn('id', $ids)->update(['no_cutoff' => $noCutoff]);
+        });
+
+        $uniqueDays = [];
+        foreach ($eligible as $pass) {
+            if (! $pass->employee || ! $pass->date) {
+                continue;
+            }
+            $key = $pass->employee_id.'|'.$pass->date->toDateString();
+            $uniqueDays[$key] ??= [$pass->employee, $pass->date->copy()->timezone('Asia/Kolkata')];
+        }
+
+        $calculator = app(AttendanceCalculator::class);
+        foreach ($uniqueDays as [$employee, $day]) {
+            $calculator->recalculate($employee, $day);
+        }
+
+        return ['updated' => count($ids), 'skipped' => $skipped];
+    }
+
     public function reject(GatePass $pass, User $actor, ?string $note = null): GatePass
     {
         $this->assertCanReject($pass, $actor);
