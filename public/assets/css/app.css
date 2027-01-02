@@ -13510,8 +13510,9 @@ html[data-theme="dark"] .modal select {
 }
 
 .sg-people-scroll {
-  max-height: none;
-  overflow-x: auto;
+  max-height: min(var(--sg-six-rows, 68vh), 68vh);
+  max-height: min(var(--sg-six-rows, 68dvh), 68dvh);
+  overflow: auto;
   border: 1px solid var(--bd);
   border-radius: 14px;
   background: rgba(255, 255, 255, .55)

@@ -338,6 +338,22 @@
 
     var activeTypeFilter = @json($typeFilter ?? 'all');
 
+    // Hours and piece rows have different heights, especially in the mobile card layout.
+    function sizePeopleList() {
+        const box = document.querySelector('#sgPeople .sg-people-scroll');
+        if (!box) return;
+        const table = box.querySelector('table');
+        const sixth = table.querySelectorAll('tbody tr.sg-pick-row:not([hidden])')[5];
+        if (!sixth) {
+            box.style.removeProperty('--sg-six-rows');
+            return;
+        }
+        const height = sixth.getBoundingClientRect().bottom - table.getBoundingClientRect().top;
+        box.style.setProperty('--sg-six-rows', Math.ceil(height + box.offsetHeight - box.clientHeight) + 'px');
+    }
+
+    const peopleResize = window.ResizeObserver ? new ResizeObserver(sizePeopleList) : null;
+
     function applyPeopleFilter() {
         var q = String($('#sgFind').val() || '').toLowerCase();
         $('#sgTypeFilter .sg-tf-btn').each(function () {
@@ -351,6 +367,11 @@
             var hay = row.getAttribute('data-label') || row.textContent || '';
             var textOk = q === '' || hay.toLowerCase().indexOf(q) !== -1;
             row.hidden = !(typeOk && textOk);
+        }
+        peopleResize?.disconnect();
+        if (rows.length) {
+            peopleResize?.observe(rows[0].closest('table'));
+            sizePeopleList();
         }
         paintCount();
     }
