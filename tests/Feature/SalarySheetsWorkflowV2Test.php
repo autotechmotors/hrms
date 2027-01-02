@@ -158,21 +158,24 @@ class SalarySheetsWorkflowV2Test extends TestCase
         $dec = $scope + ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-31'];
         $import = $this->postJson(route('salary-sheets.piece-import'), $jan + [
             'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('pay.csv', "Employee ID,Net Salary\nPCS1,8123.45\n"),
-        ])->assertOk();
-        $this->postJson(route('salary-sheets.drafts'), $jan + [
-            'rows' => [['employee_id' => $employee->id, 'piece_amount' => $import->json('applied.0.amount')]],
-        ])->assertOk();
+        ])->assertOk()->assertJsonPath('applied.0.amount', 8123.45);
+        $this->assertTrue(\App\Models\SalarySheetDraft::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('starts_on', '2027-01-01')
+            ->whereDate('ends_on', '2027-01-02')
+            ->where('piece_amount', 8123.45)
+            ->exists());
         foreach ([$dec, ['ends_on' => '2027-01-01'] + $jan, ['starts_on' => '2027-01-02'] + $jan] as $period) {
             $this->get(route('salary-sheets.people', $period))->assertOk()->assertSee('PCS1')->assertDontSee('8123.45');
         }
-        $this->postJson(route('salary-sheets.drafts'), $dec + [
-            'rows' => [['employee_id' => $employee->id, 'piece_amount' => 4500]],
-        ])->assertOk();
+        $this->postJson(route('salary-sheets.piece-import'), $dec + [
+            'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('pay.csv', "Employee ID,Net Salary\nPCS1,4500\n"),
+        ])->assertOk()->assertJsonPath('applied.0.amount', 4500);
         $this->get(route('salary-sheets.people', $dec))->assertOk()->assertSee('value="4500.00"', false)->assertDontSee('8123.45');
         $this->get(route('salary-sheets.people', $jan))->assertOk()->assertSee('value="8123.45"', false)->assertDontSee('4500.00');
     }
 
-    public function test_selected_drafts_save_imported_piece_pay_and_deductions_atomically(): void
+    public function test_piece_import_saves_drafts_directly_for_selected_dates_and_preserves_security(): void
     {
         $org = $this->makeCompany('BULK');
         $hr = $this->makeUser('hr-admin', $org['company']);
@@ -192,16 +195,24 @@ class SalarySheetsWorkflowV2Test extends TestCase
         $period = ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-31'];
         $params = $period + ['department_id' => $org['department']->id];
         $this->actingAsScoped($hr)->get(route('salary-sheets.index', $params))
-            ->assertOk()->assertSee('Bulk Save Draft')->assertSee('sg-emp-name');
-        $import = $this->postJson(route('salary-sheets.piece-import'), $params + [
-            'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('pay.csv', "Employee ID,Net Salary\nPCS1,8123.45\nPCS3,7000\n"),
-        ])->assertOk()->assertJsonCount(2, 'applied');
-        $rows = [
-            ['employee_id' => $piece->id, 'piece_amount' => $import->json('applied.0.amount'), 'advance_deduction' => 500],
-            ['employee_id' => $hours->id, 'advance_deduction' => 0],
-        ];
-        $this->postJson(route('salary-sheets.drafts'), $period + ['rows' => $rows])
-            ->assertOk()->assertJsonCount(2, 'drafts')->assertJsonPath('drafts.0.events.0.new_piece_amount', 8123.45);
+            ->assertOk()
+            ->assertDontSee('Bulk Save Draft')
+            ->assertDontSee('id="sgBulkDraft"', false)
+            ->assertSee('sg-emp-name');
+
+        $this->postJson(route('salary-sheets.piece-import'), $params + [
+            'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('pay.csv', "Employee ID,Net Salary\nPCS1,8123.45\nHRS2,1200\n"),
+        ])->assertOk()
+            ->assertJsonCount(1, 'applied')
+            ->assertJsonCount(1, 'skipped')
+            ->assertJsonPath('applied.0.amount', 8123.45)
+            ->assertJsonPath('applied.0.events.0.new_piece_amount', 8123.45);
+
+        $this->postJson(route('salary-sheets.draft'), $period + ['employee_id' => $piece->id, 'advance_deduction' => 500])
+            ->assertOk();
+        $this->postJson(route('salary-sheets.draft'), $period + ['employee_id' => $hours->id, 'advance_deduction' => 0])
+            ->assertOk();
+
         $this->assertDatabaseHas('salary_sheet_drafts', ['employee_id' => $piece->id, 'piece_amount' => 8123.45, 'advance_deduction' => 500]);
         $this->assertDatabaseHas('salary_sheet_drafts', ['employee_id' => $hours->id, 'piece_amount' => null, 'advance_deduction' => 0]);
         $this->assertDatabaseMissing('salary_sheet_drafts', ['employee_id' => $other->id]);
@@ -209,15 +220,16 @@ class SalarySheetsWorkflowV2Test extends TestCase
         $this->get(route('salary-sheets.people', $params))->assertOk()->assertSee('value="8123.45"', false);
 
         $this->actingAsScoped($this->makeUser('manager', $org['company']))
-            ->postJson(route('salary-sheets.drafts'), $period + ['rows' => $rows])->assertForbidden();
-        $this->actingAsScoped($hr);
-        $rows[0]['piece_amount'] = 9999;
-        $rows[1]['piece_amount'] = 1200;
-        $this->postJson(route('salary-sheets.drafts'), $period + ['rows' => $rows])->assertUnprocessable();
+            ->postJson(route('salary-sheets.piece-import'), $params + [
+                'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('pay.csv', "Employee ID,Net Salary\nPCS1,9999\n"),
+            ])->assertForbidden();
+
+        $this->actingAsScoped($hr)
+            ->postJson(route('salary-sheets.draft'), $period + ['employee_id' => $hours->id, 'piece_amount' => 1200])
+            ->assertUnprocessable();
         $this->assertDatabaseHas('salary_sheet_drafts', ['employee_id' => $piece->id, 'piece_amount' => 8123.45]);
-        $this->assertDatabaseCount('salary_sheet_draft_events', 2);
-        $rows[1]['employee_id'] = 9999999;
-        $this->postJson(route('salary-sheets.drafts'), $period + ['rows' => $rows])->assertForbidden();
+        $this->postJson(route('salary-sheets.draft'), $period + ['employee_id' => 9999999, 'advance_deduction' => 100])
+            ->assertForbidden();
     }
 
     public function test_open_later_dated_advance_read_only_rent_merged_ot_and_draft_pen_save_workflow(): void
@@ -360,10 +372,11 @@ class SalarySheetsWorkflowV2Test extends TestCase
 
         $sheet = SalarySheet::query()->latest('id')->firstOrFail();
         $this->assertSame('approved', $sheet->status);
-        $this->actingAsScoped($mgrUser->fresh())->postJson(route('salary-sheets.drafts'), [
+        $this->actingAsScoped($mgrUser->fresh())->postJson(route('salary-sheets.draft'), [
             'starts_on' => '2026-12-01',
             'ends_on' => '2026-12-15',
-            'rows' => [['employee_id' => $pieceEmp->id, 'piece_amount' => 9000]],
+            'employee_id' => $pieceEmp->id,
+            'piece_amount' => 9000,
         ])->assertUnprocessable()->assertJsonValidationErrors('rows');
         $workerLine = $sheet->lines()->where('employee_id', $worker->id)->firstOrFail();
         $pieceLine = $sheet->lines()->where('employee_id', $pieceEmp->id)->firstOrFail();
@@ -415,8 +428,12 @@ class SalarySheetsWorkflowV2Test extends TestCase
         $this->assertSame(0.0, $batch[$person->id]['days']['2026-12-06']['net']);
         $this->assertSame(1000.0, $batch[$person->id]['earned']);
 
-        // Prior work outside the selected salary range means this is a returning worker.
+        // Absent across the whole past week Mon–Sat despite older Dec 02 work -> Dec 13 Sunday stays unpaid on Monday return.
         AttendanceDay::create(['work_date' => '2026-12-02'] + $punch);
+        $this->assertSame(1000.0, $math->range($person, $sun, $mon)['earned']);
+
+        // Working inside the preceding Mon–Sat week keeps Dec 13 Sunday paid.
+        AttendanceDay::create(['work_date' => '2026-12-11'] + $punch);
         $this->assertSame(2000.0, $math->range($person, $sun, $mon)['earned']);
     }
 
@@ -428,8 +445,9 @@ class SalarySheetsWorkflowV2Test extends TestCase
         $person->update(['salary_type' => 'piece']);
         $this->actingAsScoped($this->makeUser('hr-admin', $org['company']));
         $period = ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-31', 'department_ids' => [$org['department']->id]];
-        $this->postJson(route('salary-sheets.drafts'), $period + [
-            'rows' => [['employee_id' => $person->id, 'piece_amount' => 8000]],
+        $this->postJson(route('salary-sheets.draft'), $period + [
+            'employee_id' => $person->id,
+            'piece_amount' => 8000,
         ])->assertOk();
         $url = route('salary-sheets.people', $period + ['rent_only' => 1]);
         $initial = $this->getJson($url)->assertOk()->assertJsonCount(0, 'rows');

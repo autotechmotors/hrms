@@ -167,7 +167,6 @@ Route::middleware(['auth', 'mfa'])->group(function (): void {
     Route::get('salary-sheets/attendance/pdf', [SalarySheetController::class, 'attendancePdf'])->name('salary-sheets.attendance.pdf');
     Route::post('salary-sheets', [SalarySheetController::class, 'store'])->name('salary-sheets.store');
     Route::post('salary-sheets/draft', [SalarySheetController::class, 'saveDraft'])->name('salary-sheets.draft');
-    Route::post('salary-sheets/drafts', [SalarySheetController::class, 'saveDraft'])->name('salary-sheets.drafts');
     Route::post('salary-sheets/confirm', [SalarySheetController::class, 'confirmBulk'])->name('salary-sheets.confirm');
     Route::get('salary-sheets/months/{month}/options', [SalarySheetController::class, 'monthOptions'])->name('salary-sheets.month.options');
     Route::get('salary-sheets/months/{month}/records', [SalarySheetController::class, 'monthRecords'])->name('salary-sheets.month.records');

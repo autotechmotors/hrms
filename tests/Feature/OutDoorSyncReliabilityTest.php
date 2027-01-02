@@ -11,7 +11,9 @@ use App\Models\Employee;
 use App\Models\GatePass;
 use App\Models\GatePassSetting;
 use App\Models\OutDoorSyncFailure;
+use App\Services\Devices\EmployeePush;
 use App\Services\Devices\FaceAccess;
+use App\Services\Employees\EmployeeBlocker;
 use App\Services\GatePass\OutDoorAuthorizationService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -202,6 +204,107 @@ class OutDoorSyncReliabilityTest extends TestCase
             ->postJson(route('settings.out-lock.update'), ['paused' => 1, 'scope' => 'all'])
             ->assertOk();
         $this->assertTrue(app(FaceAccess::class)->allowsFace($employee->fresh(), now()));
+    }
+
+    public function test_paused_out_lock_does_not_force_absent_employee_closed_from_stale_terminal_blacklist(): void
+    {
+        CompanySetting::forCompany($this->org['company']->id)->update(['out_lock_paused' => true]);
+        $employee = $this->makeEmployee($this->org, 'ABSPAU1');
+
+        app(FaceAccess::class)->matchSwitches($this->org['company']->id, [
+            'ABSPAU1' => 'blackList',
+        ], 'out');
+
+        $employee->refresh();
+        $this->assertFalse($employee->out_door_closed);
+        $this->assertFalse($employee->out_door_forced);
+        $this->assertTrue(app(FaceAccess::class)->allowsFace($employee, now()));
+    }
+
+    public function test_unblocking_an_employee_with_failing_out_terminal_keeps_hrms_open_and_queues_retry(): void
+    {
+        Device::query()->create([
+            'company_id' => $this->org['company']->id,
+            'name' => 'Hikvision-(OUT)',
+            'register_id' => 'HIK1921681160',
+            'ip_address' => '192.168.1.160',
+            'port' => 80,
+            'punch_role' => Device::ROLE_OUT,
+            'gate_kind' => Device::KIND_ATTENDANCE,
+            'status' => 'offline',
+        ]);
+
+        $employee = $this->makeEmployee($this->org, 'UNB1');
+        $employee->update([
+            'is_blocked' => true,
+            'in_suspended' => true,
+            'out_door_closed' => true,
+            'out_door_forced' => true,
+        ]);
+
+        $this->mock(EmployeePush::class, function ($mock): void {
+            $mock->shouldReceive('faceAccess')->andThrow(new \RuntimeException('Hikvision connection failed: Operation timed out'));
+        });
+
+        app(EmployeeBlocker::class)->unblock($employee->fresh());
+
+        $employee->refresh();
+        $this->assertFalse($employee->is_blocked);
+        $this->assertFalse($employee->out_door_closed);
+        $this->assertFalse($employee->out_door_forced);
+        $this->assertDatabaseHas('out_door_sync_failures', [
+            'employee_id' => $employee->id,
+            'desired_status' => 'open',
+        ]);
+
+        app(FaceAccess::class)->matchSwitches($this->org['company']->id, [
+            'UNB1' => 'blackList',
+        ], 'out');
+
+        $employee->refresh();
+        $this->assertFalse($employee->out_door_closed);
+        $this->assertFalse($employee->out_door_forced);
+    }
+
+    public function test_toggling_out_open_protects_against_immediate_stale_blacklist_readback(): void
+    {
+        $hr = $this->makeUser('hr-admin', $this->org['company']);
+        $employee = $this->makeEmployee($this->org, 'TOG1');
+        $employee->update([
+            'out_door_closed' => true,
+            'out_door_forced' => true,
+        ]);
+
+        $this->actingAsScoped($hr)
+            ->patchJson(route('employees.out-door', $employee), ['out_door_closed' => 0])
+            ->assertOk()
+            ->assertJson(['out_door_closed' => false]);
+
+        $faces = app(FaceAccess::class);
+        $faces->matchSwitches($this->org['company']->id, ['TOG1' => 'blackList'], 'out');
+        $this->assertFalse($employee->fresh()->out_door_closed);
+        $this->assertFalse($employee->fresh()->out_door_forced);
+
+        // Once the terminal confirms normal, a later manual blacklist on the terminal locks again when not paused.
+        $faces->matchSwitches($this->org['company']->id, ['TOG1' => 'normal'], 'out');
+        $faces->matchSwitches($this->org['company']->id, ['TOG1' => 'blackList'], 'out');
+        $this->assertTrue($employee->fresh()->out_door_closed);
+        $this->assertTrue($employee->fresh()->out_door_forced);
+    }
+
+    public function test_unblocking_non_blocked_out_device_rewrite_keeps_hrms_open_while_rewriting(): void
+    {
+        CompanySetting::forCompany($this->org['company']->id)->update(['out_lock_paused' => true]);
+        $employee = $this->makeEmployee($this->org, 'REW1');
+        $faces = app(FaceAccess::class);
+
+        // Even after a previous manual forced lock is cleared, paused OUT lock rewrites terminal blackList instead of re-forcing it.
+        $employee->update(['out_door_closed' => false, 'out_door_forced' => false]);
+        $faces->matchSwitches($this->org['company']->id, ['REW1' => 'blackList'], 'out');
+
+        $employee->refresh();
+        $this->assertFalse($employee->out_door_closed);
+        $this->assertFalse($employee->out_door_forced);
     }
 
     private function inside(string $code): Employee

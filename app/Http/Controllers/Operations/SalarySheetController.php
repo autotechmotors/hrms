@@ -34,6 +34,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Routing\Controllers\HasMiddleware;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -449,25 +450,20 @@ class SalarySheetController extends Controller implements HasMiddleware
             ->with('status', $status);
     }
 
-    /** Save the selected salaries and deductions together without approving payroll. */
     public function saveDraft(Request $request): JsonResponse
     {
         $this->authorizeAny('salary.draft', 'salary.manage', 'salary.decide');
         $user = $request->user();
         abort_if(PayAccess::selfSalary($user), 403);
 
-        $bulk = $request->routeIs('salary-sheets.drafts');
-        $prefix = $bulk ? 'rows.*.' : '';
         $amount = ['nullable', 'numeric', 'min:0', 'max:99999999.99'];
         $data = $request->validate([
             'starts_on' => ['required', 'date'],
             'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
-            'rows' => $bulk ? ['required', 'array', 'list', 'min:1'] : ['prohibited'],
-            'rows.*' => ['array:employee_id,piece_amount,advance_deduction,note'],
-            $prefix.'employee_id' => ['required', 'integer', 'distinct'],
-            $prefix.'piece_amount' => $amount,
-            $prefix.'advance_deduction' => $amount,
-            $prefix.'note' => ['nullable', 'string', 'max:255'],
+            'employee_id' => ['required', 'integer'],
+            'piece_amount' => $amount,
+            'advance_deduction' => $amount,
+            'note' => ['nullable', 'string', 'max:255'],
         ]);
 
         [$start, $end] = $this->resolveRange($data['starts_on'], $data['ends_on']);
@@ -475,11 +471,19 @@ class SalarySheetController extends Controller implements HasMiddleware
             return response()->json(['message' => 'Choose 31 days or fewer. One sheet covers up to 31 days.'], 422);
         }
 
-        $rows = collect($bulk ? $data['rows'] : [$data])->keyBy(fn (array $row) => (int) $row['employee_id']);
+        $drafts = $this->persistSalaryDrafts($user, $start, $end, collect([(int) $data['employee_id'] => $data]));
+
+        return response()->json($drafts->first());
+    }
+
+    /** Persist the matched import rows or a single manual edit for this exact period. */
+    private function persistSalaryDrafts(User $user, Carbon $start, Carbon $end, Collection $rows, ?array $departmentIds = null): Collection
+    {
         $ids = $rows->keys()->all();
         $companyId = $this->companyId();
-        $drafts = DB::transaction(function () use ($companyId, $user, $rows, $ids, $start, $end) {
+        $drafts = DB::transaction(function () use ($companyId, $user, $rows, $ids, $start, $end, $departmentIds) {
             $employees = $this->salaryActiveEmployees($user)->whereKey($ids)
+                ->when($departmentIds !== null, fn ($query) => $query->whereIn('department_id', $departmentIds))
                 ->reorder('id')->lockForUpdate()->get()->keyBy('id');
             abort_if($employees->count() !== count($ids), 403, 'Not available — you do not have access to this employee or department.');
             if ($this->monthly->approvedOverlapsForEmployees($companyId, $ids, $start, $end) !== []) {
@@ -488,7 +492,7 @@ class SalarySheetController extends Controller implements HasMiddleware
 
             $balances = Advance::query()->whereIn('employee_id', $ids)
                 ->where('status', 'active')->where('balance', '>', 0)
-                ->lockForUpdate()->get(['employee_id', 'balance'])->groupBy('employee_id');
+                ->lockForUpdate()->get(['employee_id', 'balance', 'status', 'decided_at', 'created_at'])->groupBy('employee_id');
             $existing = SalarySheetDraft::query()
                 ->where('company_id', $companyId)->whereIn('employee_id', $ids)
                 ->whereDate('starts_on', $start)->whereDate('ends_on', $end)
@@ -521,6 +525,12 @@ class SalarySheetController extends Controller implements HasMiddleware
 
                 if ($hasDeduction) {
                     $row->advance_deduction = $newDeduction;
+                } elseif ($row->advance_deduction !== null) {
+                    // Preserve the effective deduction before moving the draft's edit timestamp.
+                    $row->advance_deduction = \App\Support\PayrollMath::resolveDraftDeduction(
+                        $balances->get($employee->id, collect()), (float) $row->advance_deduction,
+                        $row->edited_at, $maxPending, $maxPending,
+                    );
                 }
                 if ($hasPiece) {
                     $row->piece_amount = $newPiece;
@@ -551,12 +561,7 @@ class SalarySheetController extends Controller implements HasMiddleware
         });
 
         $drafts->load(['employee', 'editor.employee', 'events' => fn ($query) => $query->limit(10), 'events.editor.employee']);
-        $results = $drafts->map(fn (SalarySheetDraft $draft) => $this->draftResult($draft, $start, $end));
-
-        return response()->json($bulk ? [
-            'message' => 'Saved '.$results->count().' '.str('draft')->plural($results->count()).'.',
-            'drafts' => $results->values(),
-        ] : $results->first());
+        return $drafts->map(fn (SalarySheetDraft $draft) => $this->draftResult($draft, $start, $end))->keyBy('employee_id');
     }
 
     private function draftResult(SalarySheetDraft $draft, Carbon $start, Carbon $end): array
@@ -1378,6 +1383,7 @@ class SalarySheetController extends Controller implements HasMiddleware
     public function pieceImport(Request $request): JsonResponse
     {
         $this->authorizeAny('salary.draft', 'salary.manage', 'salary.decide');
+        abort_if(PayAccess::selfSalary($request->user()), 403);
         $data = $request->validate([
             'department_id' => ['nullable'],
             'department_ids' => ['nullable'],
@@ -1408,12 +1414,12 @@ class SalarySheetController extends Controller implements HasMiddleware
             return response()->json(['message' => 'The file has no employee rows.'], 422);
         }
 
-        $people = $this->peopleFor($request, $deptScope['ids'], $start, $end)['people'];
+        $visible = $this->salaryActiveEmployees($request->user())
+            ->get(['id', 'employee_code', 'department_id', 'salary_type']);
+        $companyPeople = $visible->keyBy(fn (Employee $person) => strtoupper((string) $person->employee_code));
+        $people = $visible->whereIn('department_id', $deptScope['ids']);
         $byCode = $people->keyBy(fn (Employee $person) => strtoupper((string) $person->employee_code));
-        $byId = $people->keyBy(fn (Employee $person) => (string) $person->id);
-        $companyPeople = $this->salaryActiveEmployees($request->user())
-            ->get(['id', 'employee_code', 'department_id', 'salary_type'])
-            ->keyBy(fn (Employee $person) => strtoupper((string) $person->employee_code));
+        $byId = $people->keyBy('id');
 
         $applied = [];
         $skipped = [];
@@ -1428,6 +1434,10 @@ class SalarySheetController extends Controller implements HasMiddleware
                 continue;
             }
 
+            if ($row['amount'] > 99999999.99) {
+                $skipped[] = ['code' => $row['code'], 'reason' => 'Salary exceeds the allowed amount.'];
+                continue;
+            }
             $person = $byCode->get($code) ?? $byId->get($row['code']);
             if (! $person) {
                 $elsewhere = $companyPeople->get($code);
@@ -1451,8 +1461,26 @@ class SalarySheetController extends Controller implements HasMiddleware
             ];
         }
 
+        $approved = $this->monthly->approvedOverlapsForEmployees($this->companyId(), array_keys($applied), $start, $end);
+        foreach ($approved as $id => $overlap) {
+            $skipped[] = ['code' => $applied[$id]['code'], 'reason' => 'Already approved for these dates.'];
+            unset($applied[$id]);
+        }
+        if ($applied !== []) {
+            $changes = collect($applied)->map(fn (array $item) => [
+                'piece_amount' => $item['amount'],
+                'note' => 'Imported piece salary',
+            ]);
+            $saved = $this->persistSalaryDrafts($request->user(), $start, $end, $changes, $deptScope['ids']);
+            foreach ($saved as $id => $draft) {
+                $applied[$id]['piece_amount'] = $draft['piece_amount'];
+                $applied[$id]['advance_deduction'] = $draft['advance_deduction'];
+                $applied[$id]['editor'] = $draft['editor'];
+                $applied[$id]['events'] = $draft['events'];
+            }
+        }
         $applied = array_values($applied);
-        $message = count($applied).' piece '.(count($applied) === 1 ? 'salary' : 'salaries').' filled for '.$start->format('d M Y').' – '.$end->format('d M Y').'.';
+        $message = count($applied).' piece '.(count($applied) === 1 ? 'salary' : 'salaries').' saved for '.$start->format('d M Y').' – '.$end->format('d M Y').'.';
         if ($skipped !== []) {
             $message .= ' '.count($skipped).' row'.(count($skipped) === 1 ? '' : 's').' skipped.';
         }

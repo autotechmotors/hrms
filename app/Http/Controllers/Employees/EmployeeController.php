@@ -298,7 +298,7 @@ class EmployeeController extends Controller
         $this->hours->saveForEmployee($employee, $times);
         $employee->unsetRelation('workHour');
         $employee->load(['department.workHour', 'workHour']);
-        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($employee);
+        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployeeSafely($employee);
 
         return response()->json([
             'message' => 'Working times saved for '.$employee->full_name.'.',
@@ -505,10 +505,8 @@ class EmployeeController extends Controller
         }
         $employee->refresh();
         if ($oldCode !== '' && strcasecmp($oldCode, (string) $employee->employee_code) !== 0) {
-            $push = app(EmployeePush::class);
-            foreach (Device::query()->where('company_id', $employee->company_id)->where('is_active', true)->get() as $device) {
-                $push->dropUser($device, $oldCode);
-            }
+            $devices = Device::query()->where('company_id', $employee->company_id)->get();
+            app(EmployeePush::class)->drop($devices, $oldCode);
         }
         if ($photo) {
             $this->refreshFaceCredentialFromPhoto($employee);
@@ -516,9 +514,13 @@ class EmployeeController extends Controller
         if ($times) {
             $this->hours->saveForEmployee($employee, $times);
         }
-        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($employee);
+        $outSyncError = app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployeeSafely($employee);
 
         [$flash, $message] = $this->terminalMessage($employee, true);
+        if ($outSyncError !== null) {
+            $flash = 'warning';
+            $message .= ' OUT door access queued for retry: '.$outSyncError;
+        }
         $returnTo = $this->resolveEmployeesReturnUrl($request, $request->input('return_to'));
 
         if ($request->expectsJson() || $request->ajax()) {
@@ -863,6 +865,9 @@ class EmployeeController extends Controller
                 $employee->update($inDoor
                     ? ['in_suspended' => $next, 'in_opened_at' => $next ? null : now()]
                     : ['out_door_forced' => $next, 'out_door_closed' => $next]);
+                if (! $inDoor) {
+                    $next ? FaceAccess::clearOutOpen($employee) : FaceAccess::holdOutOpen($employee);
+                }
                 $faces->forgetDoorState($employee);
                 $fresh = $employee->fresh() ?? $employee;
                 $inDoor ? $faces->syncIn($fresh) : $faces->syncNow($fresh, null, 'realtime');
@@ -871,6 +876,9 @@ class EmployeeController extends Controller
                 $employee->update($inDoor
                     ? [$field => $previous, 'in_opened_at' => $previousOpened]
                     : ['out_door_forced' => $previousForced, 'out_door_closed' => $previous]);
+                if (! $inDoor && ! $next) {
+                    FaceAccess::clearOutOpen($employee);
+                }
                 $failed++;
 
                 continue;
@@ -993,6 +1001,7 @@ class EmployeeController extends Controller
                 'out_door_forced' => $next,
                 'out_door_closed' => $next,
             ]);
+            $next ? FaceAccess::clearOutOpen($employee) : FaceAccess::holdOutOpen($employee);
         }
 
         try {
@@ -1003,6 +1012,9 @@ class EmployeeController extends Controller
             $employee->update($inDoor
                 ? [$field => $previous, 'in_opened_at' => $previousOpened]
                 : ['out_door_forced' => $previousForced, 'out_door_closed' => $previous]);
+            if (! $inDoor && ! $next) {
+                FaceAccess::clearOutOpen($employee);
+            }
 
             if ($request->ajax() || $request->expectsJson()) {
                 return response()->json(['message' => $exception->getMessage() ?: 'The face terminal did not update.'], 422);

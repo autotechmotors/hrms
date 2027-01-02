@@ -469,9 +469,7 @@ class PayDayMath
         $sameSalary = true;
 
         $payableFrom = $this->payableFrom($employee, $salaries);
-        // Use actual work history, not the first punch inside the selected payroll period.
-        $firstAttendance = ($preloaded['first_attendance'] ?? $this->firstAttendanceDates([$employee->id]))->get($employee->id);
-        $joining = $employee->joining_date?->toDateString();
+        $firstAttendance = ($preloaded['first_attendance'] ?? $this->firstAttendanceDates([(int) $employee->id]))->get((int) $employee->id);
         $sandwichContext = [
             'holiday_sandwich_enabled' => (bool) ($rule?->holiday_sandwich_enabled ?? true),
             'mark_absent_without_punch' => (bool) ($rule?->mark_absent_without_punch ?? true),
@@ -509,11 +507,10 @@ class PayDayMath
 
             $daySessions = $sessionsByDay->get($key, collect());
             $beforeSundayStart = $cursor->isSunday() && ! $leave && $daySessions->isEmpty()
-                && (($firstAttendance && $key < $firstAttendance)
-                    || (! $firstAttendance && $joining && $key < $joining));
+                && $firstAttendance !== null && $key < $firstAttendance;
 
             $kind = 'working';
-            if ($beforeJoin || $beforeSundayStart) {
+            if ($beforeJoin || $beforeSundayStart || ($cursor->isSunday() && $employee->joining_date?->gt($cursor) && $daySessions->isEmpty())) {
                 $kind = 'before_join';
             } elseif ($ownHoliday || ($companyHoliday && $companyHoliday->kind !== 'cutoff')) {
                 if ($companyHoliday && $companyHoliday->isHalfDay() && ! $ownHoliday) {
@@ -531,12 +528,23 @@ class PayDayMath
                 $kind = 'weekly_off_sandwich';
             }
 
+            // Only an otherwise paid Sunday can lose its pay under the Monday return rule.
+            if ($cursor->isSunday() && ! $leave && $daySessions->isEmpty()
+                && ($kind === 'holiday' || ($kind === 'working' && $this->sundayOff($employee, $cursor)))
+                && $this->returnsAfterAbsentWeek($cursor, $attendance, $leaves)) {
+                $kind = 'sunday_return_cutoff';
+            }
+
             $dayPasses = $gatePasses->get($key) ?? collect();
             $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly, $daySessions, $dayPasses, $companyHoliday);
             if ($kind === 'before_join') {
                 $cell['grid']['holiday'] = $beforeSundayStart
-                    ? 'Sunday before work started · '.($firstAttendance ?: $joining)
-                    : 'Before pay start'.($payableFrom ? ' · '.$payableFrom : '');
+                    ? 'Sunday before work started · '.$firstAttendance
+                    : ($beforeJoin ? 'Before pay start · '.$payableFrom : 'Before joining date');
+            } elseif ($kind === 'sunday_return_cutoff') {
+                $cell['grid']['holiday'] = $companyHoliday
+                    ? 'Sunday unpaid · '.$companyHoliday->name.' · No attendance Mon–Sat, returned Monday'
+                    : 'Sunday unpaid · No attendance Mon–Sat, returned Monday';
             } elseif ($kind === 'holiday_sandwich') {
                 $label = $companyHoliday ? $companyHoliday->name : ($ownHoliday?->name ?: 'Personal');
                 $cell['grid']['holiday'] = 'Holiday sandwich · '.$label.' · unpaid cutoff';
@@ -833,16 +841,17 @@ class PayDayMath
             ];
         }
 
-        if ($kind === 'weekly_off_sandwich') {
+        if ($kind === 'weekly_off_sandwich' || $kind === 'sunday_return_cutoff') {
             $grid['status'] = $this->sundayOff($employee, $day) ? 'N' : 'H';
             $grid['window'] = $this->sundayOff($employee, $day) ? 'Sunday off' : 'Weekly off';
             $grid['absence'] = 1;
+            $reason = $kind === 'sunday_return_cutoff' ? 'No attendance Mon–Sat, returned Monday' : 'weekly off sandwich cutoff';
 
             return [
                 'day_pay' => $dayPay,
                 'net' => 0.0,
                 'cutoff' => $dayPay,
-                'cuts' => [$this->cut($day, $grid['window'], $in, $out, 0, $dayPay, 'weekly off sandwich cutoff')],
+                'cuts' => [$this->cut($day, $grid['window'], $in, $out, 0, $dayPay, $reason)],
                 'grid' => $grid,
             ];
         }
@@ -1386,16 +1395,54 @@ class PayDayMath
     /**
      * @param  Collection<int, EmployeeSalary>  $salaries
      */
-    /** @return Collection<int, string> */
+    /** The preloaded attendance window includes both sides of the selected sheet. */
+    private function returnsAfterAbsentWeek(Carbon $sunday, Collection $attendance, Collection $leaves): bool
+    {
+        // Sunday itself and the six preceding days (Mon–Sat) must all be unworked without paid leave,
+        // and the employee resumes attendance on Monday (+1).
+        for ($offset = 1; $offset >= -6; $offset--) {
+            $day = $sunday->copy()->addDays($offset);
+            $row = $attendance->get($day->toDateString());
+            $worked = $row && (filled($row->punch_in) || filled($row->punch_out) || $row->minutes_worked > 0);
+            if ($offset === 1) {
+                if (! $worked) {
+                    return false;
+                }
+                continue;
+            }
+            if ($worked) {
+                return false;
+            }
+            $leave = $this->leaveOn($leaves, $day);
+            if ($leave && $leave->leaveType?->is_paid) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param  list<int>  $employeeIds
+     * @return Collection<int, string>
+     */
     private function firstAttendanceDates(array $employeeIds): Collection
     {
+        if ($employeeIds === []) {
+            return collect();
+        }
+
         return AttendanceDay::query()
             ->whereIn('employee_id', $employeeIds)
-            ->where(fn ($query) => $query->whereNotNull('punch_in')->orWhereNotNull('punch_out')->orWhere('minutes_worked', '>', 0))
+            ->where(function ($query): void {
+                $query->where(fn ($q) => $q->whereNotNull('punch_in')->where('punch_in', '!=', ''))
+                    ->orWhere(fn ($q) => $q->whereNotNull('punch_out')->where('punch_out', '!=', ''))
+                    ->orWhere('minutes_worked', '>', 0);
+            })
+            ->selectRaw('employee_id, MIN(work_date) as first_date')
             ->groupBy('employee_id')
-            ->selectRaw('employee_id, MIN(work_date) as first_work_date')
-            ->pluck('first_work_date', 'employee_id')
-            ->map(fn ($date) => substr((string) $date, 0, 10));
+            ->pluck('first_date', 'employee_id')
+            ->map(fn ($date) => Carbon::parse($date)->toDateString());
     }
 
     /**

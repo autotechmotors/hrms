@@ -249,7 +249,7 @@ class EmployeePush
             'enabled' => $enabled,
         ], 25);
         if (($result['status'] ?? '') !== 'done') {
-            throw new \RuntimeException($result['message'] ?: 'The office link to the face terminal is not running.');
+            throw new \RuntimeException(($result['message'] ?? '') ?: 'The office link to the face terminal is not running.');
         }
     }
 
@@ -361,6 +361,8 @@ class EmployeePush
         $result = $this->jobs->dispatchAndWait([
             'kind' => 'profile',
             'employee_id' => $employee->id,
+            'register_id' => $device->register_id,
+            'host' => $device->terminalHost(),
             'code' => $userId,
             'name' => $name,
             'password' => $pin,
@@ -368,7 +370,7 @@ class EmployeePush
             'prints' => $prints,
         ], 20);
         if (($result['status'] ?? '') !== 'done') {
-            throw new \RuntimeException($result['message'] ?: 'The office link to the face terminal is not running.');
+            throw new \RuntimeException(($result['message'] ?? '') ?: 'The office link to the face terminal is not running.');
         }
     }
 
@@ -409,7 +411,7 @@ class EmployeePush
             }
             $result = $this->jobs->dispatchAndWait($job, in_array($kind, ['face', 'finger'], true) ? 70 : 15);
             if (($result['status'] ?? '') !== 'done') {
-                throw new \RuntimeException($result['message'] ?: 'The office link to the face terminal is not running.');
+                throw new \RuntimeException(($result['message'] ?? '') ?: 'The office link to the face terminal is not running.');
             }
         } catch (\Throwable $exception) {
             $message = $exception->getMessage();

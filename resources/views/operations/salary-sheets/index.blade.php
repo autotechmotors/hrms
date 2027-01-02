@@ -639,9 +639,6 @@
 
     function paintCount() {
         var boxes = $('#sgPeople .sg-pick-row:not([hidden]) .sg-pick:enabled');
-        var draftCount = selectedDraftRows().length;
-        $('#sgDraftCount').text(draftCount ? '(' + draftCount + ')' : '');
-        $('#sgBulkDraft').prop('disabled', !draftCount);
         var on = boxes.filter(':checked').length;
         $('#sgCount').text($('#sgPeople .sg-pick:enabled:checked').length + ' selected');
         var all = document.getElementById('sgAll');
@@ -948,15 +945,6 @@
         return html;
     }
 
-    function selectedDraftRows() {
-        return $('#sgPeople .sg-pick-row:not([hidden]) .sg-pick:enabled:checked')
-            .closest('.sg-pick-row').filter(function () {
-                return Array.from(this.querySelectorAll('.sg-mini-in:enabled')).some(function (input) {
-                    return input.value !== '';
-                });
-            });
-    }
-
     function markDraftSaved(row, result) {
         var cell = row.find('.sg-emp-cell');
         if (!cell.find('.sg-draft-tag').length) {
@@ -968,65 +956,6 @@
             row.find('.sg-deduct-in').val(Number(result.advance_deduction).toFixed(2)).removeAttr('data-deduct-dirty');
         }
     }
-
-    $(document).on('click', '#sgBulkDraft', async function () {
-        const button = this;
-        const start = $('#sgStartsOn').val();
-        const end = $('#sgEndsOn').val();
-        if (!start || !end || end < start || daysBetween(start, end) > 30) {
-            showClientError(@json(__('Choose a valid date range of up to 31 days.')));
-            return;
-        }
-        const selected = selectedDraftRows().get();
-        if (!selected.length || button.disabled) return;
-        const rows = [];
-        const byId = new Map();
-        for (const row of selected) {
-            const piece = row.querySelector('.sg-piece-amount:enabled');
-            const deduction = row.querySelector('.sg-deduct-in:enabled');
-            for (const input of [piece, deduction]) {
-                if (input && !input.reportValidity()) return;
-            }
-            const id = row.dataset.employeeId;
-            rows.push({
-                employee_id: id,
-                piece_amount: piece?.value || null,
-                advance_deduction: deduction?.value || null
-            });
-            byId.set(id, row);
-        }
-        const message = 'Save ' + rows.length + (rows.length === 1 ? ' draft' : ' drafts') + ' for ' + start + ' – ' + end
-            + '? Piece salaries and advance deductions will be saved without approving payroll.';
-        if (!await window.askConfirm(message, { label: @json(__('Save drafts')) })) return;
-        if (!button.isConnected || button.disabled) return;
-        const people = document.getElementById('sgPeople');
-        hideClientError();
-        button.disabled = true;
-        const form = people.closest('form');
-        form.inert = true;
-        setScopedLoader($(people), true, @json(__('Saving drafts...')));
-        try {
-            const response = await $.ajax({
-                url: button.dataset.url,
-                method: 'POST',
-                contentType: 'application/json',
-                dataType: 'json',
-                headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
-                data: JSON.stringify({ starts_on: start, ends_on: end, rows: rows })
-            });
-            response.drafts.forEach(function (result) {
-                markDraftSaved($(byId.get(String(result.employee_id))), result);
-            });
-            paintPieceTotal();
-            window.toast(response.message, 'ok');
-        } catch (xhr) {
-            showClientError(xhr.responseJSON?.message || @json(__('Could not save drafts.')));
-        } finally {
-            form.inert = false;
-            if (button.isConnected) setScopedLoader($(people), false);
-            paintCount();
-        }
-    });
 
     $(document).on('click', '.sg-save-draft-btn', function () {
         var btn = $(this);
@@ -1200,16 +1129,23 @@
         }).done(function (payload) {
             if (!input.isConnected) return;
             setScopedLoader($('#sgPeople'), false);
-            (payload.applied || []).forEach(function (row) {
-                var field = $('#sgPeople').find('input.sg-piece-amount[name="piece_amounts[' + row.id + ']"]');
-                if (!field.length || field.prop('disabled')) return;
-                field.val(Number(row.amount).toFixed(2));
-                field.closest('.sg-pick-row').removeClass('is-missing-pay').find('.sg-pick').prop('disabled', false).prop('checked', true);
-                field.removeClass('is-invalid');
+            (payload.applied || []).forEach(function (item) {
+                var row = $('#sgPeople .sg-pick-row[data-employee-id="' + item.id + '"]');
+                if (!row.length) return;
+                var field = row.find('input.sg-piece-amount');
+                if (field.length && !field.prop('disabled')) {
+                    field.val(Number(item.amount).toFixed(2)).removeClass('is-invalid');
+                }
+                row.removeClass('is-missing-pay');
+                var pick = row.find('.sg-pick');
+                if (pick.length && row.attr('data-approved-overlap') !== '1') {
+                    pick.prop('disabled', false).prop('checked', true);
+                }
+                markDraftSaved(row, item);
             });
             paintCount();
             paintPieceTotal();
-            window.toast(payload.message || @json(__('Piece salaries imported.')));
+            window.toast(payload.message || @json(__('Piece salaries saved.')), 'ok');
             if (payload.skipped && payload.skipped.length && window.toast) {
                 window.toast(payload.skipped.slice(0, 3).map(function (row) {
                     return row.code + ': ' + row.reason;

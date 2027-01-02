@@ -123,7 +123,7 @@ class HoursPayController extends Controller
             $data + ['hours_per_day' => $hours]
         );
         $department->unsetRelation('workHour');
-        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncDepartment((int) $department->id);
+        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncDepartmentSafely((int) $department->id);
 
         $message = $department->name.' now uses '.$this->windowLabel($row).'.';
         if (! $request->expectsJson() && ! $request->ajax()) {
@@ -167,7 +167,7 @@ class HoursPayController extends Controller
         );
 
         $employee->unsetRelation('workHour');
-        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployee($employee);
+        app(\App\Services\GatePass\OutDoorAuthorizationService::class)->syncEmployeeSafely($employee);
 
         $message = 'Working hours saved for '.$employee->full_name.'.';
         if (! $request->expectsJson() && ! $request->ajax()) {

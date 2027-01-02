@@ -44,6 +44,41 @@ class OutDoorAuthorizationService
     }
 
     /**
+     * Best-effort single-employee door sync for HTTP form saves: failures are already
+     * logged and queued for retry by SyncOutDoorAuthorization, so return the error
+     * message instead of crashing an already-saved request with HTTP 500.
+     */
+    public function syncEmployeeSafely(Employee|int $employee, bool $force = false, string $trigger = 'realtime'): ?string
+    {
+        $id = $employee instanceof Employee ? (int) $employee->id : (int) $employee;
+        if ($id <= 0) {
+            return null;
+        }
+
+        $run = function () use ($id, $force, $trigger): ?string {
+            try {
+                app(SyncOutDoorAuthorization::class)->handle(
+                    new OutDoorAuthorizationRequested([$id], $force, $trigger)
+                );
+
+                return null;
+            } catch (\Throwable $exception) {
+                report($exception);
+
+                return $exception->getMessage() ?: 'Could not sync OUT door access.';
+            }
+        };
+
+        if (! app()->runningUnitTests() && DB::transactionLevel() > 0) {
+            DB::afterCommit($run);
+
+            return null;
+        }
+
+        return $run();
+    }
+
+    /**
      * @param  iterable<int, int|Employee>  $employees
      */
     public function syncEmployees(iterable $employees, bool $force = false, string $trigger = 'realtime'): void
@@ -87,6 +122,15 @@ class OutDoorAuthorizationService
             ->all();
 
         $this->syncEmployees($ids);
+    }
+
+    public function syncDepartmentSafely(int $departmentId): void
+    {
+        try {
+            $this->syncDepartment($departmentId);
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
     }
 
     /**

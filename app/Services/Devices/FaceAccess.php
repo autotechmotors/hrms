@@ -310,6 +310,7 @@ class FaceAccess
      */
     public function holdBlocked(Employee $employee): int
     {
+        self::clearOutOpen($employee);
         $employee->fill(['in_suspended' => true, 'in_opened_at' => null, 'out_door_closed' => true, 'out_door_forced' => true]);
         if ($employee->isDirty()) {
             $employee->save();
@@ -353,11 +354,26 @@ class FaceAccess
     {
         $shift = $this->allowsFace($employee, now()->timezone('Asia/Kolkata'));
         $gates = $this->gateTerminals((int) $employee->company_id)->pluck('id')->all();
+        $this->forgetDoorState($employee);
+        if ($shift) {
+            self::holdOutOpen($employee);
+        } else {
+            self::clearOutOpen($employee);
+        }
+
         $failed = 0;
         foreach ($this->allTerminals((int) $employee->company_id) as $device) {
+            $isGate = in_array($device->id, $gates, true);
+            $enable = $isGate ? $shift : true;
             try {
-                $this->setOnTerminal($employee, $device, in_array($device->id, $gates, true) ? $shift : true);
-            } catch (\Throwable) {
+                $this->setOnTerminal($employee, $device, $enable);
+                if ($isGate) {
+                    $this->clearFailure((int) $employee->id, (int) $device->id);
+                }
+            } catch (\Throwable $exception) {
+                if ($isGate) {
+                    $this->storeFailure($employee, $device, 'unblock', 'closed', $shift ? 'open' : 'closed', $exception->getMessage());
+                }
                 $failed++;
             }
         }
@@ -366,6 +382,28 @@ class FaceAccess
         }
 
         return $failed;
+    }
+
+    public static function holdOutOpen(Employee $employee): void
+    {
+        $companyId = (int) $employee->company_id;
+        if ($companyId < 1 || ! $employee->id) {
+            return;
+        }
+
+        $map = self::outOpenedIds($companyId);
+        $map[(int) $employee->id] = now()->addMinutes(15)->timestamp;
+        Cache::put('face-out-opened.'.$companyId, $map, now()->addMinutes(20));
+    }
+
+    public static function clearOutOpen(Employee $employee): void
+    {
+        $companyId = (int) $employee->company_id;
+        if ($companyId < 1 || ! $employee->id) {
+            return;
+        }
+
+        self::forgetOutOpenedIds($companyId, [(int) $employee->id]);
     }
 
     public function forgetDoorState(Employee $employee): void
@@ -635,11 +673,25 @@ class FaceAccess
                 Employee::query()->where('company_id', $companyId)->whereNotNull('in_opened_at')->get()
             ))
             : [];
+        $companyPaused = $door === 'out'
+            && (bool) CompanySetting::query()->where('company_id', $companyId)->value('out_lock_paused');
+        $heldOut = $door === 'out' ? self::outOpenedIds($companyId) : [];
+        $pendingOpen = $door === 'out' && Schema::hasTable('out_door_sync_failures')
+            ? array_flip(
+                OutDoorSyncFailure::query()
+                    ->where('desired_status', 'open')
+                    ->pluck('employee_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all()
+            )
+            : [];
+        $confirmedOpenIds = [];
+
         Employee::query()
             ->where('company_id', $companyId)
             ->where('is_blocked', false)
             ->orderBy('id')
-            ->each(function (Employee $employee) use ($types, $door, $held, &$changed): void {
+            ->each(function (Employee $employee) use ($types, $door, $held, $companyPaused, $heldOut, $pendingOpen, &$confirmedOpenIds, &$changed): void {
                 $code = trim((string) $employee->employee_code);
                 if ($code === '' || ! array_key_exists($code, $types)) {
                     return;
@@ -670,16 +722,23 @@ class FaceAccess
                 }
 
                 $at = now()->timezone('Asia/Kolkata');
-                // Pause OUT lock, or any other allow that is not the shift window itself,
-                // can leave the terminal blocked while HRMS already shows OUT open.
-                // Rewrite that person. A block made while the shift window allows exit stays a hand close.
+                $pausedForPerson = $companyPaused && ! (bool) $employee->out_lock_enforced;
+                $openExpected = isset($heldOut[$employee->id]) || isset($pendingOpen[$employee->id]);
+
+                // Pause OUT lock, a recent unblock/open still waiting to reach the terminal, or any
+                // allow outside the shift window must rewrite the terminal rather than locking HRMS.
+                // A block made on the terminal while open under the regular shift window stays closed.
                 if ($blocked
                     && ! $employee->out_door_forced
                     && $this->allowsFace($employee, $at)
-                    && ! $this->scheduleAllows($employee, $at)) {
+                    && ($pausedForPerson || $openExpected || ! $this->scheduleAllows($employee, $at))) {
                     $this->outRewriteIds[] = (int) $employee->id;
 
                     return;
+                }
+
+                if (! $blocked && isset($heldOut[$employee->id])) {
+                    $confirmedOpenIds[] = (int) $employee->id;
                 }
 
                 $forced = $blocked && $this->scheduleAllows($employee, $at);
@@ -697,7 +756,57 @@ class FaceAccess
                 $changed++;
             });
 
+        if ($confirmedOpenIds !== []) {
+            self::forgetOutOpenedIds($companyId, $confirmedOpenIds);
+        }
+
         return $changed;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private static function outOpenedIds(int $companyId): array
+    {
+        $raw = Cache::get('face-out-opened.'.$companyId, []);
+        if (! is_array($raw) || $raw === []) {
+            return [];
+        }
+
+        $now = now()->timestamp;
+        $active = [];
+        foreach ($raw as $id => $expiresAt) {
+            $employeeId = (int) $id;
+            $expiry = (int) $expiresAt;
+            if ($employeeId > 0 && $expiry > $now) {
+                $active[$employeeId] = $expiry;
+            }
+        }
+
+        return $active;
+    }
+
+    /**
+     * @param  list<int>  $employeeIds
+     */
+    private static function forgetOutOpenedIds(int $companyId, array $employeeIds): void
+    {
+        $map = self::outOpenedIds($companyId);
+        if ($map === []) {
+            return;
+        }
+
+        foreach ($employeeIds as $id) {
+            unset($map[(int) $id]);
+        }
+
+        if ($map === []) {
+            Cache::forget('face-out-opened.'.$companyId);
+
+            return;
+        }
+
+        Cache::put('face-out-opened.'.$companyId, $map, now()->addMinutes(20));
     }
 
     /**

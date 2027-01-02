@@ -127,4 +127,46 @@ class EmployeeFormLayoutTest extends TestCase
         $this->assertSame('day', $schedule->kindOn($employee->fresh(), now()));
         $this->assertSame('night', $schedule->kindOn($employee->fresh(), now()->startOfMonth()->addMonth()));
     }
+
+    public function test_employee_update_handles_code_change_and_offline_out_terminal_without_500(): void
+    {
+        $this->seedAccess();
+        $org = $this->makeCompany('UPD');
+        $employee = $this->makeEmployee($org, 'UPD1');
+        $admin = $this->makeUser('super-admin', $org['company']);
+
+        \App\Models\Device::query()->create([
+            'company_id' => $org['company']->id,
+            'name' => 'OUT Door',
+            'register_id' => 'HIKUPD1',
+            'host' => '192.0.2.55',
+            'punch_role' => 'out',
+            'vendor' => 'hikvision',
+            'status' => 'offline',
+        ]);
+
+        $push = $this->mock(\App\Services\Devices\EmployeePush::class);
+        $push->shouldReceive('drop')->once();
+        $push->shouldReceive('saveToTerminals')->once()->andReturn(0);
+        $push->shouldReceive('lastErrors')->once()->andReturn([]);
+
+        $face = $this->mock(\App\Services\Devices\FaceAccess::class);
+        $face->shouldReceive('allowsFace')->andReturn(false);
+        $face->shouldReceive('refreshShiftDoor')->once()->andThrow(new \RuntimeException('The office link to the face terminal is not running.'));
+
+        $response = $this->actingAsScoped($admin)->putJson(route('employees.update', $employee), [
+            'employee_code' => 'UPD1X',
+            'first_name' => 'Updated',
+            'last_name' => 'Worker',
+            'department_id' => $org['department']->id,
+            'employee_type_id' => $org['type']->id,
+            'employment_status_id' => $org['status']->id,
+            'joining_date' => '2026-04-01',
+            'salary_type' => 'hours',
+        ]);
+
+        $response->assertOk()->assertJsonPath('toast', 'warning');
+        $this->assertSame('UPD1X', $employee->fresh()->employee_code);
+        $this->assertSame('Updated', $employee->fresh()->first_name);
+    }
 }

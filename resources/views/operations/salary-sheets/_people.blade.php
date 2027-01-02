@@ -28,11 +28,6 @@
                 <input type="checkbox" id="sgAll">
                 <span>{{ __('Select all') }}</span>
             </label>
-            @if($allowDraftEdit)
-                <button type="button" class="btn pr sm" id="sgBulkDraft" data-url="{{ route('salary-sheets.drafts') }}" disabled>
-                    {{ __('Bulk Save Draft') }} <span id="sgDraftCount"></span>
-                </button>
-            @endif
             <div class="sg-bar-meta">
                 <b id="sgCount">0 selected</b>
                 <span class="sg-badge-soft is-piece">{{ __('Piece pay total') }}: <b id="sgPieceTotal">₹{{ number_format($pieceTotalInit, 2) }}</b></span>
@@ -440,6 +435,6 @@
         </table>
     </div>
     <p class="sg-people-hint">
-        {{ __('Hours based') }} ({{ $hoursReady }} ready) start ticked. {{ __('Piece based') }} ({{ $pieceCount }}) can only be ticked once salary ₹ is added. The default deduction includes all unpaid active advances. Use the pen for one employee or Bulk Save Draft for selected visible rows with a piece salary or deduction.
+        {{ __('Hours based') }} ({{ $hoursReady }} ready) start ticked. {{ __('Piece based') }} ({{ $pieceCount }}) can only be ticked once salary ₹ is added. The default deduction includes all unpaid active advances. Use the pen to save one deduction draft or Import Excel to save piece salaries directly for the selected dates.
     </p>
 @endif
