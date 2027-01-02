@@ -9,7 +9,7 @@
     $credentialSlots = $credentialSlots ?? [];
     $assignedCounts = $assignedCounts ?? [];
     $visibleParentIds = $visibleParentIds ?? null;
-    $seesBlocked = app(\App\Services\AccessScope::class)->seesBlocked(auth()->user());
+    $seesBlocked = app(\App\Services\AccessScope::class)->seesInactiveInDirectory(auth()->user());
     $colSpan = 9 + ($canBlock ? 1 : 0) + ($isManagerView ? 0 : 4) + ($devSalary ? 1 : 0);
     $salTotal = (float) ($salaryAnalytics['total_salary'] ?? 0);
     $salCount = (int) ($salaryAnalytics['salary_employees'] ?? 0);

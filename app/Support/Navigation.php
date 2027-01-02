@@ -81,21 +81,25 @@ class Navigation
         return $groups;
     }
 
-    /**
-     * @return array{primary: list<array{label: string, route: string, active: list<string>, icon: string, any: list<string>, page: string}>, more: list<array{label: string, route: string, active: list<string>, icon: string, any: list<string>, page: string}>}
-     */
+    /** Split the permitted links once, preserving section order in More. */
     public static function phoneBar(User $user): array
     {
-        $flat = [];
-        foreach (self::visible($user) as $links) {
+        $primary = array_fill_keys(['dashboard', 'employees.index', 'gate-passes.index', 'attendance.index'], null);
+        $more = [];
+        foreach (self::visible($user) as $section => $links) {
             foreach ($links as $link) {
-                $flat[] = $link;
+                $route = $link['route'];
+                if (array_key_exists($route, $primary)) {
+                    $primary[$route] = $link;
+                } else {
+                    $more[$section][] = $link;
+                }
             }
         }
 
         return [
-            'primary' => array_slice($flat, 0, 3),
-            'more' => array_slice($flat, 3),
+            'primary' => array_filter($primary),
+            'more' => $more,
         ];
     }
 

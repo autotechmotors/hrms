@@ -826,8 +826,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }, true);
 
     function scanLists() {
-        if (!phone()) return;
         document.querySelectorAll('[data-live-list]').forEach(function (host) {
+            if (host.dataset.liveList === 'employees' ? !host.classList.contains('directory-mobile') : !phone()) return;
             if (loads.get(host)) return;
             const page = Number(host.dataset.page || 1);
             const last = Number(host.dataset.last || 1);
@@ -963,7 +963,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         toggle.removeClass('is-empty');
 
-        const statusKeys = canSeeBlocked ? ['active', 'inactive', 'all'] : ['active', 'all'];
+        const statusKeys = canSeeBlocked ? ['active', 'inactive', 'all'] : ['active'];
         const html = statusKeys.map((key) => {
             const group = groups[key] || { total: 0, url: host.attr('data-all-url') || '/employees', departments: [], roles: [], blocked: key === 'active' ? '0' : (key === 'inactive' ? '1' : '') };
             const blocked = group.blocked == null ? '' : String(group.blocked);
@@ -995,7 +995,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!loaded) {
             host.html('<div class="nv-tree-loading">' + esc(labels.loading) + '</div>').prop('hidden', false);
         }
-        $.getJSON(url).done((res) => {
+        const mobile = window.hrmsPhoneUi?.() || window.matchMedia('(max-width: 700px)').matches;
+        $.getJSON(url, { mobile_list: mobile ? 1 : 0 }).done((res) => {
             groups = res && res.groups ? res.groups : {};
             canSeeBlocked = !!(res && res.can_see_blocked);
             totalEmployees = Number((res && res.total_employees) || 0);

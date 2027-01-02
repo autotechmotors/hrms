@@ -1,22 +1,20 @@
 @extends('layouts.app')
 @section('title', __('Employees'))
 @section('content')
-    <div class="ph">
-        <div>
-            <h1>{{ __('Employees') }}</h1>
-            <p id="elMeta">{{ __(':count people in your scope', ['count' => $employees->total()]) }}</p>
-        </div>
+    <div class="directory-head">
+        <x-back :href="route('dashboard')" :label="__('Back')" />
+        <span id="elMeta" class="visually-hidden" role="status"></span>
         <div class="ac">
             <button class="btn" type="button" id="elAnalyticsBtn" hidden aria-controls="elSalaryAnalytics" aria-expanded="false">
                 <x-i name="chart" :size="14" />{{ __('Analytics') }}
             </button>
-            @permission('employees.import_export')
+            @if(! $mobileList && auth()->user()->hasPermission('employees.import_export'))
                 <a class="btn" href="{{ route('employees.import') }}"><x-i name="dl" :size="14" />{{ __('Import') }}</a>
                 <a class="btn" id="elExportBtn" href="{{ route('employees.export') }}"><x-i name="dl" :size="14" />{{ __('Export') }}</a>
                 <button class="btn" type="button" id="elShareCredentialsBtn" data-bs-toggle="modal" data-bs-target="#shareCredentialsModal"><x-i name="lock" :size="14" />{{ __('Export ID & Password') }}</button>
-            @endpermission
+            @endif
             @permission('employees.create')
-                <a class="btn pr" href="{{ route('employees.create') }}"><x-i name="plus" :size="14" />{{ __('Add employee') }}</a>
+                <a class="btn pr directory-add" href="{{ route('employees.create') }}"><x-i name="plus" :size="14" />{{ __('Add employee') }}</a>
             @endpermission
         </div>
     </div>
@@ -27,7 +25,7 @@
             <div class="el-find">
                 <div class="sr el-search">
                     <span><x-i name="search" /></span>
-                    <input type="search" name="q" value="{{ request('q') }}" placeholder="{{ __('Search name, code, email…') }}" autocomplete="off">
+                    <input type="search" name="q" value="{{ request('q') }}" placeholder="{{ __('Search name, ID, phone…') }}" autocomplete="off">
                 </div>
                 <button class="btn el-filter-open" id="elFilterOpen" type="button" aria-controls="elFilterSheet" aria-expanded="false" aria-label="{{ __('Filter') }}">
                     <x-i name="set" :size="18" />
@@ -53,6 +51,7 @@
                 <select class="in" name="employment_status_id" data-filter form="employeeFilters">
                     <option value="">{{ __('All statuses') }}</option>
                     @foreach($statuses as $status)
+                        @continue($mobileList && ($status->is_exit || ! $status->is_active))
                         <option value="{{ $status->id }}" @selected(request('employment_status_id') == $status->id)>{{ $status->name }}</option>
                     @endforeach
                 </select>
@@ -61,12 +60,14 @@
                     <option value="{{ \App\Models\Employee::SALARY_HOURS }}" @selected(request('salary_type') === \App\Models\Employee::SALARY_HOURS)>{{ __('Salary') }}</option>
                     <option value="{{ \App\Models\Employee::SALARY_PIECE }}" @selected(request('salary_type') === \App\Models\Employee::SALARY_PIECE)>{{ __('Piece') }}</option>
                 </select>
+                @unless($mobileList)
                 <select class="in" name="biometric_sync" data-filter form="employeeFilters">
                     <option value="">{{ __('All IN/OUT sync') }}</option>
                     <option value="mismatch" @selected(request('biometric_sync') === 'mismatch')>{{ __('IN ≠ OUT (Needs sync)') }}</option>
                     <option value="synced" @selected(request('biometric_sync') === 'synced')>{{ __('IN = OUT (Synced)') }}</option>
                     <option value="missing" @selected(request('biometric_sync') === 'missing')>{{ __('No face & finger') }}</option>
                 </select>
+                @endunless
                 <select class="in" name="checklist" data-filter form="employeeFilters" aria-label="{{ __('Docs & Bank checklist') }}">
                     <option value="">{{ __('Docs & Bank (All)') }}</option>
                     {{-- <option value="pending_any" @selected(request('checklist') === 'pending_any')>{{ __('Docs / Bank pending') }}</option> --}}
@@ -95,9 +96,11 @@
             </div>
             <div class="el-sheet-bg" id="elFilterBg"></div>
             <div class="sp"></div>
+            @unless($mobileList)
             <button class="btn" type="button" id="refreshDeviceParity" title="{{ __('Refresh IN & OUT device status') }}">
                 <x-i name="reset" :size="15" />{{ __('Check IN/OUT') }}
             </button>
+            @endunless
             <div class="el-toggle" role="group" aria-label="{{ __('View mode') }}">
                 <button class="ib on" type="button" data-view="list" title="List view" aria-pressed="true"><x-i name="list" :size="16" /></button>
                 <button class="ib" type="button" data-view="block" title="Block view" aria-pressed="false"><x-i name="grid" :size="16" /></button>
@@ -185,7 +188,7 @@
         @endif
 
         <div class="el-wrap" id="employeeResults" data-view="list">
-            @include('employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'canSalary' => $canSalary, 'isManagerView' => $isManagerView ?? false, 'devSalary' => $devSalary ?? false, 'salaryAnalytics' => $salaryAnalytics ?? null, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? [], 'visibleParentIds' => $visibleParentIds ?? []])
+            @include($mobileList ? 'employees._mobile-list' : 'employees._list', ['employees' => $employees, 'canEdit' => $canEdit, 'canDelete' => $canDelete, 'canBlock' => $canBlock, 'canSalary' => $canSalary, 'isManagerView' => $isManagerView ?? false, 'devSalary' => $devSalary ?? false, 'salaryAnalytics' => $salaryAnalytics ?? null, 'deviceParity' => $deviceParity ?? [], 'assignedCounts' => $assignedCounts ?? [], 'visibleParentIds' => $visibleParentIds ?? []])
         </div>
     </section>
 
@@ -245,7 +248,7 @@
         </div>
     </div>
 
-    @if($canImportExport)
+    @if($canImportExport && ! $mobileList)
         @php
             $canSeeCredBlocked = app(\App\Services\AccessScope::class)->seesBlocked(auth()->user());
         @endphp
@@ -389,8 +392,10 @@
     let analyticsOpen = false;
     let detUnlocked = false;
 
-    const phone = function () { return window.hrmsPhoneUi ? window.hrmsPhoneUi() : window.matchMedia('(max-width: 700px)').matches; };
-    let loadingMore = false;
+    const phone = () => @json($mobileList) || window.matchMedia('(max-width: 700px)').matches || window.hrmsPhoneUi?.();
+    let mobileMode = !!phone();
+    document.documentElement.classList.toggle('directory-phone', mobileMode);
+
 
     function keepDevModeInUrl() {
         if (!detUnlocked) return;
@@ -452,6 +457,10 @@
 
     function params(extra) {
         const data = form.serializeArray().filter((item) => String(item.value || '').trim() !== '');
+        if (phone()) {
+            return $.param(data.filter(item => !['blocked', 'per_page', 'biometric_sync'].includes(item.name))
+                .concat([{ name: 'blocked', value: '0' }]));
+        }
         if (!data.some((item) => item.name === 'per_page')) {
             const size = results.find('[data-page-size]').val() || new URL(window.location.href).searchParams.get('per_page');
             if (size) data.push({ name: 'per_page', value: size });
@@ -465,9 +474,9 @@
         return $.param(data);
     }
 
-    function load(extra, append) {
+    function load(extra) {
         if (req) req.abort();
-        if (!append) results.addClass('is-loading');
+        results.addClass('is-loading');
         const query = params(extra);
         const nextUrl = url + (query ? '?' + query : '');
         const exportBtn = document.getElementById('elExportBtn');
@@ -481,26 +490,15 @@
             url: nextUrl,
             method: 'GET',
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            data: { partial: 1 },
+            data: { partial: 1, mobile_list: phone() ? 1 : 0 },
         }).done(function (html) {
-            const incoming = $('<div>').html(html);
-            const body = incoming.find('.el-body');
-            if (append) {
-                results.find('.el-blocks').append(body.find('.el-card'));
-                results.find('tbody').append(body.find('tbody').children());
-                const host = results.find('.el-body');
-                host.attr('data-page', body.attr('data-page'));
-                host.attr('data-last', body.attr('data-last'));
-                results.find('.el-pgn').replaceWith(body.find('.el-pgn'));
-            } else {
-                results.html(html);
-            }
+            results.html(html);
             const shown = results.find('.el-body');
             const total = shown.attr('data-total');
             if (typeof total !== 'undefined') {
                 meta.text(peopleInScope.replace(':count', total));
             }
-            if (!append && window.history && window.history.replaceState) {
+            if (window.history && window.history.replaceState) {
                 const stamped = new URL(nextUrl, window.location.origin);
                 if (detUnlocked) stamped.searchParams.set('devmode', '1');
                 else stamped.searchParams.delete('devmode');
@@ -509,21 +507,21 @@
             bindRowActions();
             paintFilterMark();
             paintPickCount();
-            if (!append) syncDevSalaryUi();
+            syncDevSalaryUi();
             if (typeof window.__hrmsSyncSidebarEmployeeTree === 'function') {
                 window.__hrmsSyncSidebarEmployeeTree(
-                    form.find('[name="role_id"]').val(),
-                    form.find('[name="department_id"]').val(),
+                    $(form.get(0).elements.role_id).val(),
+                    $(form.get(0).elements.department_id).val(),
                     form.find('[name="blocked"]').val()
                 );
             }
         }).fail(function (xhr) {
             if (xhr.statusText === 'abort') return;
             meta.text('Could not refresh the list');
+            window.toast?.(@json(__('Could not refresh the list')), 'er');
         }).always(function () {
             if (req !== current) return;
             results.removeClass('is-loading');
-            loadingMore = false;
             req = null;
         });
     }
@@ -872,7 +870,7 @@
             }
         }
         if (Array.isArray(filterRoles)) {
-            const roleFilter = form.find('[name="role_id"]');
+            const roleFilter = $(form.get(0).elements.role_id);
             if (roleFilter.length) {
                 const prevFilter = String(roleFilter.val() || '');
                 roleFilter.find('option').filter(function () { return String(this.value || '') !== ''; }).remove();
@@ -1342,6 +1340,7 @@
         if (open) {
             const els = form.get(0).elements;
             sheetSnapshot = {
+                role_id: $(els.role_id).val(),
                 department_id: $(els.department_id).val(),
                 employment_status_id: $(els.employment_status_id).val(),
                 salary_type: $(els.salary_type).val(),
@@ -1352,12 +1351,14 @@
                 salary_max: els.salary_max ? String(els.salary_max.value || '') : '',
             };
         }
+        document.body.classList.toggle('directory-filter-open', open);
         sheet.classList.toggle('open', open);
         if (sheetBg) sheetBg.classList.toggle('open', open);
         $('#elFilterOpen').attr('aria-expanded', open ? 'true' : 'false');
     }
     function restoreSheet() {
         if (!sheetSnapshot) return;
+        $(form.get(0).elements.role_id).val(sheetSnapshot.role_id).trigger('change.select2');
         $(form.get(0).elements.department_id).val(sheetSnapshot.department_id).trigger('change.select2');
         $(form.get(0).elements.employment_status_id).val(sheetSnapshot.employment_status_id).trigger('change.select2');
         $(form.get(0).elements.salary_type).val(sheetSnapshot.salary_type).trigger('change.select2');
@@ -1402,6 +1403,13 @@
     paintFilterMark();
     syncDevSalaryUi();
     window.addEventListener('resize', function () {
+        if (mobileMode !== !!phone()) {
+            mobileMode = !!phone();
+            document.documentElement.classList.toggle('directory-phone', mobileMode);
+            setSheet(false);
+            window.__hrmsReloadSidebarEmployeeTree?.();
+            load();
+        }
         placeSheet();
         setView(localStorage.getItem('employees.view') || 'list');
     });
@@ -1635,7 +1643,10 @@
 
     bindRowActions();
 
+    if (mobileMode && !results.find('.directory-mobile').length) load();
+
     function liveDoorSwitches() {
+        if (phone()) return;
         if (document.hidden || results.hasClass('is-loading')) return;
         if (results.find('.el-bulk [data-door]:disabled').length) return;
         if (String(results.find('.el-bulk-progress').text() || '').trim() !== '') return;
@@ -1665,11 +1676,11 @@
     }
 
     window.__hrmsApplyEmployeeTreeFilter = function (roleId, departmentId, blocked) {
-        const roleEl = form.find('[name="role_id"]');
-        const deptEl = form.find('[name="department_id"]');
+        const roleEl = $(form.get(0).elements.role_id);
+        const deptEl = $(form.get(0).elements.department_id);
         roleEl.val(roleId || '');
         deptEl.val(departmentId || '');
-        form.find('[name="blocked"]').val(blocked === '0' || blocked === '1' ? blocked : '');
+        form.find('[name="blocked"]').val(phone() ? '0' : (blocked === '0' || blocked === '1' ? blocked : ''));
         if (roleEl.data('select2')) roleEl.trigger('change.select2');
         if (deptEl.data('select2')) deptEl.trigger('change.select2');
         load();
@@ -1884,7 +1895,7 @@
         }
 
         shareCredModalEl.addEventListener('show.bs.modal', function () {
-            const activeDept = String(form.find('[name="department_id"]').val() || '');
+            const activeDept = String($(form.get(0).elements.department_id).val() || '');
             const activeBlocked = String(form.find('[name="blocked"]').val() || '');
             if (activeDept) {
                 shareCredForm.find('input[name="scope"][value="single"]').prop('checked', true);

@@ -20,7 +20,7 @@ class AccountController extends Controller
         $user->loadMissing(['roles', 'employee.department', 'employee.role']);
 
         return view('account.more', [
-            'groups' => Navigation::visible($user),
+            'groups' => Navigation::phoneBar($user)['more'],
             'employee' => $user->employee,
             'roleLabel' => $user->roles->pluck('name')->filter()->unique()->join(', ') ?: ($user->employee?->role?->name ?: 'Staff'),
             'unreadNotifications' => $user->unreadNotifications()->count(),

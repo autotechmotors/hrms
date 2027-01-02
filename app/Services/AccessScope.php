@@ -123,7 +123,22 @@ class AccessScope
         return $query;
     }
 
-    public function applyToEmployees(Builder $query, User $user): Builder
+    public function seesInactiveInDirectory(User $user): bool
+    {
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        $user->loadMissing('roles', 'employee.role');
+
+        // Some installations renamed the built-in HR Admin role to Head.
+        return $user->roles->toBase()->concat([$user->employee?->role])->filter()
+            ->contains(fn ($role) => in_array($role->slug, ['head', 'owner'], true)
+                || (in_array($role->slug, ['hr-admin', 'director'], true)
+                    && in_array(strtolower(trim($role->name)), ['head', 'owner'], true)));
+    }
+
+    public function applyToEmployees(Builder $query, User $user, ?bool $includeBlocked = null): Builder
     {
         if ($user->isSuperAdmin()) {
             return $query;
@@ -132,7 +147,7 @@ class AccessScope
         $user->loadMissing('scopes', 'employee', 'roles');
         $table = $query->getModel()->getTable();
 
-        if (! $this->seesBlocked($user)) {
+        if (! ($includeBlocked ?? $this->seesBlocked($user))) {
             $query->where($table.'.is_blocked', false);
         }
 

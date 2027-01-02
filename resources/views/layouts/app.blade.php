@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="{{ asset('assets/vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/select2/select2.min.css') }}">
     <link rel="stylesheet" href="{{ asset('assets/vendor/flatpickr/flatpickr.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=260">
+    <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}?v=262">
     @stack('styles')
     <script>
         (function () {
@@ -90,12 +90,24 @@
         </main>
         <footer class="app-foot">{{ \App\Support\Brand::name() }}</footer>
     </div>
-    @php $phoneNav = \App\Support\Navigation::phoneBar(auth()->user()); @endphp
-    <nav class="tabbar" aria-label="Primary">
-        @foreach($phoneNav['primary'] as $link)
-            <a class="{{ request()->routeIs(...$link['active']) ? 'on' : '' }}" href="{{ route($link['route']) }}"><x-i :name="$link['icon']" :size="18" /><span>{{ __($link['label']) }}</span></a>
+    @php
+        $tabs = \App\Support\Navigation::phoneBar(auth()->user())['primary'];
+        $hasPass = isset($tabs['gate-passes.index']);
+        $tabs['more'] = ['route' => 'more', 'active' => ['more', 'profile.edit', 'notifications.*'], 'icon' => 'menu', 'label' => 'More'];
+    @endphp
+    <nav class="tabbar" aria-label="{{ __('Primary') }}" @if($hasPass) data-pass @endif>
+        @foreach($tabs as $key => $link)
+            @php $active = request()->routeIs(...$link['active']); @endphp
+            <a href="{{ route($link['route']) }}" @class(['on' => $active, 'tab-pass' => $key === 'gate-passes.index'])
+               @if($active) aria-current="page" @endif>
+                @if($key === 'gate-passes.index')
+                    <i class="tab-plus" aria-hidden="true"><x-i name="plus" :size="32" /></i>
+                @else
+                    <x-i :name="$link['icon']" :size="21" />
+                @endif
+                <span>{{ __($link['label']) }}</span>
+            </a>
         @endforeach
-            <a class="{{ request()->routeIs('more', 'profile.edit', 'notifications.*') ? 'on' : '' }}" href="{{ route('more') }}"><x-i name="menu" :size="18" /><span>{{ __('More') }}</span></a>
     </nav>
 
     @include('partials.pwa-install')
@@ -135,7 +147,7 @@
     <script src="{{ asset('assets/vendor/select2/select2.min.js') }}"></script>
     <script src="{{ asset('assets/vendor/flatpickr/flatpickr.min.js') }}"></script>
     <script src="{{ asset('assets/vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
-    <script src="{{ asset('assets/js/app.js') }}?v=186"></script>
+    <script src="{{ asset('assets/js/app.js') }}?v=187"></script>
     @stack('scripts')
 </body>
 </html>

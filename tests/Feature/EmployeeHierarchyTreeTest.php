@@ -21,6 +21,57 @@ class EmployeeHierarchyTreeTest extends TestCase
         Storage::fake('local');
     }
 
+    public function test_mobile_directory_is_active_only_and_pages_cards_without_management_actions(): void
+    {
+        $org = $this->makeCompany('MOB');
+        $admin = $this->makeUser('super-admin', $org['company']);
+        $role = Role::where('slug', 'manager')->firstOrFail();
+        $blocked = $this->makeEmployee($org, 'BLOCK01');
+        $blocked->forceFill(['is_blocked' => true, 'role_id' => $role->id])->save();
+        $disabled = $this->makeUser('employee', $org['company']);
+        $disabled->update(['is_active' => false]);
+        $this->makeEmployee($org, 'DISABLED')->update(['user_id' => $disabled->id]);
+        $exit = $org['status']->replicate()->fill(['code' => 'EXIT', 'name' => 'Exited', 'is_exit' => true]);
+        $exit->save();
+        $this->makeEmployee($org, 'EXITED')->update(['employment_status_id' => $exit->id]);
+        foreach (range(1, 13) as $n) {
+            $person = $this->makeEmployee($org, sprintf('EMP%02d', $n));
+            $person->forceFill(['role_id' => $role->id, 'phone' => '9876543210', 'generated_password' => 'DemoSecret'])->save();
+        }
+        $filters = ['department_id' => $org['department']->id, 'role_id' => $role->id, 'blocked' => '1', 'per_page' => 'all'];
+        $this->actingAsScoped($admin)->withHeader('User-Agent', 'iPhone Mobile');
+        $page = $this->get(route('employees.index', $filters))->assertOk();
+        $page->assertSee('directory-mobile')->assertSee('data-last="2"', false)
+            ->assertSee('EMP01')->assertSee('9876543210')->assertSee('****ret')
+            ->assertSee('rel="next"', false)->assertDontSee('EMP13')->assertDontSee('BLOCK01')
+            ->assertDontSee('id="elExportBtn"', false)->assertDontSee('id="refreshDeviceParity"', false)
+            ->assertDontSee('class="el-block-toggle"', false);
+        $this->get(route('employees.index', $filters + ['partial' => 1, 'page' => 2]))
+            ->assertOk()->assertSee('EMP13')->assertDontSee('EMP01')->assertDontSee('BLOCK01');
+        $this->getJson(route('employees.sidebar-tree'))->assertOk()->assertJsonPath('can_see_blocked', false)
+            ->assertJsonPath('total_employees', 13)->assertJsonMissingPath('groups.inactive');
+        $this->actingAsScoped($this->makeUser('manager', $org['company']))
+            ->get(route('employees.index', ['partial' => 1, 'mobile_list' => 1]))
+            ->assertOk()->assertSee('EMP01')->assertDontSee('DemoSecret')->assertDontSee('****ret');
+    }
+
+    public function test_directory_restricts_inactive_rows_even_with_explicit_filters(): void
+    {
+        $org = $this->makeCompany('DIR');
+        $this->makeEmployee($org, 'BLOCK02')->forceFill(['is_blocked' => true])->save();
+        $owner = Role::create(['name' => 'Owner', 'slug' => 'owner', 'is_active' => true]);
+        $owner->permissions()->sync(Role::where('slug', 'director')->firstOrFail()->permissions->modelKeys());
+        foreach (['hr-admin', 'director', 'manager', 'head', 'owner', 'super-admin'] as $slug) {
+            $allowed = in_array($slug, ['head', 'owner', 'super-admin'], true);
+            $this->actingAsScoped($this->makeUser($slug, $org['company']))
+                ->getJson(route('employees.sidebar-tree'))->assertOk()->assertJsonPath('can_see_blocked', $allowed);
+            $page = $this->get(route('employees.index', ['blocked' => '1', 'partial' => 1]))->assertOk();
+            $allowed ? $page->assertSee('BLOCK02') : $page->assertDontSee('BLOCK02');
+            $this->get(route('employees.index', ['mobile_list' => 1, 'partial' => 1, 'blocked' => 1]))
+                ->assertOk()->assertDontSee('BLOCK02');
+        }
+    }
+
     public function test_sidebar_tree_only_includes_departments_with_assigned_roles(): void
     {
         $org = $this->makeCompany('AUT');
@@ -40,6 +91,8 @@ class EmployeeHierarchyTreeTest extends TestCase
         $directorRole = Role::query()->where('slug', 'director')->firstOrFail();
         $managerRole = Role::query()->where('slug', 'manager')->firstOrFail();
 
+        Role::where('slug', 'head')->update(['name' => 'Team Head']);
+        Role::where('slug', 'hr-admin')->update(['name' => 'Head']);
         $hr = $this->makeUser('hr-admin', $org['company']);
 
         $dir = $this->makeEmployee($org, 'ATDIR1');

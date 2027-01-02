@@ -61,6 +61,12 @@ class EmployeeController extends Controller
     {
         $this->authorize('viewAny', Employee::class);
 
+        $mobileList = $this->mobileDirectory($request);
+        if ($mobileList) {
+            $request->merge(['blocked' => '0', 'per_page' => '12', 'biometric_sync' => '']);
+        } elseif ($request->filled('blocked') && ! app(AccessScope::class)->seesInactiveInDirectory($request->user())) {
+            $request->merge(['blocked' => '0']);
+        }
         $listReturnUrl = $this->storeEmployeesReturnUrl($request);
         $isPartial = $request->ajax() || $request->boolean('partial');
         // Full page load always clears unlock — refresh / new visit must enter the code again.
@@ -68,9 +74,14 @@ class EmployeeController extends Controller
             $request->session()->forget('employees_list_dev_mode');
         }
 
-        $devSalary = $isPartial && $request->session()->get('employees_list_dev_mode') === true;
+        $devSalary = ! $mobileList && $isPartial && $request->session()->get('employees_list_dev_mode') === true;
         $fresh = $request->boolean('refresh_devices');
-        [$employees, $deviceParity, $credentialCounts, $salaryAnalytics] = $this->filteredEmployeesWithParity($request, $credentials, $fresh, $devSalary);
+        if ($mobileList) {
+            [$employees, $salaryAnalytics] = $this->filteredEmployees($request);
+            $deviceParity = $credentialCounts = [];
+        } else {
+            [$employees, $deviceParity, $credentialCounts, $salaryAnalytics] = $this->filteredEmployeesWithParity($request, $credentials, $fresh, $devSalary);
+        }
         $canEdit = $request->user()->hasPermission('employees.edit');
         $canDelete = $request->user()->hasPermission('employees.delete');
         $canBlock = $canEdit;
@@ -79,12 +90,12 @@ class EmployeeController extends Controller
         $canImportExport = $request->user()->hasPermission('employees.import_export');
         $canViewCredentials = \App\Support\PayAccess::canViewEmployeeCredentials($request->user());
         $isManagerView = $this->isManagerEmployeeListView($request->user());
-        $credentialSlots = $this->credentialSlots($employees->getCollection());
-        $assignedCounts = $this->assignedCounts($request->user(), $employees->getCollection());
-        $visibleParentIds = $this->visibleParentIds($request->user(), $employees->getCollection());
+        $credentialSlots = $mobileList ? [] : $this->credentialSlots($employees->getCollection());
+        $assignedCounts = $mobileList ? [] : $this->assignedCounts($request->user(), $employees->getCollection());
+        $visibleParentIds = $mobileList ? [] : $this->visibleParentIds($request->user(), $employees->getCollection());
 
         if ($isPartial) {
-            return view('employees._list', [
+            return view($mobileList ? 'employees._mobile-list' : 'employees._list', [
                 'employees' => $employees,
                 'listReturnUrl' => $listReturnUrl,
                 'canEdit' => $canEdit,
@@ -107,6 +118,7 @@ class EmployeeController extends Controller
         $multiCompany = Company::query()->visibleTo($request->user())->count() > 1;
 
         return view('employees.index', [
+            'mobileList' => $mobileList,
             'employees' => $employees,
             'listReturnUrl' => $listReturnUrl,
             'canEdit' => $canEdit,
@@ -120,7 +132,7 @@ class EmployeeController extends Controller
             'devSalary' => false,
             'salaryAnalytics' => null,
             'departments' => Department::query()->visibleTo($request->user())->orderBy('name')->get(),
-            'roles' => $this->filterRoleOptions($request->user()),
+            'roles' => $this->filterRoleOptions($request),
             'statuses' => EmploymentStatus::query()->visibleTo($request->user())->orderBy('name')->get(),
             'assignRoles' => Role::query()
                 ->where('is_active', true)
@@ -133,7 +145,7 @@ class EmployeeController extends Controller
             'deviceParity' => $deviceParity,
             'assignedCounts' => $assignedCounts,
             'visibleParentIds' => $visibleParentIds,
-            'terminals' => Device::query()->visibleTo($request->user())->orderBy('name')->get()->filter->isHikvision()->values(),
+            'terminals' => $mobileList ? collect() : Device::query()->visibleTo($request->user())->orderBy('name')->get()->filter->isHikvision()->values(),
         ]);
     }
 
@@ -950,7 +962,7 @@ class EmployeeController extends Controller
         $ids = array_values(array_unique(array_map('intval', $data['ids'])));
         $result = $this->employees->bulkAssign($request->user(), $ids, $data);
 
-        $filterRoles = $this->filterRoleOptions($request->user());
+        $filterRoles = $this->filterRoleOptions($request);
 
         return response()->json([
             'updated' => $result['updated'],
@@ -1411,15 +1423,14 @@ class EmployeeController extends Controller
         $this->authorize('viewAny', Employee::class);
 
         $user = $request->user();
-        $canSeeBlocked = app(AccessScope::class)->seesBlocked($user);
-        $rows = Employee::query()
-            ->visibleTo($user)
+        $canSeeBlocked = ! $this->mobileDirectory($request) && app(AccessScope::class)->seesInactiveInDirectory($user);
+        $visible = $this->directoryQuery($request);
+        $rows = (clone $visible)
             ->whereNotNull('role_id')
             ->whereNotNull('department_id')
             ->with(['role:id,name,slug,has_parent,has_child,is_active', 'department:id,name,code'])
             ->get(['id', 'role_id', 'department_id', 'is_blocked']);
 
-        $visible = Employee::query()->visibleTo($user);
         $allTotal = (clone $visible)->count();
         $activeTotal = (clone $visible)->where('is_blocked', false)->count();
         $inactiveTotal = $canSeeBlocked ? (clone $visible)->where('is_blocked', true)->count() : 0;
@@ -1565,7 +1576,7 @@ class EmployeeController extends Controller
     {
         $this->authorize('view', $employee);
 
-        $visibleIds = Employee::query()->visibleTo($request->user())->pluck('id');
+        $visibleIds = $this->directoryQuery($request)->pluck('id');
         $descendantIds = $employee->managedEmployeeIds()->intersect($visibleIds)->values();
 
         $members = $descendantIds->isEmpty()
@@ -1669,11 +1680,11 @@ class EmployeeController extends Controller
         ]);
     }
 
-    private function filterRoleOptions(\App\Models\User $actor): Collection
+    private function filterRoleOptions(Request $request): Collection
     {
         return Role::query()
             ->where('is_active', true)
-            ->whereHas('employees', fn ($query) => $query->visibleTo($actor))
+            ->whereIn('id', $this->directoryQuery($request)->select('role_id'))
             ->orderBy('name')
             ->get(['id', 'name', 'has_parent', 'has_child']);
     }
@@ -1725,12 +1736,33 @@ class EmployeeController extends Controller
             ->get(['id', 'company_id', 'department_id', 'first_name', 'middle_name', 'last_name', 'employee_code', 'role_id']);
     }
 
+    private function mobileDirectory(Request $request): bool
+    {
+        return $request->boolean('mobile_list') || $request->header('Sec-CH-UA-Mobile') === '?1'
+            || preg_match('/Mobile|iPhone|iPod|Windows Phone/i', (string) $request->userAgent()) === 1;
+    }
+
+    private function directoryQuery(Request $request): \Illuminate\Database\Eloquent\Builder
+    {
+        $access = app(AccessScope::class);
+        $mobile = $this->mobileDirectory($request);
+        $user = $request->user();
+        $query = $access->applyToEmployees(Employee::query(), $user, ! $mobile && $access->seesInactiveInDirectory($user));
+
+        if ($mobile) {
+            $query->where('employees.is_blocked', false)
+                ->whereDoesntHave('employmentStatus', fn ($q) => $q->where('is_exit', true)->orWhere('is_active', false))
+                ->whereDoesntHave('user', fn ($q) => $q->where('is_active', false));
+        }
+
+        return $query;
+    }
+
     private function employeeListQuery(Request $request)
     {
         $checklist = trim((string) $request->input('checklist', ''));
 
-        return Employee::query()
-            ->visibleTo($request->user())
+        return $this->directoryQuery($request)
             ->when($request->filled('role_id'), fn ($query) => $query->where('role_id', $request->integer('role_id')))
             ->when($request->filled('department_id'), fn ($query) => $query->where('department_id', $request->integer('department_id')))
             ->when(in_array((string) $request->input('blocked'), ['0', '1'], true), fn ($query) => $query->where('is_blocked', $request->input('blocked') === '1'))
@@ -1800,13 +1832,14 @@ class EmployeeController extends Controller
             return [];
         }
 
-        $edges = Employee::query()
-            ->visibleTo($actor)
+        $access = app(AccessScope::class);
+        $includeInactive = $access->seesInactiveInDirectory($actor);
+        $edges = $access->applyToEmployees(Employee::query(), $actor, $includeInactive)
             ->whereNotNull('reporting_manager_id')
             ->get(['id', 'reporting_manager_id']);
         // A hidden blocked person still links the people under them to the line; they are not counted.
         $hidden = [];
-        if (! app(AccessScope::class)->seesBlocked($actor)) {
+        if (! $includeInactive) {
             $blocked = Employee::query()
                 ->where('is_blocked', true)
                 ->whereNotNull('reporting_manager_id')
@@ -1951,8 +1984,9 @@ class EmployeeController extends Controller
             return [];
         }
 
-        return Employee::query()
-            ->visibleTo($actor)
+        $access = app(AccessScope::class);
+
+        return $access->applyToEmployees(Employee::query(), $actor, $access->seesInactiveInDirectory($actor))
             ->whereIn('id', $managerIds)
             ->pluck('id')
             ->mapWithKeys(fn ($id) => [(int) $id => true])
