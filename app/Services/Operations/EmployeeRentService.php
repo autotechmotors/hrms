@@ -114,7 +114,7 @@ class EmployeeRentService
      *     all_months: list<array<string, mixed>>
      * }>
      */
-    public function partitionForEmployees(Collection $employees, CarbonInterface $throughDate, ?int $ignoreSheetId = null): array
+    public function partitionForEmployees(Collection $employees, CarbonInterface $throughDate, ?int $ignoreSheetId = null, ?CarbonInterface $replacingFrom = null): array
     {
         if ($employees->isEmpty()) {
             return [];
@@ -183,6 +183,12 @@ class EmployeeRentService
             foreach ($settlements as $row) {
                 $ym = (string) $row->rent_month;
                 if ($ignoreSheetId !== null && (int) $row->salary_sheet_id === $ignoreSheetId) {
+                    continue;
+                }
+                // Bulk confirmation releases these overlapping drafts before allocating rent.
+                // Posted rent and reservations for other periods still reduce the balance.
+                if ($replacingFrom && $row->status === 'planned' && $row->sheet->isPending()
+                    && $row->sheet->starts_on->lte($throughDate) && $row->sheet->ends_on->gte($replacingFrom)) {
                     continue;
                 }
                 if ($row->status === 'posted') {

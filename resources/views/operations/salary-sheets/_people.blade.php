@@ -78,10 +78,6 @@
                     $isLockedApproved = is_array($approvedOverlap);
                     $rentInfo = $pv['rent'] ?? ['current_rate' => 0.0, 'current_month_pending' => 0.0, 'arrears_pending' => 0.0, 'total_pending' => 0.0, 'pending_count' => 0, 'items' => []];
                     $rentPending = round((float) ($rentInfo['total_pending'] ?? 0.0), 2);
-                    $rentCurrPending = round((float) ($rentInfo['current_month_pending'] ?? 0.0), 2);
-                    $rentArrearsPending = round((float) ($rentInfo['arrears_pending'] ?? 0.0), 2);
-                    $rentRate = round((float) ($rentInfo['current_rate'] ?? ($person->currentRent?->monthly_amount ?? 0.0)), 2);
-                    $rentItems = (array) ($rentInfo['items'] ?? []);
 
                     $monthly = (float) ($pv['monthly_salary'] ?? ($person->currentSalary?->gross_monthly ?? 0));
                     $hoursReadyPerson = ! $isLockedApproved && $person->isHoursSalary() && ($monthly > 0 || $rentPending > 0);
@@ -150,6 +146,7 @@
                     class="sg-pick-row {{ $canPick ? '' : 'sg-skip' }} {{ $isLockedApproved ? 'is-approved-locked' : '' }} {{ $piece ? 'is-piece' : 'is-hours' }} {{ $errors->has('piece_amounts.'.$person->id) ? 'is-missing-pay' : '' }}"
                     data-employee-id="{{ $person->id }}"
                     data-kind="{{ $piece ? 'piece' : ($person->isHoursSalary() ? 'hours' : 'unset') }}"
+                    data-has-monthly="{{ $monthly > 0 ? 1 : 0 }}"
                     data-ready="{{ $hoursReadyPerson ? '1' : '0' }}"
                     data-approved-overlap="{{ $isLockedApproved ? '1' : '0' }}"
                     data-base-salary="{{ number_format($baseSalary, 2, '.', '') }}"
@@ -162,7 +159,7 @@
                     @unless($canPick) title="{{ $payNote }}" @endunless
                 >
                     <td class="sg-check">
-                        @if($canPick)
+                        @if($canPick || ($person->isHoursSalary() && ! $isLockedApproved))
                             <input
                                 class="sg-pick"
                                 type="checkbox"
@@ -260,51 +257,7 @@
                         @endif
                     </td>
                     <td class="sg-rent-cell" data-heading="{{ __('Rent (+)') }}">
-                        @if($rentPending > 0)
-                            <div class="sg-rent-box is-readonly">
-                                <div class="sg-rent-wrap">
-                                    <span class="sg-rent-ro sg-pos">+ ₹{{ number_format($activeRent, 2) }}</span>
-                                    <button type="button" class="sg-i sg-adv-info-btn" aria-label="{{ __('Rent details for :name', ['name' => $person->full_name]) }}">i
-                                        <span class="sg-tipbox" hidden>
-                                            <b>{{ $person->full_name }} · {{ __('Month-wise rent') }}</b>
-                                            <span class="sg-tiprow">
-                                                <span>{{ __('Active rate') }}</span>
-                                                <em>₹{{ number_format($rentRate, 2) }} / {{ __('mo') }}</em>
-                                            </span>
-                                            <span class="sg-tiprow">
-                                                <span>{{ __('Total unpaid months') }} ({{ count($rentItems) }})</span>
-                                                <em class="sg-pos">+ ₹{{ number_format($rentPending, 2) }}</em>
-                                            </span>
-                                            @foreach($rentItems as $rItem)
-                                                <div class="sg-tip-adv-item">
-                                                    <div class="sg-tip-adv-top">
-                                                        <b>{{ $rItem['label'] }}</b>
-                                                        <span class="sg-tip-tag {{ $rItem['scope'] === 'arrears' ? 'is-prev' : 'is-range' }}">
-                                                            {{ $rItem['scope'] === 'arrears' ? __('Pending arrears') : __('Current month') }}
-                                                        </span>
-                                                    </div>
-                                                    <div class="sg-tip-adv-nums">
-                                                        <span>{{ __('Rate') }}: <b>₹{{ number_format((float) $rItem['rate'], 2) }}</b></span>
-                                                        @if((float) $rItem['posted'] > 0)
-                                                            <span>{{ __('Paid') }}: <b>₹{{ number_format((float) $rItem['posted'], 2) }}</b></span>
-                                                        @endif
-                                                        <span class="sg-pos">{{ __('Due') }}: <b>+₹{{ number_format((float) $rItem['remaining'], 2) }}</b></span>
-                                                    </div>
-                                                </div>
-                                            @endforeach
-                                        </span>
-                                    </button>
-                                </div>
-                                <small class="sg-pay-note">
-                                    {{ count($rentItems) }} {{ \Illuminate\Support\Str::plural('mo', count($rentItems)) }}@if($rentArrearsPending > 0) ({{ __('Arrears') }}: ₹{{ number_format($rentArrearsPending, 0) }})@endif
-                                </small>
-                            </div>
-                        @elseif($rentRate > 0)
-                            <span class="sg-muted-zero">₹0.00</span>
-                            <small class="sg-pay-note">{{ __('Month already paid') }}</small>
-                        @else
-                            <span class="sg-muted-zero">₹0.00</span>
-                        @endif
+                        @include('operations.salary-sheets._rent')
                     </td>
                     <td class="sg-adv-cell" data-heading="{{ __('Advance') }}">
                         <div class="sg-adv-wrap">

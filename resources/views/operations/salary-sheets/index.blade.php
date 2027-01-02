@@ -314,7 +314,7 @@
             if (pick.length && row.attr('data-approved-overlap') !== '1') {
                 if (row.attr('data-kind') === 'piece') {
                     var amtVal = parseFloat(row.find('.sg-piece-amount').val() || '0');
-                    var rentPay = parseFloat(row.attr('data-rent-pay') || '0') || 0;
+                    var rentPay = rowRent(row);
                     var enablePiece = (!isNaN(amtVal) && amtVal > 0) || rentPay > 0;
                     pick.prop('disabled', !enablePiece).prop('checked', enablePiece ? !!saved.checked : false);
                 } else if (saved.checked !== null && !pick.prop('disabled')) {
@@ -534,20 +534,65 @@
         };
     }
 
-    /**
-     * Recalculate one preview row's live Net Salary and remaining advance balance:
-     *   Net = Base/Piece Salary + Overtime Pay - Advance Deduction
-     */
+    function rowRent(row) {
+        return Math.max(0, Number(row.attr('data-rent-pay')) || 0);
+    }
+
+    // Update only the allowance and totals. Imported pay and edited deductions stay in place.
+    var rentRequest = null;
+    var rentTable = null;
+    var rentVersion = '';
+    function refreshRent() {
+        const table = document.querySelector('#sgPeople table');
+        const departments = $('#sgDept').val() || [];
+        if (document.hidden || !table || !departments.length || rentRequest || renderedPeriod !== sheetPeriod()) return;
+        if (peopleReq && peopleReq.readyState !== 4) return;
+        if (rentTable !== table) {
+            rentTable = table;
+            rentVersion = '';
+        }
+        const period = sheetPeriod();
+        rentRequest = $.getJSON(peopleUrl, {
+            rent_only: 1, rent_version: rentVersion, department_ids: departments,
+            starts_on: $('#sgStartsOn').val(), ends_on: $('#sgEndsOn').val()
+        }).done(function (data) {
+            if (!table.isConnected || period !== sheetPeriod() || !data.rows) return;
+            rentVersion = data.version;
+            $(table).find('.sg-pick-row').each(function () {
+                if (this.dataset.approvedOverlap === '1') return;
+                const item = data.rows[this.dataset.employeeId];
+                const row = $(this);
+                const amount = item ? Number(item.amount) : 0;
+                if (!item && !rowRent(row)) return;
+                row.attr('data-rent-pay', amount.toFixed(2)).attr('data-rent-pending', amount.toFixed(2));
+                row.find('.sg-rent-cell').html(item ? item.html : '<span class="sg-muted-zero">₹0.00</span>');
+                const piece = this.dataset.kind === 'piece';
+                const eligible = amount > 0 || (piece ? Number(row.find('.sg-piece-amount').val()) > 0 : this.dataset.hasMonthly === '1');
+                const box = row.find('.sg-pick');
+                if (!eligible) box.prop('checked', false);
+                box.prop('disabled', !eligible);
+                if (this.dataset.kind === 'hours') {
+                    this.dataset.ready = eligible ? '1' : '0';
+                    row.toggleClass('sg-skip', !eligible);
+                    if (eligible) row.removeAttr('title');
+                }
+            });
+            paintCount();
+            paintPieceTotal();
+        }).always(function () { rentRequest = null; });
+    }
+
+    window.addEventListener('focus', refreshRent);
+    document.addEventListener('visibilitychange', refreshRent);
+    window.setInterval(refreshRent, 15000);
+
     function recalcRow(row) {
         var kind = row.attr('data-kind');
         var baseSalary = kind === 'piece'
             ? (parseFloat(row.find('.sg-piece-amount').val()) || 0)
             : (parseFloat(row.attr('data-base-salary') || '0') || 0);
         var otPay = parseFloat(row.attr('data-ot-pay') || '0') || 0;
-        var rentEl = row.find('.sg-rent-in');
-        var rentPay = rentEl.length
-            ? Math.max(0, parseFloat(rentEl.val()) || 0)
-            : Math.max(0, parseFloat(row.attr('data-rent-pay') || row.attr('data-default-rent') || '0') || 0);
+        var rentPay = rowRent(row);
         var totalPending = parseFloat(row.attr('data-total-pending') || '0') || 0;
         var deductEl = row.find('.sg-deduct-in');
         var deduction = 0;
@@ -620,7 +665,7 @@
             if (box.data('kind') === 'piece') {
                 var row = box.closest('.sg-pick-row');
                 var amount = parseFloat(row.find('.sg-piece-amount').val());
-                var rentPay = parseFloat(row.attr('data-rent-pay') || '0') || 0;
+                var rentPay = rowRent(row);
                 box.prop('checked', (!isNaN(amount) && amount > 0) || rentPay > 0);
                 return;
             }
@@ -645,7 +690,7 @@
         var val = parseFloat(raw);
         var row = $(this).closest('.sg-pick-row');
         var pick = row.find('.sg-pick');
-        var rentPay = parseFloat(row.attr('data-rent-pay') || '0') || 0;
+        var rentPay = rowRent(row);
         var hasSalary = raw !== '' && !isNaN(val) && val > 0;
         var rentZeroAllowed = raw !== '' && !isNaN(val) && val === 0 && rentPay > 0;
 
@@ -669,7 +714,6 @@
             employee_ids: [],
             piece_amounts: {},
             advance_deductions: {},
-            rent_amounts: {},
             q: $('#sgQ').val() || ''
         };
         if (reviewOk) {
@@ -687,10 +731,6 @@
             var deductEl = row.find('.sg-deduct-in');
             if (deductEl.length && deductEl.val() !== '') {
                 data.advance_deductions[id] = deductEl.val();
-            }
-            var rentEl = row.find('.sg-rent-in');
-            if (rentEl.length && rentEl.val() !== '') {
-                data.rent_amounts[id] = rentEl.val();
             }
         });
         return data;
@@ -772,7 +812,7 @@
             var amountEl = row.find('.sg-piece-amount');
             var rawAmount = $.trim(amountEl.val() || '');
             var amountVal = parseFloat(rawAmount);
-            var rentVal = parseFloat(row.find('.sg-rent-in').val() || '0') || 0;
+            var rentVal = rowRent(row);
             var invalid = rawAmount === '' || isNaN(amountVal) || amountVal < 0 || (amountVal === 0 && rentVal <= 0);
             if (invalid) {
                 row.addClass('is-missing-pay');
@@ -831,7 +871,7 @@
             var amountEl = row.find('.sg-piece-amount');
             var rawAmount = $.trim(amountEl.val() || '');
             var amountVal = parseFloat(rawAmount);
-            var rentVal = parseFloat(row.find('.sg-rent-in').val() || '0') || 0;
+            var rentVal = rowRent(row);
             var invalid = rawAmount === '' || isNaN(amountVal) || amountVal < 0 || (amountVal === 0 && rentVal <= 0);
             if (invalid) {
                 row.addClass('is-missing-pay');
@@ -886,39 +926,6 @@
         var row = $(this).closest('.sg-pick-row');
         var preset = parseFloat($(this).attr('data-deduct-preset') || '0') || 0;
         row.find('.sg-deduct-in').val(preset.toFixed(2)).trigger('input');
-    });
-
-    $(document).on('input', '.sg-rent-in', function () {
-        var el = $(this);
-        var val = parseFloat(this.value);
-        var maxRent = parseFloat(el.attr('max') || el.attr('data-rent-max') || '');
-        if (!isNaN(val) && val < 0) {
-            this.value = '0';
-        } else if (!isNaN(val) && !isNaN(maxRent) && maxRent >= 0 && val > maxRent) {
-            this.value = maxRent.toFixed(2);
-        }
-        paintPieceTotal();
-    });
-
-    $(document).on('blur', '.sg-rent-in', function () {
-        var el = $(this);
-        var val = parseFloat(this.value);
-        if (isNaN(val) || val < 0) val = 0;
-        var maxRent = parseFloat(el.attr('max') || el.attr('data-rent-max') || '');
-        if (!isNaN(maxRent) && maxRent >= 0) {
-            val = Math.min(val, maxRent);
-        }
-        this.value = val.toFixed(2);
-        paintPieceTotal();
-    });
-
-    $(document).on('click', '.sg-rent-preset-btn', function () {
-        var row = $(this).closest('.sg-pick-row');
-        var raw = $(this).attr('data-rent-preset');
-        if (raw === undefined) raw = $(this).attr('data-rent');
-        if (raw === undefined) raw = $(this).attr('data-preset');
-        var preset = parseFloat(raw || '0') || 0;
-        row.find('.sg-rent-in').val(preset.toFixed(2)).trigger('input');
     });
 
     function renderDraftAuditTipHtml(label, editor, events) {
@@ -1097,7 +1104,6 @@
         var ends = $('#sgEndsOn').val();
         var pieceAmount = row.find('.sg-piece-amount').val();
         var advDeduct = row.find('.sg-deduct-in').val();
-        var rentAmount = row.find('.sg-rent-in').val();
         if (!url || !empId || !starts || !ends || btn.prop('disabled')) return;
 
         var labelEl = btn.find('span');
@@ -1119,7 +1125,6 @@
                 ends_on: ends,
                 piece_amount: pieceAmount !== '' && pieceAmount !== undefined ? pieceAmount : null,
                 advance_deduction: advDeduct !== '' && advDeduct !== undefined ? advDeduct : null,
-                rent_amount: rentAmount !== '' && rentAmount !== undefined ? rentAmount : null,
                 return_to: returnTo
             }
         }).done(function (res) {

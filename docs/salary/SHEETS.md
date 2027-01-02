@@ -27,6 +27,8 @@ After generate, open the sheet. Each person has their own counted net (earned + 
 
 ## Counting
 
+The open salary list checks rent on focus and every 15 seconds while visible. Net salary includes unpaid rent through the selected end month once, including arrears. Bulk approval replaces overlapping pending drafts, so their planned rent remains visible in the preview. Posted amounts and other periods’ reservations stay excluded.
+
 Day pay is the monthly salary divided by the real number of days in that month. A 30-day month divides by 30. A 31-day month divides by 31. February divides by 28, or 29 in a leap year. Sundays and holidays stay in that length.
 
 Completing the Sunday window pays the same day amount as completing the Monday to Saturday window. Minutes before the window start are overtime. Time inside the shift is not overtime. Factory time is not overtime.
@@ -36,6 +38,7 @@ Cutoff uses the clock window from Hours & pay, not a second salary column. Late 
 Overtime is a separate line. It does not change late, early, or a personal cutoff. Minutes before that date’s window start are overtime, including an early morning IN that continues into the shift. If the out face is after that date’s window end, every minute from that end until the out is overtime. In at 10:00 on 24 Nov and out at 07:00 on 25 Nov, with the weekday ending at 18:00, is 60 late minutes and overtime from 24 Nov 18:00 through 25 Nov 07:00. In at 08:48 with a 09:00 start pays 12 overtime minutes on top of the day. Sunday on uses the Sunday window end (for example after 13:00 when Sunday is 08:00–13:00): completing 08:00–13:00 pays the full day; out at 15:00 adds overtime from 13:00 to 15:00. The hour rate still uses the Monday–Saturday length, not the short Sunday window. A 09:00–18:00 person is 9 hours. If one hour is 100, nine extra hours are 900. A 30-day month divides by 30. A 31-day month divides by 31. Overtime pay is the extra hours times that hour rate. The sheet, the Excel file, and the PDF list each day with the shift end, the out time, the extra hours, the rupees, and the total. A saved sheet picks this up only when it is generated again.
 
 - A day before the joining date pays nothing and shows status `BJ`. A person with no monthly salary yet on that date pays nothing and shows status `NS`. Attendance in/out can still show on those days. Hours & pay defaults the salary start date to the joining date.
+- An unworked Sunday before the first recorded IN, OUT or worked minutes is unpaid, even on a company holiday. The check uses work history across payroll periods. A returning employee keeps the usual Sunday rules. Approved leave retains its own treatment.
 - Sunday off, when that date’s shift does not work Sunday, pays the full day and shows N. No punch is required. If an employee punches IN and OUT and works on a paid Company Holiday or Sunday Off, full day pay (`day_pay`) is preserved AND every net worked minute (excluding unpaid personal gate passes) is paid as Overtime (`ot_minutes`, `ot_rupees`).
 - Office work that is still outside counts the clock end as the out, so those minutes are not early leave. Personal minutes outside the break are added to early leave.
 - No punch on a working day cuts the whole day and is shown as absent.

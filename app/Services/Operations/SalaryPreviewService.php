@@ -58,7 +58,7 @@ class SalaryPreviewService
         $employeeIds = $people->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         $companyId = (int) ($people->first()?->company_id ?? 0);
         $rentService = app(EmployeeRentService::class);
-        $rentPartitions = $rentService->partitionForEmployees($people, $end);
+        $rentPartitions = $rentService->partitionForEmployees($people, $end, replacingFrom: $start);
 
         $approvedOverlaps = [];
         if ($companyId > 0) {

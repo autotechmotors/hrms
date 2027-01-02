@@ -217,6 +217,7 @@ class PayDayMath
     {
         if ($employees->isEmpty()) {
             return [
+                'first_attendance' => collect(),
                 'attendance' => collect(),
                 'sessions' => collect(),
                 'leaves' => collect(),
@@ -320,6 +321,7 @@ class PayDayMath
             ->groupBy('employee_id');
 
         return [
+            'first_attendance' => $this->firstAttendanceDates($employeeIds),
             'attendance' => $attendanceByEmployee,
             'sessions' => $sessionsByEmployee,
             'leaves' => $leavesByEmployee,
@@ -467,6 +469,9 @@ class PayDayMath
         $sameSalary = true;
 
         $payableFrom = $this->payableFrom($employee, $salaries);
+        // Use actual work history, not the first punch inside the selected payroll period.
+        $firstAttendance = ($preloaded['first_attendance'] ?? $this->firstAttendanceDates([$employee->id]))->get($employee->id);
+        $joining = $employee->joining_date?->toDateString();
         $sandwichContext = [
             'holiday_sandwich_enabled' => (bool) ($rule?->holiday_sandwich_enabled ?? true),
             'mark_absent_without_punch' => (bool) ($rule?->mark_absent_without_punch ?? true),
@@ -502,8 +507,13 @@ class PayDayMath
                 || (bool) $rosterRow?->is_off
                 || (! $rosterRow && ! $this->calendar->isWorkingDay((int) $employee->company_id, $cursor));
 
+            $daySessions = $sessionsByDay->get($key, collect());
+            $beforeSundayStart = $cursor->isSunday() && ! $leave && $daySessions->isEmpty()
+                && (($firstAttendance && $key < $firstAttendance)
+                    || (! $firstAttendance && $joining && $key < $joining));
+
             $kind = 'working';
-            if ($beforeJoin) {
+            if ($beforeJoin || $beforeSundayStart) {
                 $kind = 'before_join';
             } elseif ($ownHoliday || ($companyHoliday && $companyHoliday->kind !== 'cutoff')) {
                 if ($companyHoliday && $companyHoliday->isHalfDay() && ! $ownHoliday) {
@@ -521,11 +531,12 @@ class PayDayMath
                 $kind = 'weekly_off_sandwich';
             }
 
-            $daySessions = $sessionsByDay->get($key, collect());
             $dayPasses = $gatePasses->get($key) ?? collect();
             $cell = $this->day($employee, $cursor, $monthly, $grace, $attendance->get($key), $kind, $rosters->get($key)?->shift, $attendanceOnly, $daySessions, $dayPasses, $companyHoliday);
             if ($kind === 'before_join') {
-                $cell['grid']['holiday'] = 'Before pay start'.($payableFrom ? ' · '.$payableFrom : '');
+                $cell['grid']['holiday'] = $beforeSundayStart
+                    ? 'Sunday before work started · '.($firstAttendance ?: $joining)
+                    : 'Before pay start'.($payableFrom ? ' · '.$payableFrom : '');
             } elseif ($kind === 'holiday_sandwich') {
                 $label = $companyHoliday ? $companyHoliday->name : ($ownHoliday?->name ?: 'Personal');
                 $cell['grid']['holiday'] = 'Holiday sandwich · '.$label.' · unpaid cutoff';
@@ -1375,6 +1386,18 @@ class PayDayMath
     /**
      * @param  Collection<int, EmployeeSalary>  $salaries
      */
+    /** @return Collection<int, string> */
+    private function firstAttendanceDates(array $employeeIds): Collection
+    {
+        return AttendanceDay::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->where(fn ($query) => $query->whereNotNull('punch_in')->orWhereNotNull('punch_out')->orWhere('minutes_worked', '>', 0))
+            ->groupBy('employee_id')
+            ->selectRaw('employee_id, MIN(work_date) as first_work_date')
+            ->pluck('first_work_date', 'employee_id')
+            ->map(fn ($date) => substr((string) $date, 0, 10));
+    }
+
     /**
      * @param  Collection<int, EmployeeSalary>  $salaries
      */

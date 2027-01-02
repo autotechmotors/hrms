@@ -381,6 +381,83 @@ class SalarySheetsWorkflowV2Test extends TestCase
             ->assertSee('MGR3');
     }
 
+    public function test_sunday_before_first_monday_is_unpaid_even_as_a_company_holiday(): void
+    {
+        $org = $this->makeCompany('SUN');
+        DepartmentWorkHour::create([
+            'department_id' => $org['department']->id, 'works_sunday' => false,
+            'hours_per_day' => 9, 'weekday_start' => '09:00', 'weekday_end' => '18:00',
+        ]);
+        $person = $this->makeEmployee($org, 'SUN1');
+        $person->update(['salary_type' => 'hours', 'joining_date' => '2026-12-01']);
+        $person->salaries()->create(['gross_monthly' => 31000, 'effective_from' => '2026-12-01']);
+        Holiday::create([
+            'company_id' => $org['company']->id, 'holiday_date' => '2026-12-13',
+            'name' => 'Leave from Company', 'kind' => 'public',
+        ]);
+        $punch = [
+            'employee_id' => $person->id, 'punch_in' => '09:00:00', 'punch_out' => '18:00:00',
+            'status' => 'present', 'source' => 'manual',
+        ];
+        AttendanceDay::create(['work_date' => '2026-12-14'] + $punch);
+        $math = app(PayDayMath::class);
+        $sun = Carbon::parse('2026-12-13');
+        $mon = $sun->copy()->addDay();
+        $pay = $math->range($person, $sun, $mon);
+        $this->assertSame(0.0, $pay['days']['2026-12-13']['net']);
+        $this->assertSame(1000.0, $pay['earned']);
+        $this->assertSame(0.0, $math->range($person, $sun, $sun)['earned']);
+        $newHire = $this->makeEmployee($org, 'SUN2');
+        $newHire->update(['salary_type' => 'hours', 'joining_date' => '2026-12-14']);
+        $newHire->salaries()->create(['gross_monthly' => 31000, 'effective_from' => '2026-12-01']);
+        $this->assertSame(0.0, $math->range($newHire, $sun, $sun)['earned']);
+        $batch = $math->rangesBatch(collect([$person]), Carbon::parse('2026-12-06'), $mon);
+        $this->assertSame(0.0, $batch[$person->id]['days']['2026-12-06']['net']);
+        $this->assertSame(1000.0, $batch[$person->id]['earned']);
+
+        // Prior work outside the selected salary range means this is a returning worker.
+        AttendanceDay::create(['work_date' => '2026-12-02'] + $punch);
+        $this->assertSame(2000.0, $math->range($person, $sun, $mon)['earned']);
+    }
+
+    public function test_live_rent_snapshot_counts_only_due_months_and_updates_net_once(): void
+    {
+        $this->travelTo(Carbon::parse('2027-01-02 12:00'));
+        $org = $this->makeCompany('LIVE');
+        $person = $this->makeEmployee($org, 'LIVE1');
+        $person->update(['salary_type' => 'piece']);
+        $this->actingAsScoped($this->makeUser('hr-admin', $org['company']));
+        $period = ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-31', 'department_ids' => [$org['department']->id]];
+        $this->postJson(route('salary-sheets.drafts'), $period + [
+            'rows' => [['employee_id' => $person->id, 'piece_amount' => 8000]],
+        ])->assertOk();
+        $url = route('salary-sheets.people', $period + ['rent_only' => 1]);
+        $initial = $this->getJson($url)->assertOk()->assertJsonCount(0, 'rows');
+        $rent = app(\App\Services\Operations\EmployeeRentService::class);
+        $rent->saveRevision($person, 500, '2026-11');
+        $rent->saveRevision($person, 700, '2026-12');
+        $rent->saveRevision($person, 900, '2027-01');
+        $updated = $this->getJson($url.'&rent_version='.$initial->json('version'))->assertOk()
+            ->assertJsonPath('rows.'.$person->id.'.amount', 1200);
+        $this->getJson($url.'&rent_version='.$updated->json('version'))->assertOk()->assertJsonMissingPath('rows');
+        $this->get(route('salary-sheets.people', $period))->assertOk()->assertSee('9,200.00');
+        $rent->saveRevision($person, 800, '2026-12');
+        $this->getJson($url)->assertOk()->assertJsonPath('rows.'.$person->id.'.amount', 1300);
+        $this->get(route('salary-sheets.people', $period))->assertOk()->assertSee('9,300.00');
+
+        // Viewing a line creates a pending reservation. Bulk approval replaces it.
+        $this->postJson(route('salary-sheets.open-employee'), $period + ['employee_id' => $person->id])->assertOk();
+        $this->assertDatabaseHas('salary_sheet_rents', ['employee_id' => $person->id, 'status' => 'planned']);
+        $this->getJson($url)->assertOk()->assertJsonPath('rows.'.$person->id.'.amount', 1300);
+        $this->get(route('salary-sheets.people', $period))->assertOk()->assertSee('9,300.00');
+        $this->actingAsScoped($this->makeUser('accounts', $org['company']))
+            ->postJson(route('salary-sheets.confirm'), $period + ['employee_ids' => [$person->id]])->assertOk();
+        $line = SalarySheet::where('status', 'approved')->firstOrFail()->lines()->firstOrFail();
+        $this->assertSame(1300.0, (float) $line->rent);
+        $this->assertSame(9300.0, (float) $line->net);
+        $this->getJson($url)->assertOk()->assertJsonPath('rows.'.$person->id.'.amount', 0);
+    }
+
     public function test_company_holiday_and_sunday_off_punches_award_full_day_salary_plus_overtime(): void
     {
         $org = $this->makeCompany('HOLOT');

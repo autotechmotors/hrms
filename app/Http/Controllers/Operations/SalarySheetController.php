@@ -167,7 +167,33 @@ class SalarySheetController extends Controller implements HasMiddleware
         ]);
     }
 
-    public function people(Request $request): View
+    /** Refresh only rent, without recalculating attendance or discarding unsaved inputs. */
+    private function rentSnapshot(Request $request, array $departmentIds, Carbon $start, Carbon $end): JsonResponse
+    {
+        $people = $this->salaryActiveEmployees($request->user())
+            ->whereIn('department_id', $departmentIds)
+            ->whereHas('rents', fn ($query) => $query->where('effective_month', '<=', $end->format('Y-m')))
+            ->with('employmentStatus')
+            ->get(['id', 'employment_status_id', 'first_name', 'middle_name', 'last_name']);
+        $partitions = app(\App\Services\Operations\EmployeeRentService::class)->partitionForEmployees($people, $end, replacingFrom: $start);
+        $version = hash('sha256', json_encode($partitions, JSON_THROW_ON_ERROR));
+        if ($request->input('rent_version') === $version) {
+            return response()->json(['version' => $version]);
+        }
+
+        $rows = [];
+        foreach ($people as $person) {
+            $rentInfo = $partitions[$person->id];
+            $rows[$person->id] = [
+                'amount' => $rentInfo['total_pending'],
+                'html' => view('operations.salary-sheets._rent', compact('person', 'rentInfo'))->render(),
+            ];
+        }
+
+        return response()->json(['version' => $version, 'rows' => $rows]);
+    }
+
+    public function people(Request $request): View|JsonResponse
     {
         $this->authorizeAny('salary.view', 'salary.draft', 'salary.manage', 'salary.decide');
         abort_if(PayAccess::selfSalary($request->user()), 403);
@@ -176,6 +202,11 @@ class SalarySheetController extends Controller implements HasMiddleware
         $deptScope = $this->resolveDepartmentScope($request, $departments, false);
         [$startDate, $endDate] = $this->resolveRange($request->input('starts_on'), $request->input('ends_on'));
         $deptNotAvailable = (bool) ($deptScope['not_available'] ?? false);
+        if ($request->boolean('rent_only')) {
+            abort_if($deptNotAvailable, 403);
+
+            return $this->rentSnapshot($request, $deptScope['ids'], $startDate, $endDate);
+        }
         $previewSummary = (! $deptNotAvailable && $deptScope['ids'] !== [])
             ? $this->peopleFor($request, $deptScope['ids'], $startDate, $endDate)
             : ['people' => collect(), 'hours_total' => 0.0, 'piece_total' => 0.0, 'hours_count' => 0, 'piece_count' => 0];
@@ -856,7 +887,7 @@ class SalarySheetController extends Controller implements HasMiddleware
      *     rentAmounts: array<int, float>
      * }
      */
-    private function validateBulkSelection(Request $request, bool $enforceTodayMax): array
+    private function validateBulkSelection(Request $request, bool $confirming): array
     {
         $data = $request->validate([
             'starts_on' => ['required', 'date'],
@@ -882,7 +913,7 @@ class SalarySheetController extends Controller implements HasMiddleware
                 'ends_on' => 'Choose 31 days or fewer. One sheet covers one month.',
             ]);
         }
-        if ($enforceTodayMax && $end->gt(now()->startOfDay())) {
+        if ($confirming && $end->gt(now()->startOfDay())) {
             throw ValidationException::withMessages([
                 'ends_on' => 'Future dates cannot be confirmed. Choose dates up to today ('.now()->format('d M Y').').',
             ]);
@@ -922,13 +953,13 @@ class SalarySheetController extends Controller implements HasMiddleware
             ]);
         }
 
-        $rentPartitions = app(\App\Services\Operations\EmployeeRentService::class)->partitionForEmployees($people, $end);
-        $rentInputs = $data['rent_amounts'] ?? [];
+        $rentPartitions = app(\App\Services\Operations\EmployeeRentService::class)->partitionForEmployees($people, $end, replacingFrom: $confirming ? $start : null);
+        $rentInputs = array_filter($data['rent_amounts'] ?? [], fn ($value) => $value !== null && $value !== '');
         $rentAmounts = [];
         foreach ($people as $person) {
             $id = (int) $person->id;
             $pendingRent = round((float) ($rentPartitions[$id]['total_pending'] ?? 0.0), 2);
-            if (array_key_exists($id, $rentInputs) && $rentInputs[$id] !== null && $rentInputs[$id] !== '') {
+            if (array_key_exists($id, $rentInputs)) {
                 $rentAmounts[$id] = round(min(max(0.0, (float) $rentInputs[$id]), $pendingRent), 2);
             } else {
                 $rentAmounts[$id] = $pendingRent;
@@ -1045,7 +1076,8 @@ class SalarySheetController extends Controller implements HasMiddleware
             'allowed' => $allowed,
             'piecePay' => $piecePay,
             'advanceOverrides' => $advanceOverrides,
-            'rentAmounts' => $rentAmounts,
+            // Automatic rent is allocated under the transaction after releasing pending plans.
+            'rentAmounts' => array_intersect_key($rentAmounts, $rentInputs),
         ];
     }
 
